@@ -120,6 +120,12 @@ var validUsernameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,31}$`)
 
 const sessionCookieName = "uniterm_web_session"
 
+// maxGatewayJSONBody bounds the JSON bodies the gateway's own auth/admin
+// handlers accept (S-08). The largest legitimate payload is a password change
+// (two short strings); 64 KiB is generous while still refusing a body that
+// would otherwise be buffered in full before decoding.
+const maxGatewayJSONBody = 64 << 10
+
 func main() {
 	dataRoot := envOrDefault("UNITERM_DATA_DIR", "/data")
 	listenAddr := envOrDefault("UNITERM_GATEWAY_ADDR", "0.0.0.0:8080")
@@ -197,6 +203,18 @@ func NewMultiUserGateway(dataRoot, workerBinary string, idleTimeout time.Duratio
 	return gw, nil
 }
 
+// boundGatewayBody applies maxGatewayJSONBody to the gateway's own JSON
+// endpoints (S-08). Those handlers decode r.Body directly, so without a bound a
+// client could make the gateway buffer an arbitrary request before the decoder
+// gave up. /api/web/* is deliberately excluded: it streams file uploads and
+// WebSocket upgrades to the per-user worker, where a 64 KiB cap would be wrong.
+func boundGatewayBody(w http.ResponseWriter, r *http.Request) {
+	if r.Body == nil || !strings.HasPrefix(r.URL.Path, "/api/auth/") {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxGatewayJSONBody)
+}
+
 func (gw *MultiUserGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// 1. Public health check for Docker / Kubernetes probes
 	if r.URL.Path == "/health" {
@@ -207,6 +225,11 @@ func (gw *MultiUserGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2. Authentication & User Management routes
+	//
+	// S-08: the handlers below decode JSON straight off r.Body, so they run
+	// behind a size bound; /api/web/* is excluded because it streams uploads
+	// and WebSocket upgrades to the per-user worker.
+	boundGatewayBody(w, r)
 	switch {
 	case r.URL.Path == "/login" && r.Method == http.MethodGet:
 		gw.serveLoginPage(w, r)
