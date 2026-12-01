@@ -8,9 +8,16 @@ package serverpolicy
 // generated frontend bindings file, and an unclassified method must fail the
 // AST completeness test instead of silently defaulting to "remote".
 //
-// Source inventory: 396 unique exported *App methods: the 388 at base
-// 60dbd999 plus eight added upstream on main (CronNextRuns, EncodeString,
-// FormatJSON, GetTOTPCode, HashString, JsonToYaml, LaunchMstsc, YamlToJson).
+// Source inventory: 409 unique exported *App methods, verified against the
+// AST by TestMethodsCoverEveryAppMethod below. Upstream main contributed eight
+// stateless helpers (CronNextRuns, EncodeString, FormatJSON, GetTOTPCode,
+// HashString, JsonToYaml, LaunchMstsc, YamlToJson); the sec/high-fixes merge
+// added fourteen more (DBUpdateRows, DumpTableToFile, RedisGetHashFields,
+// RedisGetSetMembers, RedisGetZSetRangeCapped, RedisHashSetFields,
+// RedisReplaceList, ReleasePanel, ResolveConnectionSecret,
+// ResolveIdentitySecret, ResolveProxySecret, SessionPauseOutput,
+// SessionResumeOutput, TranslateText) and dropped two that no longer exist
+// upstream (DBPagedTableQuery, OnConnectionsChanged).
 //
 // Regenerate/verify with TestMethodsCoverEveryAppMethod in ast_test.go.
 
@@ -157,6 +164,7 @@ var Methods = map[string]Group{
 	// tenantFiles
 	"AppendFileBase64":        GroupTenantFiles,
 	"ContainerLoadImage":      GroupTenantFiles,
+	"DumpTableToFile":         GroupTenantFiles,
 	"EnableSessionOutputLog":  GroupTenantFiles,
 	"ExportConnections":       GroupTenantFiles,
 	"FileSize":                GroupTenantFiles,
@@ -232,11 +240,13 @@ var Methods = map[string]Group{
 	"LoadShellHistory":           GroupTenantStore,
 	"LoadTerminalHistory":        GroupTenantStore,
 	"LoadTunnels":                GroupTenantStore,
-	"OnConnectionsChanged":       GroupTenantStore,
 	"RecordRecentConnection":     GroupTenantStore,
 	"RecorderIsRecording":        GroupTenantStore,
 	"RecorderList":               GroupTenantStore,
 	"RecorderStart":              GroupTenantStore,
+	"ResolveConnectionSecret":    GroupTenantStore,
+	"ResolveIdentitySecret":      GroupTenantStore,
+	"ResolveProxySecret":         GroupTenantStore,
 	"SaveAIModels":               GroupTenantStore,
 	"SaveAISessions":             GroupTenantStore,
 	"SaveCommand":                GroupTenantStore,
@@ -283,12 +293,12 @@ var Methods = map[string]Group{
 	// disabled unconditionally in server mode, so these dial nothing new.
 	// They used to sit in GroupMCPServer and broke the AI terminal tools out
 	// of the box in server builds (#1690).
-	"CaptureScreen":          GroupRemote,
-	"InterruptForeground":    GroupRemote,
-	"PollForeground":         GroupRemote,
-	"SendKey":                GroupRemote,
-	"StartForeground":        GroupRemote,
-	"StartForegroundCapture": GroupRemote,
+	"CaptureScreen":                  GroupRemote,
+	"InterruptForeground":            GroupRemote,
+	"PollForeground":                 GroupRemote,
+	"SendKey":                        GroupRemote,
+	"StartForeground":                GroupRemote,
+	"StartForegroundCapture":         GroupRemote,
 	"AcceptHostKeyChange":            GroupRemote,
 	"AcceptHostKeyOnce":              GroupRemote,
 	"AddColumn":                      GroupRemote,
@@ -339,9 +349,9 @@ var Methods = map[string]Group{
 	"DBDeleteRow":                    GroupRemote,
 	"DBImportCSV":                    GroupRemote,
 	"DBInsertRow":                    GroupRemote,
-	"DBPagedTableQuery":              GroupRemote,
 	"DBPreviewCSV":                   GroupRemote,
 	"DBUpdateRow":                    GroupRemote,
+	"DBUpdateRows":                   GroupRemote,
 	"DBUpdateRowsAtomic":             GroupRemote,
 	"DisableSessionOutputLog":        GroupRemote,
 	"DropColumn":                     GroupRemote,
@@ -427,14 +437,18 @@ var Methods = map[string]Group{
 	"RedisDBSize":                    GroupRemote,
 	"RedisDeleteKey":                 GroupRemote,
 	"RedisGetHashAll":                GroupRemote,
+	"RedisGetHashFields":             GroupRemote,
 	"RedisGetKeyInfo":                GroupRemote,
 	"RedisGetKeyTTL":                 GroupRemote,
 	"RedisGetListRange":              GroupRemote,
 	"RedisGetSetAll":                 GroupRemote,
+	"RedisGetSetMembers":             GroupRemote,
 	"RedisGetSortedSetRange":         GroupRemote,
 	"RedisGetString":                 GroupRemote,
+	"RedisGetZSetRangeCapped":        GroupRemote,
 	"RedisHashDel":                   GroupRemote,
 	"RedisHashSet":                   GroupRemote,
+	"RedisHashSetFields":             GroupRemote,
 	"RedisKeyExists":                 GroupRemote,
 	"RedisKeyspaceInfo":              GroupRemote,
 	"RedisListPop":                   GroupRemote,
@@ -442,6 +456,7 @@ var Methods = map[string]Group{
 	"RedisListRemove":                GroupRemote,
 	"RedisListSet":                   GroupRemote,
 	"RedisPing":                      GroupRemote,
+	"RedisReplaceList":               GroupRemote,
 	"RedisScanKeys":                  GroupRemote,
 	"RedisSetAdd":                    GroupRemote,
 	"RedisSetKeyTTL":                 GroupRemote,
@@ -451,12 +466,15 @@ var Methods = map[string]Group{
 	"RedisZSetAdd":                   GroupRemote,
 	"RedisZSetRemove":                GroupRemote,
 	"RegisterSessionForPanel":        GroupRemote,
+	"ReleasePanel":                   GroupRemote,
 	"ServiceAction":                  GroupRemote,
 	"SessionEndZmodem":               GroupRemote,
 	"SessionEndZmodemWithTrailing":   GroupRemote,
 	"SessionGetCwd":                  GroupRemote,
 	"SessionInjectCwdHook":           GroupRemote,
+	"SessionPauseOutput":             GroupRemote,
 	"SessionResize":                  GroupRemote,
+	"SessionResumeOutput":            GroupRemote,
 	"SessionSetCwdTracking":          GroupRemote,
 	"SessionStart":                   GroupRemote,
 	"SessionStartZmodem":             GroupRemote,
@@ -501,6 +519,7 @@ var Methods = map[string]Group{
 	"SyncVerifyPassword":             GroupRemote,
 	"TestConnection":                 GroupRemote,
 	"TestTunnel":                     GroupRemote,
+	"TranslateText":                  GroupRemote,
 	"TruncateTable":                  GroupRemote,
 	"UnregisterSession":              GroupRemote,
 	// internal

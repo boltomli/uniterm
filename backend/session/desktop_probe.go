@@ -50,13 +50,18 @@ func dialSSHProbe(config ConnectionConfig) (*ssh.Client, error) {
 	kb := func(user, instruction string, questions []string, echos []bool) ([]string, error) {
 		return nil, fmt.Errorf("interactive auth not allowed during connection test")
 	}
+	// Verify and record under the ORIGINAL host:port when a jump-host tunnel
+	// rewrote the dial address (hostKeyVerifyTarget), and use the same TOFU
+	// callback as the real session: this probe authenticates with the user's
+	// credentials, so accepting any host key would hand them to a MITM.
+	verifyHost, verifyPort := hostKeyVerifyTarget(config)
 	newConfig := func(challenge ssh.KeyboardInteractiveChallenge) sshClientConfigFactory {
 		return func() (*ssh.ClientConfig, func(), error) {
 			authMethods, cleanup, err := makeSSHAuthMethodsForAttempt(config, challenge)
 			if err != nil {
 				return nil, nil, err
 			}
-			return &ssh.ClientConfig{User: config.User, Auth: authMethods, Timeout: 15 * time.Second, HostKeyCallback: ssh.InsecureIgnoreHostKey()}, cleanup, nil
+			return &ssh.ClientConfig{User: config.User, Auth: authMethods, Timeout: 15 * time.Second, HostKeyCallback: HostKeyCallback(verifyHost, strconv.Itoa(verifyPort), "")}, cleanup, nil
 		}
 	}
 	var keyboardConfig sshClientConfigFactory
@@ -100,12 +105,12 @@ func rdpNegProtocols(config ConnectionConfig) uint32 {
 // [len 8][protocols u32 LE] = 19 bytes.
 func buildX224ConnectionRequest(protocols uint32) []byte {
 	pdu := make([]byte, 19)
-	pdu[0] = 3     // TPKT version
+	pdu[0] = 3                              // TPKT version
 	binary.BigEndian.PutUint16(pdu[2:], 19) // TPKT length: the whole frame
-	pdu[4] = 14    // X.224 length indicator
-	pdu[5] = 0xE0  // Connection Request
-	pdu[11] = 0x01 // NEG_REQ
-	pdu[13] = 8    // negative length
+	pdu[4] = 14                             // X.224 length indicator
+	pdu[5] = 0xE0                           // Connection Request
+	pdu[11] = 0x01                          // NEG_REQ
+	pdu[13] = 8                             // negative length
 	binary.LittleEndian.PutUint32(pdu[15:], protocols)
 	return pdu
 }

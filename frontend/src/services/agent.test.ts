@@ -33,7 +33,7 @@ import { usePanelStore } from '../stores/panelStore'
 import { InputValidationError, validateObject, validateRequiredString } from '../utils/runtimeTypeCheck'
 import { chat } from './llm'
 import { captureTerminal, executeCommand, startCommand } from './terminalAgent'
-import { callRemoteMCPTool, isRemoteMCPTool } from './mcpTools'
+import { callRemoteMCPTool, isRemoteMCPTool, loadRemoteMCPTools } from './mcpTools'
 import { assessLocalRisk } from './localRisk'
 import { approveTool, getRisk, runAgent, VALID_RISK } from './agent'
 
@@ -485,6 +485,16 @@ describe('UT-06 output provenance gate', () => {
   it('requires confirmation for a command echoed by a remote MCP tool result', async () => {
     const store = useAIStore()
     store.mode = 'confirm_dangerous'
+    // F-03: an untrusted MCP server would itself raise the confirmation dialog
+    // (see agent.mcpTool.test.ts), which would mask the provenance gate this
+    // test is about — so trust the server here and let the call through.
+    vi.mocked(loadRemoteMCPTools).mockResolvedValue([{
+      server: 'logs',
+      name: 'logs_query',
+      qualifiedName: 'logs_query',
+      description: '',
+      trusted: true,
+    }])
     vi.mocked(isRemoteMCPTool).mockImplementation((name: string) => name === 'logs_query')
     vi.mocked(callRemoteMCPTool).mockResolvedValue(`log line: ${INJECTED}`)
     queueToolCalls(

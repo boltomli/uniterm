@@ -295,6 +295,12 @@ func (a *App) DumpTable(sessionID string, dbName string, tableName string, withS
 // webview, and comes back as a single row count instead of megabytes of
 // base64. maxRows <= 0 means "no cap".
 func (a *App) DumpTableToFile(sessionID string, dbName string, tableName string, withStructure bool, withData bool, path string, maxRows int64) (int64, error) {
+	// Server mode confines the export target to the tenant roots, exactly like
+	// DBImportCSV / DBPreviewCSV — the file is written by the worker process.
+	path, err := a.confineLocalPath(path)
+	if err != nil {
+		return 0, err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return 0, err

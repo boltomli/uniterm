@@ -13,8 +13,8 @@
         <button
           class="filter-icon-btn"
           :title="collapsed ? t('sftp.transferPanel.show') : t('sftp.transferPanel.hide')"
-          @click="emit('update:collapsed', !collapsed)"
-        ><el-icon><ChevronDown v-if="!collapsed" :size="lucideSize('0.875rem')" /><ChevronUp v-else :size="lucideSize('0.875rem')" /></el-icon></button>]
+          @click.stop="emit('update:collapsed', !collapsed)"
+        ><el-icon><ChevronDown v-if="!collapsed" :size="lucideSize('0.875rem')" /><ChevronUp v-else :size="lucideSize('0.875rem')" /></el-icon></button>
         <span v-if="title" class="transfer-panel-title">{{ title }}</span>
       </div>
       <div class="transfer-panel-actions">
@@ -23,9 +23,13 @@
           class="filter-icon-btn"
           :disabled="!hasFinished"
           :title="t('companion.clearTransfers')"
-          @click="emit('clearCompleted')"
-        ><el-icon><BrushCleaning :size="lucideSize('0.875rem')" /></el-icon></button>]
-        ><el-icon><BrushCleaning :size="lucideSize('0.875rem')" /></el-icon></button>]
+          @click.stop="emit('clearCompleted')"
+        ><el-icon><BrushCleaning :size="lucideSize('0.875rem')" /></el-icon></button>
+        <slot name="actions-end" />
+      </div>
+    </div>
+    <div v-if="!collapsed && !tasks.length" class="transfer-empty">{{ t('companion.noTransfers') }}</div>
+    <div v-else-if="!collapsed" class="transfer-progress-bar">
       <div v-for="task in tasks" :key="task.id" class="transfer-task-wrap">
         <div class="transfer-task">
           <span class="task-type"><ArrowUp v-if="task.type === 'upload'" :size="lucideSize('0.75rem')" /><ArrowDown v-else :size="lucideSize('0.75rem')" /></span>

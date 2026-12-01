@@ -3,7 +3,6 @@ import { prepareAgentContext } from './contextCompaction'
 import { executeCommand, startCommand, captureTerminal, collectOutput, sendTerminalKey, interruptJob } from './terminalAgent'
 import type { ExecuteResult } from './terminalAgent'
 import {
-  assessLocalRisk,
   commandEchoesObservedOutput,
   noteObservedOutput,
   resetObservedOutput,
@@ -1826,8 +1825,11 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       }
 
       try {
-        const result = await callRemoteMCPTool(tu.name, tu.input as Record<string, unknown>)
+        const result = await callRemoteMCPTool(tu.name, args)
         noteObservedOutput(result)
+        store.addMessage({
+          id: `msg-${Date.now()}`,
+          role: 'tool',
           content: capToolResult(result || `[${tu.name} returned no output]`),
           tool_call_id: tu.id
         })
