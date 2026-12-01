@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -275,12 +276,12 @@ func (m *Manager) handleFTPConn(ctx context.Context, id string, conn net.Conn, r
 			// The source must be validated here as well: RNTO only checks the
 			// destination, so an unchecked RNFR would let a client rename (and
 			// therefore exfiltrate) any file on the disk into the shared root.
-			from := m.ftpPath(sess, arg)
-			if !ftpSafe(sess.rootDir, from) {
+			resolvedFrom, rerr := ftpResolve(sess.rootDir, m.ftpPath(sess, arg))
+			if rerr != nil {
 				writeFTP("550 Access denied")
 				break
 			}
-			sess.renameFrom = from
+			sess.renameFrom = resolvedFrom
 			writeFTP("350 Ready for RNTO")
 
 		case "RNTO":
@@ -329,30 +330,47 @@ func (m *Manager) ftpPath(sess *ftpSession, p string) string {
 	return full
 }
 
-// ftpSafe checks that a resolved path stays within rootDir. Accessing the
-// root itself (rel == ".") is allowed; anything escaping above root ("..")
-// is denied. The check is repeated after resolving symlinks so a link inside
-// the shared directory cannot point at the rest of the disk.
-func ftpSafe(rootDir, full string) bool {
+// ftpResolve resolves a client-supplied path inside rootDir and returns the
+// symlink-resolved absolute path plus the resolved root.
+//
+// It is the FTP twin of sftpResolve: callers must operate on the returned path
+// rather than the one they passed in, otherwise the containment check and the
+// os.Open/os.Create re-walk every link at open time and a symlink planted
+// inside the shared directory in between (a local attacker's only move here)
+// is followed out of the root. Accessing the root itself (rel == ".") is
+// allowed; anything escaping it, lexically or through links, is denied.
+func ftpResolve(rootDir, full string) (string, error) {
 	if !lexicallyWithinRoot(rootDir, full) {
-		return false
+		return "", errFTPDenied
 	}
-	_, ok := resolveWithinRoot(rootDir, full)
-	return ok
+	resolved, ok := resolveWithinRoot(rootDir, full)
+	if !ok {
+		return "", errFTPDenied
+	}
+	return resolved, nil
 }
 
+// errFTPDenied is the single containment failure for every FTP path helper.
+var errFTPDenied = errors.New("path outside the shared root")
+
 func (m *Manager) ftpCwd(sess *ftpSession, arg string, writeFTP func(string, ...any)) {
-	full := m.ftpPath(sess, arg)
-	if !ftpSafe(sess.rootDir, full) {
+	resolved, err := ftpResolve(sess.rootDir, m.ftpPath(sess, arg))
+	if err != nil {
 		writeFTP("550 Access denied")
 		return
 	}
-	fi, err := os.Stat(full)
+	fi, err := os.Stat(resolved)
 	if err != nil || !fi.IsDir() {
 		writeFTP("550 Failed to change directory")
 		return
 	}
-	rel, _ := filepath.Rel(sess.rootDir, full)
+	// The cwd is stored relative to the served root, which is expressed in
+	// resolved terms too: rootDir itself may be a symlink.
+	resolvedRoot, rerr := filepath.EvalSymlinks(sess.rootDir)
+	if rerr != nil {
+		resolvedRoot = filepath.Clean(sess.rootDir)
+	}
+	rel, _ := filepath.Rel(resolvedRoot, resolved)
 	if rel == "." {
 		sess.cwd = "/"
 	} else {
@@ -362,8 +380,8 @@ func (m *Manager) ftpCwd(sess *ftpSession, arg string, writeFTP func(string, ...
 }
 
 func (m *Manager) ftpMkd(sess *ftpSession, arg string, writeFTP func(string, ...any)) {
-	full := m.ftpPath(sess, arg)
-	if !ftpSafe(sess.rootDir, full) {
+	full, err := ftpResolve(sess.rootDir, m.ftpPath(sess, arg))
+	if err != nil {
 		writeFTP("550 Access denied")
 		return
 	}
@@ -375,8 +393,8 @@ func (m *Manager) ftpMkd(sess *ftpSession, arg string, writeFTP func(string, ...
 }
 
 func (m *Manager) ftpRmd(sess *ftpSession, arg string, writeFTP func(string, ...any)) {
-	full := m.ftpPath(sess, arg)
-	if !ftpSafe(sess.rootDir, full) {
+	full, err := ftpResolve(sess.rootDir, m.ftpPath(sess, arg))
+	if err != nil {
 		writeFTP("550 Access denied")
 		return
 	}
@@ -388,8 +406,8 @@ func (m *Manager) ftpRmd(sess *ftpSession, arg string, writeFTP func(string, ...
 }
 
 func (m *Manager) ftpDele(sess *ftpSession, arg string, writeFTP func(string, ...any)) {
-	full := m.ftpPath(sess, arg)
-	if !ftpSafe(sess.rootDir, full) {
+	full, err := ftpResolve(sess.rootDir, m.ftpPath(sess, arg))
+	if err != nil {
 		writeFTP("550 Access denied")
 		return
 	}
@@ -405,8 +423,8 @@ func (m *Manager) ftpRnto(sess *ftpSession, arg string, writeFTP func(string, ..
 		writeFTP("503 Bad sequence of commands")
 		return
 	}
-	target := m.ftpPath(sess, arg)
-	if !ftpSafe(sess.rootDir, target) {
+	target, err := ftpResolve(sess.rootDir, m.ftpPath(sess, arg))
+	if err != nil {
 		writeFTP("550 Access denied")
 		return
 	}
@@ -419,8 +437,8 @@ func (m *Manager) ftpRnto(sess *ftpSession, arg string, writeFTP func(string, ..
 }
 
 func (m *Manager) ftpSize(sess *ftpSession, arg string, writeFTP func(string, ...any)) {
-	full := m.ftpPath(sess, arg)
-	if !ftpSafe(sess.rootDir, full) {
+	full, err := ftpResolve(sess.rootDir, m.ftpPath(sess, arg))
+	if err != nil {
 		writeFTP("550 Access denied")
 		return
 	}
@@ -433,8 +451,8 @@ func (m *Manager) ftpSize(sess *ftpSession, arg string, writeFTP func(string, ..
 }
 
 func (m *Manager) ftpMdtm(sess *ftpSession, arg string, writeFTP func(string, ...any)) {
-	full := m.ftpPath(sess, arg)
-	if !ftpSafe(sess.rootDir, full) {
+	full, err := ftpResolve(sess.rootDir, m.ftpPath(sess, arg))
+	if err != nil {
 		writeFTP("550 Access denied")
 		return
 	}
@@ -591,8 +609,8 @@ func (m *Manager) ftpList(ctx context.Context, id string, sess *ftpSession, arg 
 	if arg != "" && arg != "-a" && !strings.HasPrefix(arg, "-") {
 		target = arg
 	}
-	full := m.ftpPath(sess, target)
-	if !ftpSafe(sess.rootDir, full) {
+	full, err := ftpResolve(sess.rootDir, m.ftpPath(sess, target))
+	if err != nil {
 		writeFTP("550 Access denied")
 		return
 	}
@@ -645,8 +663,8 @@ func ftpListLine(fi os.FileInfo, name string) string {
 }
 
 func (m *Manager) ftpRetr(ctx context.Context, id string, sess *ftpSession, arg string, writeFTP func(string, ...any)) {
-	full := m.ftpPath(sess, arg)
-	if !ftpSafe(sess.rootDir, full) {
+	full, err := ftpResolve(sess.rootDir, m.ftpPath(sess, arg))
+	if err != nil {
 		writeFTP("550 Access denied")
 		return
 	}
@@ -676,8 +694,8 @@ func (m *Manager) ftpRetr(ctx context.Context, id string, sess *ftpSession, arg 
 }
 
 func (m *Manager) ftpStor(ctx context.Context, id string, sess *ftpSession, arg string, writeFTP func(string, ...any)) {
-	full := m.ftpPath(sess, arg)
-	if !ftpSafe(sess.rootDir, full) {
+	full, err := ftpResolve(sess.rootDir, m.ftpPath(sess, arg))
+	if err != nil {
 		writeFTP("550 Access denied")
 		return
 	}
