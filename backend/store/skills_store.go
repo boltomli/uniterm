@@ -33,6 +33,11 @@ const (
 	referencesDir   = "references"
 	scriptsDir      = "scripts"
 	maxSkillFileLen = 256 * 1024 // 单个 skill 文本文件读取上限
+	// F-01 / S-06: 解压预算。F-01 只堵住了 Zip Slip（写到哪），这里堵住资源耗尽
+	// （写多少）：一个 1 MiB 的 deflate bomb 可以在临时目录里摊出上 TiB，把用户
+	// 磁盘写满。条目数与未压缩总字节数都按整个包计，超了整包拒绝。
+	maxSkillZipEntries    = 512
+	maxSkillZipTotalBytes = 32 << 20 // 32 MiB 未压缩总量
 )
 
 var skillNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
@@ -886,6 +891,13 @@ func (s *SkillsStore) ImportFromZip(zipPath string) (string, error) {
 	}
 	defer os.RemoveAll(tmpDir)
 
+	// S-06: 先按条目数拒绝，再在拷贝时按未压缩字节数累计。目录条目也计数——
+	// 空目录同样消耗 inode，且这条上限只需要「不无限」。
+	if len(r.File) > maxSkillZipEntries {
+		return "", fmt.Errorf("zip has %d entries, limit is %d", len(r.File), maxSkillZipEntries)
+	}
+	var written int64
+
 	for _, f := range r.File {
 		if f.FileInfo().IsDir() {
 			continue
@@ -912,6 +924,13 @@ func (s *SkillsStore) ImportFromZip(zipPath string) (string, error) {
 		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 			return "", fmt.Errorf("mkdir: %w", err)
 		}
+		// S-06: 用实际拷贝的字节数记账，不信 Header.UncompressedSize64（包自己
+		// 声称的值可以撒谎，真正的浪费由解压流决定）。LimitReader(+1) 让超预算
+		// 的条目被识别出来，而不是静默截断。
+		remaining := int64(maxSkillZipTotalBytes) - written
+		if remaining <= 0 {
+			return "", fmt.Errorf("skill archive exceeds %d bytes uncompressed", maxSkillZipTotalBytes)
+		}
 		rc, err := f.Open()
 		if err != nil {
 			return "", fmt.Errorf("open zip entry: %w", err)
@@ -921,11 +940,16 @@ func (s *SkillsStore) ImportFromZip(zipPath string) (string, error) {
 			rc.Close()
 			return "", fmt.Errorf("create: %w", err)
 		}
-		_, err = io.Copy(out, rc)
+		// S-06: 见上面的 remaining/LimitReader 说明。
+		n, copyErr := io.Copy(out, io.LimitReader(rc, remaining+1))
 		rc.Close()
 		out.Close()
-		if err != nil {
-			return "", fmt.Errorf("copy: %w", err)
+		if copyErr != nil {
+			return "", fmt.Errorf("copy: %w", copyErr)
+		}
+		written += n
+		if n > remaining {
+			return "", fmt.Errorf("skill archive exceeds %d bytes uncompressed", maxSkillZipTotalBytes)
 		}
 	}
 

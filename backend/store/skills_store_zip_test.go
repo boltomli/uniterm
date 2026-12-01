@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -216,5 +217,69 @@ func TestSkillsStore_ImportFromZipValidStillWorks(t *testing.T) {
 	}
 	if len(prefs.Prefs) != 1 || prefs.Prefs[0].Name != "demo-skill" || !prefs.Prefs[0].Locked {
 		t.Fatalf("unexpected prefs: %+v", prefs.Prefs)
+	}
+}
+
+// S-06: 解压预算回归用例。F-01 管住「写到哪」，这里管住「写多少」：
+// 条目数与未压缩总量都必须有上限，否则一个 deflate bomb 能把磁盘写满。
+
+func TestSkillsStore_ImportFromZipRejectsTooManyEntries(t *testing.T) {
+	root, _, _ := setupZipImportTemp(t)
+	zipPath := filepath.Join(root, "zips", "many.zip")
+	if err := os.MkdirAll(filepath.Dir(zipPath), 0755); err != nil {
+		t.Fatalf("mkdir zips: %v", err)
+	}
+	entries := []zipEntry{{name: "skill/SKILL.md", content: zipSkillMD}}
+	for i := 0; i <= maxSkillZipEntries; i++ {
+		entries = append(entries, zipEntry{
+			name:    "skill/references/f" + strconv.Itoa(i) + ".md",
+			content: "x",
+		})
+	}
+	writeTestZip(t, zipPath, entries)
+
+	s := NewSkillsStore(filepath.Join(root, "cfg"))
+	_, err := s.ImportFromZip(zipPath)
+	if err == nil {
+		t.Fatalf("ImportFromZip should refuse a zip with %d entries", len(entries))
+	}
+	if !strings.Contains(err.Error(), "entries") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(s.skillsRoot(), "demo-skill")); statErr == nil {
+		t.Fatal("rejected archive must not be installed")
+	}
+}
+
+func TestSkillsStore_ImportFromZipRejectsDecompressionBomb(t *testing.T) {
+	root, _, _ := setupZipImportTemp(t)
+	zipPath := filepath.Join(root, "zips", "bomb.zip")
+	if err := os.MkdirAll(filepath.Dir(zipPath), 0755); err != nil {
+		t.Fatalf("mkdir zips: %v", err)
+	}
+	// 33 MiB of zeros deflates to a few KiB, i.e. exactly the shape of a
+	// decompression bomb: tiny archive, outsized extraction.
+	bomb := make([]byte, maxSkillZipTotalBytes+1<<20)
+	writeTestZip(t, zipPath, []zipEntry{
+		{name: "skill/SKILL.md", content: zipSkillMD},
+		{name: "skill/references/big.bin", content: string(bomb)},
+	})
+
+	fi, err := os.Stat(zipPath)
+	if err != nil {
+		t.Fatalf("stat zip: %v", err)
+	}
+	if fi.Size() > 1<<20 {
+		t.Fatalf("test fixture is not a bomb: archive is %d bytes", fi.Size())
+	}
+
+	s := NewSkillsStore(filepath.Join(root, "cfg"))
+	if _, err := s.ImportFromZip(zipPath); err == nil {
+		t.Fatal("ImportFromZip should refuse an archive that exceeds the uncompressed budget")
+	} else if !strings.Contains(err.Error(), "uncompressed") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(s.skillsRoot(), "demo-skill")); statErr == nil {
+		t.Fatal("rejected archive must not be installed")
 	}
 }
