@@ -172,8 +172,16 @@ func TestWebDAVBackendFetchAllRejectsBeforeWritingAnything(t *testing.T) {
 	fakeDAVPut(f, manifestName, mustJSON(manifest))
 	fakeDAVPut(f, "connections.json", []byte("cipher"))
 
-	mirror := t.TempDir()
-	outside := filepath.Dir(filepath.Dir(mirror))
+	// Scan this test's own private area instead of the shared %TEMP% root:
+	// other packages' tests write there concurrently under `go test ./...`, so a
+	// before/after diff of %TEMP% reports their files as our leaks. Nesting the
+	// mirror two levels deep keeps a "../../evil.txt" escape inside the scan.
+	base := t.TempDir()
+	mirror := filepath.Join(base, "lvl0", "lvl1")
+	if err := os.MkdirAll(mirror, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := base
 	outsideBefore := testFilesUnder(t, outside)
 
 	if err := b.FetchAll(mirror); err == nil {
