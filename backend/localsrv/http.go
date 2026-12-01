@@ -307,10 +307,7 @@ func (m *Manager) StartHTTPServer(cfg HTTPConfig) (string, error) {
 		http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
 	})
 
-	srv := &http.Server{
-		Addr:    listenAddr(cfg.Port),
-		Handler: handler,
-	}
+	srv := newLocalHTTPServer(listenAddr(cfg.Port), handler)
 
 	ln, err := listen(ctx, "tcp", srv.Addr)
 	if err != nil {

@@ -64,10 +64,7 @@ func (m *Manager) StartS3Server(cfg S3Config) (string, error) {
 		m.handleS3(w, r, id, absRoot, cfg)
 	})
 
-	srv := &http.Server{
-		Addr:    listenAddr(cfg.Port),
-		Handler: handler,
-	}
+	srv := newLocalHTTPServer(listenAddr(cfg.Port), handler)
 
 	ln, err := listen(ctx, "tcp", srv.Addr)
 	if err != nil {
