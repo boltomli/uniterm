@@ -179,7 +179,7 @@ func (p *VNCProxy) Start() (string, error) {
 	p.wg.Add(1)
 	go func() {
 		defer p.wg.Done()
-		_ = http.Serve(ln, mux)
+		_ = newWSProxyServer(mux).Serve(ln)
 	}()
 
 	log.Writef("[VNCProxy] Listening on ws://127.0.0.1:%d, target: %s", addr.Port, p.target)

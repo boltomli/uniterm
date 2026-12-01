@@ -256,7 +256,7 @@ func (p *RDPProxy) Start() (string, error) {
 
 	go func() {
 		defer p.wg.Done()
-		_ = http.Serve(ln, mux)
+		_ = newWSProxyServer(mux).Serve(ln)
 	}()
 
 	return sessionProxyAddress(p.authToken, fmt.Sprintf("ws://127.0.0.1:%d/%s", addr.Port, p.authToken)), nil

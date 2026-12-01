@@ -93,7 +93,7 @@ func (p *SPICEProxy) Start() (string, error) {
 		}
 		p.handleWebSocket(ws)
 	})
-	p.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	p.server = newWSProxyServer(mux)
 	// Also reachable through the server build's /api/web mount: the gateway
 	// resolves the internal listener via the lookup endpoint and relays the
 	// upgrade here (the asset server itself cannot upgrade).
