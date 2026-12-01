@@ -241,6 +241,89 @@ func IsLoopbackAPIBase(base string) bool {
 	return host == "localhost" || host == "::1"
 }
 
+// updateAPIBase returns the configured self-hosted/test API base scheme and
+// hostname. Only the explicitly configured host may use plain HTTP; every
+// official URL must stay HTTPS.
+func updateAPIBase() (scheme, host string) {
+	base := os.Getenv("UNITERM_UPDATE_API_BASE")
+	if base == "" {
+		return "", ""
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return "", ""
+	}
+	return strings.ToLower(u.Scheme), strings.ToLower(u.Hostname())
+}
+
+// configuredHostAllowsScheme reports whether the URL host is the explicitly
+// configured update API base host and its scheme is acceptable for that
+// override (HTTPS always; plain HTTP only when the operator configured an
+// HTTP base, which is how the local end-to-end autotest and self-hosted
+// mirrors run).
+func configuredHostAllowsScheme(scheme, host string) bool {
+	baseScheme, baseHost := updateAPIBase()
+	if baseHost == "" || host != baseHost {
+		return false
+	}
+	return scheme == "https" || (baseScheme == "http" && scheme == "http")
+}
+
+const (
+	githubDownloadPrefix = "/ys-ll/uniterm/releases/download/"
+	giteeDownloadPrefix  = "/ys-l/uniterm/releases/download/"
+)
+
+// allowedDownloadURL validates a candidate's first network hop: HTTPS (or the
+// explicitly configured UNITERM_UPDATE_API_BASE host), and either an official
+// release-download path or the configured API base host.
+func allowedDownloadURL(raw string) error {
+	return validateUpdateURL(raw, true)
+}
+
+// allowedRedirectURL validates every redirect hop. The official asset CDNs and
+// the configured API base host are permitted; the first-hop path rule is not
+// repeated because CDN paths are opaque.
+func allowedRedirectURL(raw string) error {
+	return validateUpdateURL(raw, false)
+}
+
+func validateUpdateURL(raw string, firstHop bool) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return fmt.Errorf("invalid update URL %q: %w", raw, err)
+	}
+	if u.Host == "" {
+		return fmt.Errorf("update URL %q has no host", raw)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if configuredHostAllowsScheme(scheme, host) {
+		return nil
+	}
+	if scheme != "https" {
+		return fmt.Errorf("update URL %q is not HTTPS", raw)
+	}
+	if firstHop {
+		switch host {
+		case "github.com":
+			if strings.HasPrefix(u.Path, githubDownloadPrefix) {
+				return nil
+			}
+		case "gitee.com":
+			if strings.HasPrefix(u.Path, giteeDownloadPrefix) {
+				return nil
+			}
+		}
+		return fmt.Errorf("update URL %q (host %s) is not an official release download", raw, u.Host)
+	}
+	switch host {
+	case "release-assets.githubusercontent.com", "objects.githubusercontent.com", "foruda.gitee.com", "gitee.com":
+		return nil
+	}
+	return fmt.Errorf("update redirect to %q is not an official host", raw)
+}
+
 // sourceReleaseURL returns the human-facing release page for a source.
 func sourceReleaseURL(source string) string {
 	if source == "gitee" {
@@ -327,7 +410,7 @@ func otherSource(source string) string {
 // A missing signature, a failed fetch or a rejected signature returns an
 // empty map — the same fail-closed path as a missing checksums.txt, so every
 // candidate is refused at download time.
-func fetchChecksums(rel *release) map[string]string {
+func fetchChecksums(rel *release) (map[string]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
@@ -342,43 +425,40 @@ func fetchChecksums(rel *release) map[string]string {
 	}
 	if sumsURL == "" {
 		log.Writef("[update] release has no checksums.txt; downloads will be refused (fail closed)")
-		return map[string]string{}
-	}
-	if sigURL == "" {
-		log.Writef("[update] release has no checksums.txt.sig; refusing unsigned checksums (fail closed)")
-		return map[string]string{}
+		return map[string]string{}, nil
 	}
 	if err := validateAssetURL(sumsURL); err != nil {
 		log.Writef("[update] skipping checksums.txt: %v", err)
-		return map[string]string{}
-	}
-	if err := validateAssetURL(sigURL); err != nil {
-		log.Writef("[update] skipping checksums.txt.sig: %v", err)
-		return map[string]string{}
+		return map[string]string{}, err
 	}
 
 	data, err := fetchReleaseAsset(ctx, sumsURL, "checksums.txt")
 	if err != nil {
 		log.Writef("[update] checksums fetch failed: %v (fail closed)", err)
-		return map[string]string{}
+		return map[string]string{}, err
+	}
+	if sigURL == "" {
+		log.Writef("[update] release has no checksums.txt.sig; refusing unsigned checksums (fail closed)")
+		return map[string]string{}, nil
 	}
 	sig, err := fetchReleaseAsset(ctx, sigURL, "checksums.txt.sig")
 	if err != nil {
 		log.Writef("[update] checksums signature fetch failed: %v (fail closed)", err)
-		return map[string]string{}
+		return map[string]string{}, nil
 	}
 	if err := VerifyChecksumsSignature(data, sig); err != nil {
 		log.Writef("[update] checksums.txt signature rejected: %v (fail closed)", err)
-		return map[string]string{}
+		return map[string]string{}, nil
 	}
 
 	sums := parseChecksums(data)
-	log.Writef("[update] checksums.txt signature verified; parsed %d checksums", len(sums))
-	return sums
+	if len(sums) == 0 {
+		return map[string]string{}, fmt.Errorf("checksums payload did not yield any entries")
+	}
+	log.Writef("[update] checksums.txt parsed into %d entries", len(sums))
+	return sums, nil
 }
 
-// fetchReleaseAsset downloads one release asset body, honouring the same URL
-// allowlist as the asset candidates and the caller's context budget.
 func fetchReleaseAsset(ctx context.Context, assetURL, label string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", assetURL, nil)
 	if err != nil {
@@ -394,6 +474,31 @@ func fetchReleaseAsset(ctx context.Context, assetURL, label string) ([]byte, err
 		return nil, fmt.Errorf("%s: HTTP %d", label, resp.StatusCode)
 	}
 	return io.ReadAll(resp.Body)
+}
+
+// checksumsFor prefers the primary release's checksums.txt and falls back to
+// the mirror when the primary is absent, empty, or failed to download. A
+// release with no usable checksums anywhere yields an empty map, which the
+// downloader later rejects because every candidate lacks a SHA256.
+func checksumsFor(primary, mirror *release) map[string]string {
+	sums, err := fetchChecksums(primary)
+	if err == nil && len(sums) > 0 {
+		return sums
+	}
+	if err != nil {
+		log.Writef("[update] primary checksums unavailable: %v", err)
+	}
+	if mirror != nil {
+		mirrorSums, mirrorErr := fetchChecksums(mirror)
+		if mirrorErr == nil && len(mirrorSums) > 0 {
+			log.Writef("[update] using mirror checksums")
+			return mirrorSums
+		}
+		if mirrorErr != nil {
+			log.Writef("[update] mirror checksums unavailable: %v", mirrorErr)
+		}
+	}
+	return sums
 }
 
 // classifyAsset buckets an asset name by its update payload kind. Any .zip is
@@ -536,18 +641,10 @@ func Check(currentVersion, source string) (*UpdateInfo, error) {
 		log.Writef("[update] %s release fetch still in flight; continuing without it", other)
 	}
 
-	// Checksums: prefer the primary source's checksums.txt, fall back to the
-	// mirror's. Without them every candidate is refused at download time, so
-	// say so loudly instead of silently producing an uninstallable update.
-	sums := fetchChecksums(primary)
-	if len(sums) == 0 {
-		if rel2, ok := rels[otherSource(source)]; ok {
-			sums = fetchChecksums(rel2)
-		}
-	}
-	if len(sums) == 0 {
-		log.Writef("[update] no checksums available for %s; downloads will be refused (fail closed)", primary.TagName)
-	}
+	// Checksums: prefer the primary source's checksums.txt; fall back to the
+	// mirror when it is absent or failed. An update with no usable checksums
+	// still yields candidates, but the downloader rejects them as fail-closed.
+	sums := checksumsFor(primary, rels[otherSource(source)])
 
 	result.Assets = candidatesFor(runtime.GOOS, runtime.GOARCH, DetectChannel(), source, rels, sums)
 	log.Writef("[update] %d candidate asset(s) for channel %s", len(result.Assets), DetectChannel())

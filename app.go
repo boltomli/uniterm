@@ -37,6 +37,7 @@ import (
 	"github.com/ys-ll/uniterm/backend/packetcap"
 	"github.com/ys-ll/uniterm/backend/platform"
 	"github.com/ys-ll/uniterm/backend/session"
+	"github.com/ys-ll/uniterm/backend/serverpolicy"
 	"github.com/ys-ll/uniterm/backend/store"
 	"github.com/ys-ll/uniterm/backend/sync"
 	"github.com/ys-ll/uniterm/backend/update"
@@ -61,7 +62,13 @@ type App struct {
 	// quitting marks that the full shutdown sequence (App.shutdown) has begun.
 	// Set by shutdown(); the native-close hook (main.go) reads it to let
 	// already-quitting closes pass through to the default close handler.
-	quitting             atomic.Bool
+	quitting atomic.Bool
+	// Launch / deep-link state (issue #1571).
+	startHidden     bool
+	forceStartMCP   bool
+	deepLinkMu      stdsync.Mutex
+	deepLinkReady   bool
+	pendingDeepLink *DeepLinkAction
 	connectionStore      *store.ConnectionStore
 	aiSessionStore       *store.AISessionStore
 	settingsStore        *store.SettingsStore
@@ -112,6 +119,10 @@ type App struct {
 	// constructors. Resolved at startup; finalized by bootstrap in a later task.
 	dataDir         string
 	credentialStore *credentials.Store
+	// storesReady is set once the store-backed services (MCP listener, tunnels)
+	// have completed their first bootstrap. MCP tool handlers consult it before
+	// touching stores so a webview cannot race the bootstrap.
+	storesReady bool
 	// storesInitOnce makes the store bootstrap single-shot: ServiceStartup,
 	// a first-run SetDataDir and two racing SetDataDir calls all funnel
 	// through initStores, and the body starts background goroutines
@@ -705,11 +716,20 @@ func (a *App) bootstrapStores(dataDir string, upgrade bool) {
 		}
 	}
 
-	// External-agent MCP server: auto-start when enabled in settings.
+	a.storesReady = true
+
+	// External-agent MCP server: auto-start when enabled in settings, or when
+	// explicitly requested via CLI (--start-mcp) / deep link (uniterm://mcp/start).
 	a.mcpApprovals = make(map[string]chan mcpApprovalVerdict)
-	if err := a.StartMCP(); err != nil {
-		log.Writef("mcp: start failed: %v", err)
-		a.emit("app:startup-error", "MCP server: "+err.Error())
+	var mcpErr error
+	if a.forceStartMCP {
+		mcpErr = a.EnsureMCPRunning()
+	} else {
+		mcpErr = a.StartMCP()
+	}
+	if mcpErr != nil {
+		log.Writef("mcp: start failed: %v", mcpErr)
+		a.emit("app:startup-error", "MCP server: "+mcpErr.Error())
 	}
 
 	// MCP client: connect persisted external servers so their tools are
@@ -721,11 +741,13 @@ func (a *App) bootstrapStores(dataDir string, upgrade bool) {
 	// relaunched instance can otherwise land behind other windows; the short delay
 	// keeps this one-shot raise inside the window where the old (foreground)
 	// process is still alive, which is what grants the set-foreground permission
-	// (see RelaunchApp). No-op on other platforms.
-	go func() {
-		time.Sleep(250 * time.Millisecond)
-		a.bringMainWindowToFront()
-	}()
+	// (see RelaunchApp). No-op on other platforms or when started hidden in tray.
+	if !a.startHidden {
+		go func() {
+			time.Sleep(250 * time.Millisecond)
+			a.bringMainWindowToFront()
+		}()
+	}
 
 	// Drain any non-fatal init failures and surface them to the frontend so
 	// the user sees a banner instead of getting an NPE on the first store
@@ -1731,6 +1753,10 @@ func (a *App) ExportConnections(destPath, password string) error {
 	if a.connectionStore == nil {
 		return fmt.Errorf("connection store not initialized")
 	}
+	destPath, err := a.confineLocalPath(destPath)
+	if err != nil {
+		return err
+	}
 	data, err := a.connectionStore.Load()
 	if err != nil {
 		return err
@@ -1786,6 +1812,10 @@ func (a *App) ParseImportFile(format, srcPath, password string) (*importer.Impor
 		if err := requireFileGrant(srcPath); err != nil {
 			return nil, err
 		}
+	}
+	srcPath, err := a.confineLocalPath(srcPath)
+	if err != nil {
+		return nil, err
 	}
 	return importer.Parse(format, srcPath, importer.ParseOptions{Password: password})
 }
@@ -2249,6 +2279,10 @@ var allowedBgExt = map[string]string{
 // returns the stored file name. It does NOT touch local_state.json.
 func (a *App) SetBackgroundImage(srcPath string) (string, error) {
 	if err := requireFileGrant(srcPath); err != nil {
+		return "", err
+	}
+	srcPath, err := a.confineLocalPath(srcPath)
+	if err != nil {
 		return "", err
 	}
 	ext := strings.ToLower(filepath.Ext(srcPath))
@@ -3147,6 +3181,20 @@ func (a *App) GetSaveTempPath(fileName string) (string, error) {
 	if name == "" || name == "." || name == ".." {
 		name = "export.bin"
 	}
+	if serverMode {
+		// Server mode: the only writable staging area a tenant gets is the
+		// /api/web staging root, so exports/zmodem downloads land there and are
+		// confined by the same roots as every other tenant path.
+		staging, err := serverStagingDir()
+		if err != nil {
+			return "", err
+		}
+		dir := filepath.Join(staging, "save")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", err
+		}
+		return filepath.Join(dir, fmt.Sprintf("%d_%s", time.Now().UnixNano(), name)), nil
+	}
 	dir := filepath.Join(os.TempDir(), "save")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
@@ -3192,12 +3240,24 @@ func (a *App) GetAllFonts() ([]platform.FontInfo, error) {
 type AppInfo struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	// Features reports, per server-policy group, whether the backend bound
+	// that group's methods. The frontend uses it to hide UI for denied
+	// feature groups instead of calling unbound methods (which surface as
+	// "unknown bound method id" errors). Desktop builds report every group
+	// enabled (AllowAll).
+	Features map[string]bool `json:"features"`
 }
 
 func (a *App) GetAppInfo() AppInfo {
+	policy := currentServerPolicy()
+	features := make(map[string]bool, len(serverpolicy.Groups))
+	for _, group := range serverpolicy.Groups {
+		features[string(group)] = policy.Enabled(group)
+	}
 	return AppInfo{
-		Name:    "Carrear's Terminal",
-		Version: Version,
+		Name:     "Carrear's Terminal",
+		Version:  Version,
+		Features: features,
 	}
 }
 
@@ -4218,6 +4278,14 @@ func (a *App) FirewallListRules(connID, user, password string) ([]firewall.PortR
 // TestConnection returns a short human-readable description on success, or a
 // readable error (never echoing the password) on failure.
 func (a *App) TestConnection(config session.ConnectionConfig) (string, error) {
+	// SQLite carries a worker-local file in Host; confine it before any probe.
+	if config.DBType == "sqlite" {
+		host, err := a.confineSQLiteHost(config.Host)
+		if err != nil {
+			return "", err
+		}
+		config.Host = host
+	}
 	// Resolve the secrets the redacted frontend config no longer carries
 	// (login password, key passphrase / inline key, sentinel and inline
 	// kubeconfig secrets) from the store, by connection ID — mirrors
@@ -4262,6 +4330,11 @@ func (a *App) TestConnection(config session.ConnectionConfig) (string, error) {
 func (a *App) testContainerConnection(config session.ConnectionConfig) (string, error) {
 	if a.connectionStore == nil {
 		return "", fmt.Errorf("connection store not initialized")
+	}
+	// A local probe runs the worker's container CLI, so it follows the same
+	// transport rule as ContainerConnect. SSH probes are unaffected.
+	if err := a.checkContainerTransport(config.ContainerTransport); err != nil {
+		return "", err
 	}
 	rt := container.Runtime(config.ContainerRuntime)
 
@@ -4341,7 +4414,7 @@ func (a *App) testK8sConnection(config session.ConnectionConfig) (string, error)
 	if sourceIsPath {
 		source = config.K8sConfigPath
 	}
-	raw, err := readKubeconfigSource(source, sourceIsPath)
+	raw, err := a.readKubeconfigSource(source, sourceIsPath)
 	if err != nil {
 		return "", err
 	}

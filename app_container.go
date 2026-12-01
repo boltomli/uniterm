@@ -25,7 +25,7 @@ func (a *App) K8sListContexts(source string, sourceIsPath bool) ([]K8sContextInf
 			return nil, err
 		}
 	}
-	raw, err := readKubeconfigSource(source, sourceIsPath)
+	raw, err := a.readKubeconfigSource(source, sourceIsPath)
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +43,7 @@ func (a *App) K8sConnect(source string, sourceIsPath bool, contextName string,
 			return "", err
 		}
 	}
-	raw, err := readKubeconfigSource(source, sourceIsPath)
+	raw, err := a.readKubeconfigSource(source, sourceIsPath)
 	if err != nil {
 		return "", err
 	}
@@ -191,11 +191,19 @@ func expandHomePath(p string) string {
 	return p
 }
 
-func readKubeconfigSource(source string, sourceIsPath bool) ([]byte, error) {
+func (a *App) readKubeconfigSource(source string, sourceIsPath bool) ([]byte, error) {
 	if !sourceIsPath {
 		return []byte(source), nil
 	}
-	return os.ReadFile(expandHomePath(source))
+	source = expandHomePath(source)
+	// Server mode: a path-form kubeconfig is a tenant local file, so it must
+	// stay inside the tenant roots. Inline YAML (sourceIsPath=false) is not
+	// touched. Desktop confinement is a no-op.
+	confined, err := a.confineLocalPath(source)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(confined)
 }
 
 // grantKubeconfigPath gates the sourceIsPath kubeconfig flow on the file
@@ -269,6 +277,12 @@ func (a *App) ContainerConnect(connectionID, sshUser, sshPassword, tunnelUser, t
 	}
 	if cfg.Type != "container" {
 		return fmt.Errorf("connection %s is not a container connection", connectionID)
+	}
+	// Transport guard: the worker-local engine is denied unless the operator
+	// enabled workerDocker with iAcceptRisk. The discriminator is
+	// ContainerTransport only; sshUser is optional credential completion.
+	if err := a.checkContainerTransport(cfg.ContainerTransport); err != nil {
+		return err
 	}
 	rt := container.Runtime(cfg.ContainerRuntime)
 
@@ -538,6 +552,25 @@ func (a *App) createContainerFileSession(config session.ConnectionConfig) (*sess
 	if a.containerManager == nil {
 		return nil, fmt.Errorf("container manager not initialized")
 	}
+	// Same transport rule as ContainerConnect. The frontend normally forwards
+	// the connection config, but a caller can omit ContainerTransport, so fall
+	// back to the stored connection before deciding. A container-file session
+	// can only use an established provider below, and a local provider can only
+	// have been established through the guarded ContainerConnect path.
+	transport := config.ContainerTransport
+	if transport == "" && a.connectionStore != nil {
+		if data, err := a.connectionStore.Load(); err == nil {
+			for _, c := range data.Connections {
+				if c.ID == config.ID {
+					transport = c.ContainerTransport
+					break
+				}
+			}
+		}
+	}
+	if err := a.checkContainerTransport(transport); err != nil {
+		return nil, err
+	}
 	// 按 connID 分发：容器连接走 docker exec/cp，k8s 连接走 exec WebSocket
 	//（k8s 复用 config.ID 作为 k8s 连接 key，config.ContainerID 为 Pod 名）
 	id := uuid.New().String()
@@ -581,6 +614,10 @@ func (a *App) ContainerCancelImageOperation(operationID string) {
 }
 
 func (a *App) ContainerLoadImage(operationID, archivePath string) (string, error) {
+	archivePath, err := a.confineLocalPath(archivePath)
+	if err != nil {
+		return "", err
+	}
 	return a.containerManager.LoadImageFile(operationID, archivePath)
 }
 

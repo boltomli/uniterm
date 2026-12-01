@@ -14,7 +14,7 @@
           class="filter-icon-btn"
           :title="collapsed ? t('sftp.transferPanel.show') : t('sftp.transferPanel.hide')"
           @click="emit('update:collapsed', !collapsed)"
-        ><el-icon><ChevronDown v-if="!collapsed" :size="lucideSize('0.875rem')" /><ChevronUp v-else :size="lucideSize('0.875rem')" /></el-icon></button>
+        ><el-icon><ChevronDown v-if="!collapsed" :size="lucideSize('0.875rem')" /><ChevronUp v-else :size="lucideSize('0.875rem')" /></el-icon></button>]
         <span v-if="title" class="transfer-panel-title">{{ title }}</span>
       </div>
       <div class="transfer-panel-actions">
@@ -24,12 +24,8 @@
           :disabled="!hasFinished"
           :title="t('companion.clearTransfers')"
           @click="emit('clearCompleted')"
-        ><el-icon><BrushCleaning :size="lucideSize('0.875rem')" /></el-icon></button>
-        <slot name="actions-end" />
-      </div>
-    </div>
-    <div v-if="!collapsed && !tasks.length" class="transfer-empty">{{ t('companion.noTransfers') }}</div>
-    <div v-else-if="!collapsed" class="transfer-progress-bar">
+        ><el-icon><BrushCleaning :size="lucideSize('0.875rem')" /></el-icon></button>]
+        ><el-icon><BrushCleaning :size="lucideSize('0.875rem')" /></el-icon></button>]
       <div v-for="task in tasks" :key="task.id" class="transfer-task-wrap">
         <div class="transfer-task">
           <span class="task-type"><ArrowUp v-if="task.type === 'upload'" :size="lucideSize('0.75rem')" /><ArrowDown v-else :size="lucideSize('0.75rem')" /></span>
@@ -129,9 +125,13 @@ const { t } = useI18n()
 const panelRef = ref<HTMLElement | null>(null)
 
 /* Clicking anywhere on the title bar toggles collapse — same as the chevron
-   button. Clicks on real controls (buttons etc.) keep their own action. */
+   button. The chevron carries @click.stop so its own toggle can never pair
+   with this one into a double-fire (WebView2: an svg target here made the
+   button-level closest() guard unreliable, and the two handlers cancelled
+   each other out — icon clicks then looked dead). Clicks on the other head
+   controls keep their own action via the closest() guard below. */
 function onHeadClick(e: MouseEvent) {
-  if ((e.target as HTMLElement).closest('button, a, input, [role="button"]')) return
+  if ((e.target as Element).closest('button, a, input, [role="button"]')) return
   emit('update:collapsed', !props.collapsed)
 }
 

@@ -422,10 +422,18 @@ func (a *App) DBUpdateRowsAtomic(sessionID, dbName, schema, tableName string, up
 }
 
 func (a *App) DBPreviewCSV(path string) (*database.CSVPreview, error) {
+	path, err := a.confineLocalPath(path)
+	if err != nil {
+		return nil, err
+	}
 	return database.PreviewCSV(path)
 }
 
 func (a *App) DBImportCSV(sessionID, dbName, schema, tableName, path string, mapping []database.CSVColumnMapping) (int, error) {
+	path, err := a.confineLocalPath(path)
+	if err != nil {
+		return 0, err
+	}
 	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		return 0, err

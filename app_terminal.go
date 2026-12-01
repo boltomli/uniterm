@@ -49,8 +49,17 @@ func (a *App) CreateSession(sessionType string, config session.ConnectionConfig)
 	// secrets (users.json, JWT key). Disabled unconditionally. local-file
 	// browses the same filesystem, and wsl-file reaches the host's distro
 	// through wsl.exe, so both are disabled for the same reason.
-	if serverMode && isLocalSessionType(sessionType) {
-		return nil, fmt.Errorf("local sessions are disabled in server mode")
+	if serverMode && (sessionType == "local" || sessionType == "local-file" || sessionType == "wsl-file") {
+		return nil, fmt.Errorf("local terminals are disabled in server mode")
+	}
+	// SQLite uses config.Host as a worker-local database file; confine it
+	// before the session manager opens it.
+	if sessionType == "database" && config.DBType == "sqlite" {
+		host, err := a.confineSQLiteHost(config.Host)
+		if err != nil {
+			return nil, err
+		}
+		config.Host = host
 	}
 	log.Writef("[CreateSession] type=%s, dbType=%s, host=%s, port=%d, user=%s, dbName=%s, name=%s",
 		sessionType, config.DBType, config.Host, config.Port, config.User, config.DBName, config.Name)
@@ -790,6 +799,10 @@ func (a *App) ReadFileBase64(path string) (string, error) {
 	if err := requireFileGrant(path); err != nil {
 		return "", err
 	}
+	path, err := a.confineLocalPath(path)
+	if err != nil {
+		return "", err
+	}
 	// Stat BEFORE reading (S-01): the size check must happen before the
 	// allocation os.ReadFile would make.
 	info, err := os.Stat(path)
@@ -814,6 +827,10 @@ func (a *App) FileSize(path string) (int64, error) {
 	if err := requireFileGrant(path); err != nil {
 		return 0, err
 	}
+	path, err := a.confineLocalPath(path)
+	if err != nil {
+		return 0, err
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return 0, fmt.Errorf("stat file: %w", err)
@@ -835,6 +852,10 @@ func (a *App) ReadFileChunkBase64(path string, offset int64, length int64) (stri
 		return "", fmt.Errorf("length must be positive")
 	}
 
+	path, err := a.confineLocalPath(path)
+	if err != nil {
+		return "", err
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return "", fmt.Errorf("open file: %w", err)
@@ -912,6 +933,10 @@ func (a *App) WriteFileBase64(path string, base64Data string) error {
 	if err := requireFileGrant(path); err != nil {
 		return err
 	}
+	path, err := a.confineLocalPath(path)
+	if err != nil {
+		return err
+	}
 	data, err := base64.StdEncoding.DecodeString(base64Data)
 	if err != nil {
 		return fmt.Errorf("decode base64: %w", err)
@@ -932,6 +957,10 @@ func (a *App) WriteFileBase64(path string, base64Data string) error {
 
 func (a *App) AppendFileBase64(path string, base64Data string, offset int64) error {
 	if err := requireFileGrant(path); err != nil {
+		return err
+	}
+	path, err := a.confineLocalPath(path)
+	if err != nil {
 		return err
 	}
 	// S-02: bound the allocation BEFORE decoding, consistent with
@@ -1389,6 +1418,13 @@ func (a *App) EnableSessionOutputLog(panelID, dir string) (string, error) {
 			return "", err
 		}
 	}
+	if dir != "" {
+		confined, err := a.confineLocalPath(dir)
+		if err != nil {
+			return "", err
+		}
+		dir = confined
+	}
 	name, host, protocol := a.panelLogTitle(panelID)
 	a.sessionLogSettingsMu.RLock()
 	filenameTemplate := a.sessionLogFilename
@@ -1544,8 +1580,13 @@ func (a *App) setSessionLogAutoStart(v bool) {
 // autoLogRequested reports whether a freshly created session should have
 // its output log started automatically: either the global
 // sessionLogAutoStart setting is on, or the connection opted in via
-// LogOnConnect.
+// LogOnConnect. Server (multi-user web) builds always answer false: the
+// log file would land on the worker's disk where the browser user cannot
+// reach it, so auto-logging is skipped there entirely.
 func (a *App) autoLogRequested(sessionID string) bool {
+	if serverMode {
+		return false
+	}
 	a.sessionLogSettingsMu.RLock()
 	auto := a.sessionLogAutoStart
 	a.sessionLogSettingsMu.RUnlock()
@@ -1695,11 +1736,19 @@ func (a *App) RecorderStart(sessionID string, width int, height int, title strin
 // No-op (returns nil) if the path is not an open recording — the frontend
 // data path must not error when a recording was stopped concurrently.
 func (a *App) RecorderWriteData(filePath string, data string) error {
+	filePath, err := a.confineLocalPath(filePath)
+	if err != nil {
+		return err
+	}
 	return recorderInst().WriteRecordingData(filePath, data)
 }
 
 // RecorderStop flushes and closes the recording at filePath. Idempotent.
 func (a *App) RecorderStop(filePath string) error {
+	filePath, err := a.confineLocalPath(filePath)
+	if err != nil {
+		return err
+	}
 	return recorderInst().StopRecording(filePath)
 }
 
@@ -1730,6 +1779,10 @@ func (a *App) RecorderDelete(filePath string) error {
 	if err := requireFileGrant(filePath); err != nil {
 		return err
 	}
+	filePath, err := a.confineLocalPath(filePath)
+	if err != nil {
+		return err
+	}
 	return recorderInst().DeleteRecording(filePath)
 }
 
@@ -1737,6 +1790,10 @@ func (a *App) RecorderDelete(filePath string) error {
 // player parses the header + data rows to drive xterm.js replay.
 func (a *App) RecorderGetContent(filePath string) (string, error) {
 	if err := requireFileGrant(filePath); err != nil {
+		return "", err
+	}
+	filePath, err := a.confineLocalPath(filePath)
+	if err != nil {
 		return "", err
 	}
 	return recorderInst().GetRecordingContent(filePath)

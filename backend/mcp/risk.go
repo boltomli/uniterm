@@ -81,8 +81,18 @@ func classifyCommand(cmd string) RiskClass {
 func splitSegments(cmd string) []string {
 	var segs []string
 	start := 0
-	for i := range len(cmd) {
-		switch cmd[i] {
+	var quote byte
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
 		case ';', '\n', '|':
 			segs = append(segs, cmd[start:i])
 			start = i + 1
@@ -96,7 +106,7 @@ func splitSegments(cmd string) []string {
 				next = cmd[i+1]
 			}
 			if prev == '>' || next == '>' {
-				continue // fd duplication or "&>" — not a separator
+				continue // fd duplication or redirect-ampersand - not a separator
 			}
 			segs = append(segs, cmd[start:i])
 			start = i + 1

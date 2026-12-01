@@ -20,10 +20,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jlaffaye/ftp"
-	"github.com/pkg/sftp"
 	"github.com/FZambia/sentinel"
 	"github.com/gomodule/redigo/redis"
+	"github.com/jlaffaye/ftp"
+	"github.com/pkg/sftp"
 	"github.com/rhnvrm/simples3"
 	"github.com/studio-b12/gowebdav"
 	"golang.org/x/crypto/ssh"
@@ -78,6 +78,17 @@ func ProbeConnection(config ConnectionConfig) (string, error) {
 			return probeElasticsearch(config)
 		}
 		return probeDatabase(config)
+	case "rdp":
+		return probeRDP(config)
+	case "vnc":
+		return probeVNC(config)
+	case "spice":
+		return probeSPICE(config)
+	case "x11-desktop":
+		// X11 desktop rides SSH + X11 forwarding: the SSH probe validates the
+		// port and credentials, then the remote desktop command and local X
+		// server checks complete the path the session will take.
+		return probeX11Desktop(config)
 	default:
 		return "", fmt.Errorf("connection type %q does not support connection testing", config.Type)
 	}

@@ -127,7 +127,19 @@ func (a *App) SftpListLocal(sessionID, dir string) (session.FileListResult, erro
 	// local-pane trust anchor is the user's explicit directory selection
 	// (OpenDirectoryDialog / drops → fileGrants); otherwise a compromised
 	// renderer could call SftpListLocal(sid, "/") and turn the session into
-	// an arbitrary local read/write primitive.
+	// an arbitrary local read/write primitive. In server mode the empty
+	// initial listing resolves to the tenant home, confined like any other path.
+	if serverMode && strings.TrimSpace(dir) == "" {
+		home, homeErr := os.UserHomeDir()
+		if homeErr != nil {
+			return session.FileListResult{}, homeErr
+		}
+		dir = home
+	}
+	dir, err = a.confineLocalPath(dir)
+	if err != nil {
+		return session.FileListResult{}, err
+	}
 	return fs.ListLocal(dir)
 }
 
@@ -201,6 +213,10 @@ func (a *App) SftpChangeLocalDir(sessionID, dir string) (session.FileListResult,
 	}
 	// F-04: navigation is browsing only — no root registration (see
 	// SftpListLocal).
+	dir, err = a.confineLocalPath(dir)
+	if err != nil {
+		return session.FileListResult{}, err
+	}
 	return fs.ChangeLocalDir(dir)
 }
 
@@ -267,6 +283,10 @@ func (a *App) SftpLocalRemove(sessionID, path string, recursive bool) error {
 	if err != nil {
 		return err
 	}
+	path, err = a.confineLocalPath(path)
+	if err != nil {
+		return err
+	}
 	return fs.LocalRemove(path, recursive)
 }
 
@@ -281,6 +301,14 @@ func (a *App) SftpLocalRename(sessionID, oldPath, newPath string) error {
 	if err != nil {
 		return err
 	}
+	oldPath, err = a.confineLocalPath(oldPath)
+	if err != nil {
+		return err
+	}
+	newPath, err = a.confineLocalPath(newPath)
+	if err != nil {
+		return err
+	}
 	return fs.LocalRename(oldPath, newPath)
 }
 
@@ -292,6 +320,10 @@ func (a *App) SftpLocalMkdir(sessionID, dir string) error {
 	if err != nil {
 		return err
 	}
+	dir, err = a.confineLocalPath(dir)
+	if err != nil {
+		return err
+	}
 	return fs.LocalMkdir(dir)
 }
 
@@ -300,6 +332,10 @@ func (a *App) SftpLocalGetContent(sessionID, localPath string) (string, error) {
 		return "", err
 	}
 	fs, err := a.getSftp(sessionID)
+	if err != nil {
+		return "", err
+	}
+	localPath, err = a.confineLocalPath(localPath)
 	if err != nil {
 		return "", err
 	}
@@ -315,6 +351,10 @@ func (a *App) SftpLocalPutContent(sessionID, localPath, contentBase64, encoding 
 		return err
 	}
 	fs, err := a.getSftp(sessionID)
+	if err != nil {
+		return err
+	}
+	localPath, err = a.confineLocalPath(localPath)
 	if err != nil {
 		return err
 	}
@@ -341,6 +381,14 @@ func (a *App) SftpLocalCopy(sessionID, oldPath, newPath string) error {
 	if err != nil {
 		return err
 	}
+	oldPath, err = a.confineLocalPath(oldPath)
+	if err != nil {
+		return err
+	}
+	newPath, err = a.confineLocalPath(newPath)
+	if err != nil {
+		return err
+	}
 	return fs.LocalCopy(oldPath, newPath)
 }
 
@@ -355,6 +403,14 @@ func (a *App) SftpLocalMove(sessionID, oldPath, newPath string) error {
 	if err != nil {
 		return err
 	}
+	oldPath, err = a.confineLocalPath(oldPath)
+	if err != nil {
+		return err
+	}
+	newPath, err = a.confineLocalPath(newPath)
+	if err != nil {
+		return err
+	}
 	return fs.LocalMove(oldPath, newPath)
 }
 
@@ -365,6 +421,10 @@ func (a *App) SftpGet(sessionID, remotePath, localPath string, recursive bool) (
 		return "", err
 	}
 	fs, err := a.getSftp(sessionID)
+	if err != nil {
+		return "", err
+	}
+	localPath, err = a.confineLocalPath(localPath)
 	if err != nil {
 		return "", err
 	}
@@ -397,6 +457,10 @@ func (a *App) SftpResumeTransfer(sessionID, taskID string) error {
 
 func (a *App) SftpPut(sessionID, localPath, remotePath string, recursive bool) (string, error) {
 	if err := rejectDotDotPath(localPath); err != nil {
+		return "", err
+	}
+	localPath, err := a.confineLocalPath(localPath)
+	if err != nil {
 		return "", err
 	}
 	// Auto-detect directories so drag-dropping a folder works even when

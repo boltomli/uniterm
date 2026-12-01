@@ -160,9 +160,9 @@
               <el-radio-group v-model="form.authType">
                 <el-radio-button v-if="supportsIdentityAuth" value="identity">{{ t('conn.identity') }}</el-radio-button>
                 <el-radio-button value="password">{{ t('conn.password') }}</el-radio-button>
-                <el-radio-button v-if="form.type === 'ssh' || form.type === 'scp' || form.type === 'sftp' || form.type === 'mosh' || form.type === 'x11-desktop'" value="key">{{ t('conn.keyPath') }}</el-radio-button>
+                <el-radio-button v-if="!webServerMode && (form.type === 'ssh' || form.type === 'scp' || form.type === 'sftp' || form.type === 'mosh' || form.type === 'x11-desktop')" value="key">{{ t('conn.keyPath') }}</el-radio-button>
                 <el-radio-button v-if="form.type === 'ssh' || form.type === 'scp' || form.type === 'sftp' || form.type === 'mosh' || form.type === 'x11-desktop'" value="keyText">{{ t('conn.keyText') }}</el-radio-button>
-                <el-radio-button v-if="(form.type === 'ssh' || form.type === 'scp' || form.type === 'sftp' || form.type === 'mosh' || form.type === 'x11-desktop') && !isMobilePlatform()" value="kerberos">{{ t('conn.kerberos') }}</el-radio-button>
+                <el-radio-button v-if="(form.type === 'ssh' || form.type === 'scp' || form.type === 'sftp' || form.type === 'mosh' || form.type === 'x11-desktop') && !isMobilePlatform() && !webServerMode" value="kerberos">{{ t('conn.kerberos') }}</el-radio-button>
                 <el-radio-button v-if="(isWindows || isMac) && (form.type === 'ssh' || form.type === 'scp' || form.type === 'sftp' || form.type === 'mosh' || form.type === 'x11-desktop')" value="agent">{{ t('conn.sshAgent') }}</el-radio-button>
                 <el-radio-button v-if="isElasticsearch" value="apikey">{{ t('conn.esAuthApiKey') }}</el-radio-button>
               </el-radio-group>
@@ -186,10 +186,10 @@
             <el-form-item v-if="form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'tcp' && form.type !== 'k8s' && form.type !== 'container' && form.authType !== 'identity' && ((form.authType === 'password') || form.type === 'vnc' || form.type === 'spice' || form.type === 'database' || form.type === 'telnet' || form.type === 'ftp' || form.type === 'smb' || form.type === 'webdav' || form.type === 's3' || isElasticsearch) && !(form.type === 'database' && form.dbType === 'rqlite') && !isSqliteDb" :label="form.type === 's3' ? 'Secret Key' : (isEsApiKey ? t('conn.esApiKey') : t('conn.password'))">
               <el-input v-model="form.password" type="password" show-password :key="passwordInputKey" :placeholder="form.type === 's3' ? 'Secret Access Key' : (isEsApiKey ? t('conn.esApiKeyPlaceholder') : savedSecretPlaceholder)" />
             </el-form-item>
-            <el-form-item v-if="form.authType === 'kerberos' && !isMobilePlatform()" :label="t('conn.kerberos')">
+            <el-form-item v-if="form.authType === 'kerberos' && !isMobilePlatform() && !webServerMode" :label="t('conn.kerberos')">
               <div class="field-hint">{{ t('conn.kerberosHint') }}</div>
             </el-form-item>
-            <el-form-item v-if="form.authType === 'kerberos' && !isMobilePlatform()" :label="t('conn.kerberosRealm')">
+            <el-form-item v-if="form.authType === 'kerberos' && !isMobilePlatform() && !webServerMode" :label="t('conn.kerberosRealm')">
               <el-input v-model="form.kerberosRealm" :placeholder="t('conn.kerberosRealmPlaceholder')" />
               <div class="field-hint">{{ t('conn.kerberosRealmHint') }}</div>
             </el-form-item>
@@ -212,7 +212,7 @@
                 <el-input v-model="form.sentinelPassword" type="password" show-password :key="passwordInputKey" :placeholder="t('conn.sentinelAuthHint')" />
               </el-form-item>
             </template>
-            <el-form-item v-if="form.authType === 'key' && (form.type === 'ssh' || form.type === 'scp' || form.type === 'sftp' || form.type === 'mosh' || form.type === 'x11-desktop')" :label="t('conn.keyPath')">
+            <el-form-item v-if="!webServerMode && form.authType === 'key' && (form.type === 'ssh' || form.type === 'scp' || form.type === 'sftp' || form.type === 'mosh' || form.type === 'x11-desktop')" :label="t('conn.keyPath')">
               <el-input v-model="form.keyPath" :placeholder="t('conn.keyPathPlaceholder')">
                 <template #append>
                   <div class="key-path-actions">
@@ -497,7 +497,8 @@
                      opening the panel from a terminal still lands at the shell's
                      cwd. -->
                 <template v-if="hasFileStartPaths">
-                  <el-form-item :label="t('conn.localStartPath')">
+                  <!-- The local pane (and with it this start path) does not exist in web -->
+                  <el-form-item v-if="!webServerMode" :label="t('conn.localStartPath')">
                     <el-input v-model="form.localDir" :placeholder="t('conn.localStartPathPlaceholder')" clearable />
                   </el-form-item>
                   <el-form-item :label="t('conn.remoteStartPath')">
@@ -518,7 +519,15 @@
                   <el-switch v-model="form.agentForwarding" />
                   <span class="field-hint hint-after-switch">{{ t('conn.agentForwardingDesc') }}</span>
                 </el-form-item>
-                <el-form-item v-if="form.type === 'ssh' && !isMobilePlatform()" :label="t('conn.x11Forwarding')">
+                <div v-if="form.type === 'ssh'" class="inline-pair-row">
+                  <el-form-item :label="t('conn.sshKeepAlive')">
+                    <el-switch v-model="sshKeepAliveOn" />
+                  </el-form-item>
+                  <el-form-item v-if="sshKeepAliveOn" :label="`${t('conn.sshKeepAliveInterval')} (s)`">
+                    <el-input-number v-model="sshKeepAliveIntervalSec" :min="10" :max="3600" :step="10" controls-position="right" style="width: 8rem" />
+                  </el-form-item>
+                </div>
+                <el-form-item v-if="form.type === 'ssh' && !isMobilePlatform() && !webServerMode" :label="t('conn.x11Forwarding')">
                   <el-switch v-model="form.x11Forwarding" />
                   <span v-if="x11HintKey" class="field-hint hint-after-switch">{{ t(x11HintKey) }}</span>
                 </el-form-item>
@@ -776,7 +785,7 @@
                 </div>
               </el-form-item>
                 <el-form-item
-                  v-if="['ssh','telnet','serial','mosh','local','wsl','tcp'].includes(form.type)"
+                  v-if="!webServerMode && ['ssh','telnet','serial','mosh','local','wsl','tcp'].includes(form.type)"
                   :label="t('conn.logOnConnect')"
                 >
                   <el-switch v-model="form.logOnConnect" />
@@ -944,6 +953,10 @@ onMounted(() => {
 const isWindows = ref(/windows/i.test(navigator.userAgent) || /win32/i.test(navigator.platform))
 const isMac = ref(/mac/i.test(navigator.platform))
 const platform = ref<string>('')
+// Private-key files live on the user's machine; a browser deployment has no
+// usable key path — hide the key-file auth option (key-text paste still works).
+const webServerMode = ref(false)
+isWebServerMode().then((v) => { webServerMode.value = v })
 GetPlatform().then((p: string) => {
   platform.value = p
   isWindows.value = p === 'windows'
@@ -974,8 +987,9 @@ const allSubTypes = computed((): Record<string, SubTypeInfo[]> => {
     if (info.formHidden) continue
     if (info.windowsOnly && !isWindows.value) continue
     if (info.type === 'local' && !supportsLocalTerminal()) continue
-    // Serial hardware and a local X server remain desktop-only.
-    if (isMobilePlatform() && (info.type === 'serial' || info.type === 'x11-desktop')) continue
+    // Serial hardware and a local X server remain desktop-only; in a browser
+    // deployment they would touch the worker's hardware/display instead.
+    if ((isMobilePlatform() || webServerMode.value) && (info.type === 'serial' || info.type === 'x11-desktop')) continue
     groups[info.category].push({
       type: info.type,
       dbType: info.dbType,
@@ -1138,7 +1152,7 @@ const showAdvanced = ref(false)
 
 // Connection types that support the "test connection" button (issue #377).
 // local/serial/mosh/vnc/rdp/spice/x11-desktop don't have a non-interactive probe.
-const TESTABLE_TYPES = ['ssh', 'telnet', 'ftp', 'sftp', 'scp', 's3', 'webdav', 'smb', 'database', 'mongodb', 'redis', 'elasticsearch', 'opensearch', 'k8s', 'container', 'tcp']
+const TESTABLE_TYPES = ['ssh', 'telnet', 'ftp', 'sftp', 'scp', 's3', 'webdav', 'smb', 'database', 'mongodb', 'redis', 'elasticsearch', 'opensearch', 'k8s', 'container', 'tcp', 'rdp', 'vnc', 'spice', 'x11-desktop']
 // Test-connection result state: 'checking' shows a spinner; 'success'/'error'
 // keep a colored status icon on the button until the next test or a reopen.
 const testStatus = ref<'idle' | 'checking' | 'success' | 'error'>('idle')
@@ -1379,6 +1393,8 @@ const form = reactive<ConnectionConfig>({
   fileTransferProto: 'sftp' as 'sftp' | 'scp' | 'none',
   x11Forwarding: false,
   agentForwarding: false,
+  sshKeepAliveEnabled: null as boolean | null,
+  sshKeepAliveInterval: 0,
   ftpEncryption: 'none',
   ftpSkipVerify: false,
   vncShared: true,
@@ -1423,11 +1439,24 @@ const form = reactive<ConnectionConfig>({
 // mode opens the algorithm editor to fill the four preference lists.
 const isSSHAlgoType = computed(() => ['ssh', 'scp', 'sftp', 'mosh', 'x11-desktop'].includes(form.type))
 
+// SSH keepalive (issue #1696): the switch maps to a tri-state field where
+// null/undefined = enabled (the historical default) and false = explicitly
+// off, so old saved connections keep the keepalive without a stored value.
+// The interval mirrors that: 0 = backend default (90s), otherwise seconds.
+const sshKeepAliveOn = computed({
+  get: () => form.sshKeepAliveEnabled !== false,
+  set: (v: boolean) => { form.sshKeepAliveEnabled = v ? null : false },
+})
+const sshKeepAliveIntervalSec = computed({
+  get: () => form.sshKeepAliveInterval || 90,
+  set: (v: number | undefined) => { form.sshKeepAliveInterval = (v && v !== 90) ? v : 0 },
+})
+
 // Connection types whose companion file panel has both a local pane and a
 // remote pane (the sftp-family panel renders both regardless of the wire
 // protocol behind it). These get the local/remote start-path fields.
 const hasFileStartPaths = computed(() =>
-  ['ssh', 'scp', 'sftp', 'ftp', 's3', 'smb', 'webdav', 'container', 'local-file', 'wsl-file'].includes(form.type))
+  ['scp', 'sftp', 'ftp', 's3', 'smb', 'webdav', 'container', 'local-file', 'wsl-file'].includes(form.type))
 
 // Identity (密钥库) auth extends beyond the SSH family (issues #1389/#1440):
 // every protocol that authenticates with a username+password pair can
@@ -1847,6 +1876,8 @@ function resetForm() {
   form.fileTransferProto = 'sftp'
   form.x11Forwarding = false
   form.agentForwarding = false
+  form.sshKeepAliveEnabled = null
+  form.sshKeepAliveInterval = 0
   form.ftpEncryption = 'none'
   form.ftpSkipVerify = false
   form.vncShared = true
@@ -2097,6 +2128,12 @@ function normalizeForm(): ConnectionConfig {
   // other connection JSON stays clean.
   if (normalized.type !== 'ssh' && normalized.type !== 'telnet' && normalized.type !== 'local') {
     normalized.termType = undefined
+  }
+  // SSH keepalive only applies to the SSH-transport types (mosh is UDP, the
+  // tunnel keeps its hops' configs); strip it elsewhere for clean JSON.
+  if (!['ssh', 'sftp', 'scp', 'x11-desktop'].includes(normalized.type)) {
+    normalized.sshKeepAliveEnabled = undefined
+    normalized.sshKeepAliveInterval = undefined
   }
   // SSH algorithms: only SSH-like session types carry the preference.
   // Compatible mode stores nothing (backend default), secure mode stores
@@ -2446,7 +2483,9 @@ function onConnect() {
   flex-direction: column;
   /* Vertical + right spacing moved here from the dialog body (which is
      padding-less so the rail divider spans header-to-footer) */
-  padding: 1rem 1.25rem 1rem 1rem;
+  /* Top padding kept small: the island cap above the body already provides
+     the visual gap (see .el-dialog__header::before in style.css) */
+  padding: 0.25rem 1.25rem 1rem 1rem;
   /* The scrolling happens here, not in the dialog body, so the left
      category rail never moves */
   overflow-y: auto;

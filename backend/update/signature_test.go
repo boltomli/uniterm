@@ -247,7 +247,10 @@ func TestFetchChecksumsRequiresValidSignature(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rel := checksumsReleaseServer(t, sums, tc.sig)
-			got := fetchChecksums(rel)
+			got, err := fetchChecksums(rel)
+			if err != nil {
+				t.Fatalf("fetchChecksums failed: %v", err)
+			}
 			if len(got) != tc.want {
 				t.Fatalf("fetchChecksums returned %d checksum(s), want %d — an unverified checksums.txt must be discarded (fail closed)", len(got), tc.want)
 			}
