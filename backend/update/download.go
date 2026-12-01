@@ -27,6 +27,9 @@ var (
 	downloadClient     *http.Client
 )
 
+// maxUpdatePayloadBytes bounds a single downloaded asset (S-07).
+const maxUpdatePayloadBytes int64 = 1 << 30 // 1 GiB
+
 func downloadHTTPClient() *http.Client {
 	downloadClientOnce.Do(func() {
 		transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -253,8 +256,15 @@ func (m *Manager) downloadOne(cand UpdateAsset, onProgress func(Progress)) (_ *P
 
 // downloadToFile streams url into dest, emitting progress when onProgress is
 // set. Non-200 responses are errors (the fallback loop then tries the mirror).
-// An overall 30-minute deadline bounds stalled connections.
+// An overall 30-minute deadline bounds stalled connections and
+// maxUpdatePayloadBytes bounds the written size (S-07).
 func downloadToFile(url, dest, label string, onProgress func(Progress)) error {
+	return downloadToFileLimit(url, dest, label, maxUpdatePayloadBytes, onProgress)
+}
+
+// downloadToFileLimit is downloadToFile with an explicit size budget, so the
+// budget itself is testable without generating gigabyte fixtures.
+func downloadToFileLimit(url, dest, label string, limit int64, onProgress func(Progress)) error {
 	if err := allowedDownloadURL(url); err != nil {
 		return err
 	}
@@ -281,6 +291,15 @@ func downloadToFile(url, dest, label string, onProgress func(Progress)) error {
 	}
 	defer out.Close()
 
+	// S-07: the release chain (host allowlist, mandatory sha256, signature)
+	// decides *whether* a payload is trusted, but nothing bounded *how much* a
+	// misbehaving or hijacked host could write before the hash check failed.
+	// Real assets are ~150 MiB, so 1 GiB leaves ample headroom.
+	if resp.ContentLength > limit {
+		return fmt.Errorf("refusing %s: payload claims %d bytes, limit is %d", label, resp.ContentLength, limit)
+	}
+	body := io.LimitReader(resp.Body, limit+1)
+
 	var received int64
 	total := resp.ContentLength
 	if total <= 0 {
@@ -288,12 +307,15 @@ func downloadToFile(url, dest, label string, onProgress func(Progress)) error {
 	}
 	buf := make([]byte, 64*1024)
 	for {
-		n, rerr := resp.Body.Read(buf)
+		n, rerr := body.Read(buf)
 		if n > 0 {
 			if _, werr := out.Write(buf[:n]); werr != nil {
 				return werr
 			}
 			received += int64(n)
+			if received > limit {
+				return fmt.Errorf("refusing %s: payload exceeds %d bytes", label, limit)
+			}
 			if onProgress != nil {
 				p := Progress{Phase: "downloading", Received: received, Total: total, Message: label}
 				if total > 0 {
