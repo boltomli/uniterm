@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -102,4 +103,25 @@ func unsetenv(t *testing.T, key string) {
 		}
 		_ = os.Unsetenv(key)
 	})
+}
+
+// TestRedactToken covers S-09: the session-proxy bearer token must not appear
+// verbatim in the gateway log, but a prefix is kept for correlation.
+func TestRedactToken(t *testing.T) {
+	cases := map[string]string{
+		"":                 "***",
+		"abc":              "***",
+		"abcdef":           "***",
+		"abcdefg":          "abcdef…",
+		"0123456789abcdef": "012345…",
+	}
+	for in, want := range cases {
+		if got := redactToken(in); got != want {
+			t.Errorf("redactToken(%q) = %q, want %q", in, got, want)
+		}
+	}
+	token := "0123456789abcdef"
+	if got := redactToken(token); strings.Contains(got, token) {
+		t.Errorf("redactToken leaked the token: %q", got)
+	}
 }

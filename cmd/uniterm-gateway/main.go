@@ -203,6 +203,17 @@ func NewMultiUserGateway(dataRoot, workerBinary string, idleTimeout time.Duratio
 	return gw, nil
 }
 
+// redactToken keeps just enough of a bearer token for a log line to be
+// correlated with the URL a user reported (S-09), without writing the
+// credential itself into the gateway log.
+func redactToken(token string) string {
+	const keep = 6
+	if len(token) <= keep {
+		return "***"
+	}
+	return token[:keep] + "…"
+}
+
 // boundGatewayBody applies maxGatewayJSONBody to the gateway's own JSON
 // endpoints (S-08). Those handlers decode r.Body directly, so without a bound a
 // client could make the gateway buffer an arbitrary request before the decoder
@@ -335,7 +346,7 @@ func (gw *MultiUserGateway) serveSessionProxyRelay(w http.ResponseWriter, r *htt
 	req.Header.Set("X-Uniterm-Worker-Token", worker.token)
 	resp, err := sessionProxyLookupClient.Do(req)
 	if err != nil {
-		log.Printf("[uniterm-gateway] session proxy lookup for %s failed: %v", token, err)
+		log.Printf("[uniterm-gateway] session proxy lookup for %s failed: %v", redactToken(token), err)
 		http.Error(w, "session proxy lookup failed", http.StatusBadGateway)
 		return
 	}
