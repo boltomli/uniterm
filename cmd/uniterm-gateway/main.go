@@ -222,7 +222,7 @@ func (gw *MultiUserGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// 3. Verify authenticated user session
 	claims, err := gw.authenticateRequest(r)
 	if err != nil {
-		clearSessionCookie(w)
+		clearSessionCookie(w, r)
 		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/wails/") {
 			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 			return
@@ -1169,7 +1169,7 @@ func (gw *MultiUserGateway) handleLogin(w http.ResponseWriter, r *http.Request) 
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   os.Getenv("UNITERM_COOKIE_SECURE") == "true",
+		Secure:   cookieSecure(r),
 	})
 
 	writeGatewayJSON(w, http.StatusOK, map[string]any{
@@ -1189,7 +1189,7 @@ func (gw *MultiUserGateway) handleLogin(w http.ResponseWriter, r *http.Request) 
 }
 
 func (gw *MultiUserGateway) handleLogout(w http.ResponseWriter, r *http.Request) {
-	clearSessionCookie(w)
+	clearSessionCookie(w, r)
 	if r.Method == http.MethodGet {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
@@ -1197,7 +1197,39 @@ func (gw *MultiUserGateway) handleLogout(w http.ResponseWriter, r *http.Request)
 	writeGatewayJSON(w, http.StatusOK, map[string]any{"status": "logged_out"})
 }
 
-func clearSessionCookie(w http.ResponseWriter) {
+// cookieSecure reports whether the session cookie must carry the Secure
+// attribute (S-05). The gateway is documented for deployment behind an HTTPS
+// reverse proxy (deploy/docker), where r.TLS is nil: gating the flag on
+// UNITERM_COOKIE_SECURE alone meant an operator who never set that variable
+// shipped a session cookie the browser will happily send over plaintext.
+//
+// The flag is now derived from the request: a direct TLS connection or an
+// upstream X-Forwarded-Proto: https sets it. UNITERM_COOKIE_SECURE stays as an
+// explicit override ("true" forces it on, any other value forces it off) for
+// deployments where the proxy header is stripped.
+//
+// A client forging X-Forwarded-Proto can only mark its own cookie Secure, which
+// just makes it stop working over plaintext; there is no confusion to exploit.
+func cookieSecure(r *http.Request) bool {
+	if v, ok := os.LookupEnv("UNITERM_COOKIE_SECURE"); ok && v != "" {
+		return strings.EqualFold(v, "true") || v == "1"
+	}
+	if r == nil {
+		return true
+	}
+	if r.TLS != nil {
+		return true
+	}
+	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
+		// Proxies may append ("https,http"); the first value is the client leg.
+		if first, _, _ := strings.Cut(proto, ","); strings.EqualFold(strings.TrimSpace(first), "https") {
+			return true
+		}
+	}
+	return false
+}
+
+func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
@@ -1205,7 +1237,7 @@ func clearSessionCookie(w http.ResponseWriter) {
 		HttpOnly: true,
 		MaxAge:   -1,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   os.Getenv("UNITERM_COOKIE_SECURE") == "true",
+		Secure:   cookieSecure(r),
 	})
 }
 

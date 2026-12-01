@@ -71,7 +71,7 @@ docker run -d --name uniterm-web \
 | `UNITERM_ADMIN_USER` | `admin` | 初始管理员用户名 |
 | `UNITERM_DATA_HOST` | `./uniterm-data` | 宿主机数据目录 |
 | `UNITERM_WORKER_IDLE_MINUTES` | `60` | 用户空闲多久后回收工作区（分钟），回收后下次访问自动恢复 |
-| `UNITERM_COOKIE_SECURE` | `false` | 通过 HTTPS 反代部署时置 `true` |
+| `UNITERM_COOKIE_SECURE` | 自动 | 强制会话 Cookie 的 `Secure` 属性。未设置时由请求推导：直连 TLS 或反代传来的 `X-Forwarded-Proto: https` 会自动开启。仅当反代会剥掉该头时才需要置 `false` |
 | `UNITERM_ALLOWED_ORIGINS` | 空 | 通过反向代理部署时的公网访问来源（逗号分隔） |
 
 ## 用户管理（管理员）
@@ -91,6 +91,7 @@ docker run -d --name uniterm-web \
 
 ## 安全建议
 
-- **公网部署务必通过 HTTPS 反向代理**，并设置 `UNITERM_COOKIE_SECURE=true`。
+- **公网部署务必通过 HTTPS 反向代理**。反代发送 `X-Forwarded-Proto: https` 时会话
+  Cookie 会自动带上 `Secure`；若反代不发送该头，请显式设置 `UNITERM_COOKIE_SECURE=true`。
 - 登录接口有防暴力破解：连续失败 5 次锁定 10 分钟。
 - 容器本地终端不可用：本地 shell 等于容器 root 权限，属于多用户部署的安全设计。

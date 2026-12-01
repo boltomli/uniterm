@@ -76,7 +76,7 @@ long as the same directory is mounted:
 | `UNITERM_ADMIN_USER` | `admin` | Initial admin username |
 | `UNITERM_DATA_HOST` | `./uniterm-data` | Host-side data directory |
 | `UNITERM_WORKER_IDLE_MINUTES` | `60` | Minutes of inactivity before a user workspace is recycled; it restarts automatically on the next visit |
-| `UNITERM_COOKIE_SECURE` | `false` | Set to `true` when deployed behind an HTTPS reverse proxy |
+| `UNITERM_COOKIE_SECURE` | auto | Forces the session-cookie `Secure` flag. When unset it is derived from the request: a direct TLS connection or `X-Forwarded-Proto: https` from the proxy turns it on. Set to `false` only if your proxy strips that header |
 | `UNITERM_ALLOWED_ORIGINS` | empty | Public origins when deployed behind a reverse proxy (comma-separated) |
 
 ## User management (admin)
@@ -102,8 +102,11 @@ corner:
 
 ## Security notes
 
-- **Always deploy behind an HTTPS reverse proxy** on public networks, and set
-  `UNITERM_COOKIE_SECURE=true`.
+- **Always deploy behind an HTTPS reverse proxy** on public networks. The
+  session cookie is marked `Secure` automatically when the proxy sends
+  `X-Forwarded-Proto: https`; set `UNITERM_COOKIE_SECURE=true` if your proxy
+  does not, and `false` only if it strips the header while still terminating TLS
+  somewhere upstream.
 - The login endpoint is protected against brute force: 5 consecutive failures
   lock the account for 10 minutes.
 - Container-local terminals are unavailable: a local shell equals root in
