@@ -15,7 +15,7 @@
 | `2026-11-19-startup-safety-invariants.md` | 2026-11-19 | `1a95a91d` | 启动/native 回调安全不变量 | **现行规范**（规则仍生效） |
 | `2026-11-21-ime-double-commit.md` | 2026-11-21 | `3b28b021` | Windows IME 双打复盘 | **现行规范**（规则仍生效） |
 | `2026-11-22-new-feature-audit.md` | 2026-11-22 | `b300655d` | 合入 main 后的新功能安全/性能审查（A-01…A-12） | **已完成**（12 项全部修复） |
-| `2026-12-01-ci-scan-triage.md` | 2026-12-01 | `952ffc1c` | 常驻扫描（govulncheck/gosec/npm audit/fork advisory）分诊，S-01…S-13 | **待修复**（S-01…S-05 已给出方案，未改动代码） |
+| `2026-12-01-ci-scan-triage.md` | 2026-12-01 | `952ffc1c` | 常驻扫描（govulncheck/gosec/npm audit/fork advisory）分诊，S-01…S-14 | **已完成**（S-01…S-11 + S-14 已修复，每项一个提交；S-12/S-13 有意不改） |
 | `go-fork-baselines.md` | 2026-10-19 | — | Go fork 依赖基线与 advisory 扫描 | **现行规范**（依赖升级时更新） |
 
 ## 阅读须知

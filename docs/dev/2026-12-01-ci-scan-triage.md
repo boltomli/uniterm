@@ -416,3 +416,46 @@ go test ./backend/localsrv -run FTP
 go build ./... && go vet ./... && go test ./...
 python3 scripts/check-fork-advisories.py
 ```
+
+---
+
+## 6. Fix status (2026-12-01, same day)
+
+All fixable findings from §1 landed as one commit each, on `sec/high-fixes`:
+
+| ID | Commit | Verification |
+|---|---|---|
+| S-01 | `f9ae2ce6` `fix(deps): bump gorilla/websocket past the GO-2026-6278 mask-key regression` | `govulncheck ./...` → *No vulnerabilities found* |
+| S-02 + S-03 | `a315a97d` `fix(frontend): close the two npm audit highs` | `npm audit --omit=dev` → 0; `vue-tsc --noEmit`, 152 vitest files / 1726 tests, `npm run build` |
+| S-04 | `190fe8bd` `fix(localsrv): bound request headers on the LAN-facing HTTP and S3 servers` | `go test ./backend/localsrv` (48) |
+| S-05 | `45cfcf9a` `fix(gateway): derive the session cookie Secure flag from the request` | `go test ./cmd/uniterm-gateway` (36); both docker READMEs updated |
+| S-06 | `06973c71` `fix(store): bound skill ZIP import` | `go test ./backend/store`; 513-entry and 33 MiB-bomb fixtures |
+| S-07 | `0ea40d50` `fix(update): bound the downloaded payload size` | `go test ./backend/update`; declared-length and chunked-overflow fixtures |
+| S-08 | `599eb908` `fix(gateway): bound the gateway's own JSON request bodies` | `go test ./cmd/uniterm-gateway`; `/api/auth/*` capped, `/api/web/*` pinned uncapped |
+| S-09 | `15bf778a` `fix(gateway): stop logging the session-proxy bearer token` | `TestRedactToken` |
+| S-10 | `b050469a` `fix(session): give the RDP/VNC proxy listeners a read-header bound` | `go test ./backend/session` |
+| S-11 | `5da20397` `fix(localsrv): make the FTP path check hand back the resolved path` | `go test ./backend/localsrv -run FTP` |
+| S-12/S-13 | — | Intentionally not changed: `Info`, self-inflicted / POSIX-only. |
+| S-14 | `f65d16bc` `test: stop the suites from polluting the developer's temp and home` | `go test ./... -count=1` → 2342 passed, 0 failed |
+
+S-14 is new in this pass: `go test ./...` could not go green because the SSH
+tests recorded `[127.0.0.1]:<ephemeral port>` TOFU pins into the real
+`~/.uniterm/known_hosts` (547 entries; reused ports then presented a different
+key and surfaced as a bogus "possible MITM" failure), and
+`webdav_security_test.go` diffed the shared `%TEMP%` root. Both are harness
+sandboxing fixes, not product changes.
+
+Re-scan after the fixes (same commands as §0):
+
+| Step | Before | After |
+|---|---|---|
+| govulncheck | 1 reachable | **0** |
+| npm audit `--omit=dev` | 3 high | **0** |
+| fork advisories | clean | clean |
+| gosec | 745 | **740** (G112 2→0, G114 2→0, G110 3→2; no new rules) |
+
+What is left in gosec is exactly the accepted set in §3 — the remaining G124/G706
+hits are the same lines now that `Secure`/the log argument are function calls
+instead of constants (gosec cannot see through a helper), and G703/G704/G702
+remain taint-tool noise. §4 is therefore unchanged and still the plan for
+flipping the CI steps to blocking.
