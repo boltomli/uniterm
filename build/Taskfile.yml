@@ -142,27 +142,39 @@ tasks:
       SCRIPT: "{{.SCRIPT}}"
 
   frontend:vendor:puppertino:
-    summary: Fetches Puppertino CSS into frontend/public for consistent mobile styling
+    summary: Verifies the vendored Puppertino CSS (never downloads; see frontend/public/puppertino/VENDOR.md)
     sources:
       - frontend/public/puppertino/puppertino.css
+      - frontend/public/puppertino/LICENSE
+      - frontend/public/puppertino/VENDOR.md
     generates:
       - frontend/public/puppertino/puppertino.css
     cmds:
       - |
         set -euo pipefail
-        mkdir -p frontend/public/puppertino
-        # If bundled Puppertino exists, prefer it. Otherwise, try to fetch, but don't fail build on error.
-        if [ ! -f frontend/public/puppertino/puppertino.css ]; then
-          echo "No bundled Puppertino found. Attempting to fetch from GitHub..."
-          if curl -fsSL https://raw.githubusercontent.com/codedgar/Puppertino/main/dist/css/full.css -o frontend/public/puppertino/puppertino.css; then
-            curl -fsSL https://raw.githubusercontent.com/codedgar/Puppertino/main/LICENSE -o frontend/public/puppertino/LICENSE || true
-            echo "Puppertino CSS downloaded to frontend/public/puppertino/puppertino.css"
-          else
-            echo "Warning: Could not fetch Puppertino CSS. Proceeding without download since template may bundle it."
+        # Puppertino is vendored in the repo and pinned to an upstream commit
+        # with recorded sha256 sums. The build must never fetch it: an unpinned
+        # download would be both a network dependency and a supply-chain risk.
+        DIR=frontend/public/puppertino
+        CSS="$DIR/puppertino.css"
+        LICENSE_FILE="$DIR/LICENSE"
+        for f in "$CSS" "$LICENSE_FILE"; do
+          if [ ! -f "$f" ]; then
+            echo "error: $f is missing. Restore it from git (see $DIR/VENDOR.md); the build does not download it." >&2
+            exit 1
           fi
-        else
-          echo "Using bundled Puppertino at frontend/public/puppertino/puppertino.css"
-        fi
+        done
+        check_sum() {
+          file="$1"; want="$2"
+          got=$(sha256sum "$file" | awk '{print $1}')
+          if [ "$got" != "$want" ]; then
+            echo "error: $file sha256 mismatch (got $got, want $want). If the update was intentional, refresh $DIR/VENDOR.md." >&2
+            exit 1
+          fi
+        }
+        check_sum "$CSS" 1e9e5a4125626ec7fe1113870752996ae597d727393f88501218ccc687b3ab6f
+        check_sum "$LICENSE_FILE" a82239687742375c71ef1cc05b9351f86db937b0dba8120c1f0a02e2b444508b
+        echo "Verified vendored Puppertino ($DIR)."
         # Ensure index.html includes Puppertino CSS and button classes
         INDEX_HTML=frontend/index.html
         if [ -f "$INDEX_HTML" ]; then
