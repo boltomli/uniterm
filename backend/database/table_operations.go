@@ -155,7 +155,7 @@ func likeLiteral(s, esc string) string {
 	return strings.ReplaceAll(s, "_", esc+"_")
 }
 
-func buildBrowseSQL(p Provider, schema, tableName string, cols map[string]bool, opts BrowseOptions) (string, []any, error) {
+func buildBrowseSQL(p Provider, schema, tableName string, cols map[string]bool, opts BrowseOptions, selectList string) (string, []any, error) {
 	if opts.Limit <= 0 || opts.Limit > 1000 || opts.Offset < 0 || len(opts.Filters) > 20 || len(opts.Sorts) > 10 {
 		return "", nil, errors.New("invalid browse options")
 	}
@@ -208,7 +208,11 @@ func buildBrowseSQL(p Provider, schema, tableName string, cols map[string]bool, 
 		}
 		order = append(order, p.Quote(s.Column)+direction)
 	}
-	query := "SELECT * FROM " + qualifyTable(p, schema, tableName)
+	columns := "*"
+	if selectList != "" {
+		columns = selectList
+	}
+	query := "SELECT " + columns + " FROM " + qualifyTable(p, schema, tableName)
 	if len(predicates) > 0 {
 		query += " WHERE " + strings.Join(predicates, " AND ")
 	}
@@ -301,7 +305,14 @@ func BrowseTable(p Provider, db *sql.DB, dbName, schema, tableName string, opts 
 			return nil, err
 		}
 	}
-	query, args, err := buildBrowseSQL(p, schema, tableName, cols, opts)
+	// Aggregate-state columns (ClickHouse AggregateFunction) fail to decode in
+	// a plain SELECT *; providers implementing the optional rewriter swap in an
+	// explicit list that finalizes those columns. Lookup failure keeps SELECT *.
+	var selectList string
+	if rw, ok := p.(AggregateStateRewriter); ok {
+		selectList = rw.BrowseSelectList(db, dbName, tableName)
+	}
+	query, args, err := buildBrowseSQL(p, schema, tableName, cols, opts, selectList)
 	if err != nil {
 		return nil, err
 	}
@@ -352,6 +363,25 @@ func UpdateRowsAtomic(p Provider, db *sql.DB, dbName, schema, tableName string, 
 	}
 	if len(updates) > 1000 {
 		return errors.New("too many rows in one batch")
+	}
+	// ClickHouse has no transactional DML: row updates are ALTER TABLE ...
+	// UPDATE mutations (asynchronous, not rollback-able), so the generic
+	// UPDATE built below is rejected by the server, and a multi-row batch
+	// could never be atomic. Refuse multi-row batches up front instead of
+	// applying part of the batch and reporting partial success afterwards;
+	// a single row update goes through the dialect path.
+	if p.DriverName() == "clickhouse" {
+		if len(updates) > 1 {
+			return errors.New("clickhouse: multi-row update is not supported because mutations cannot be rolled back; save rows one at a time")
+		}
+		update := updates[0]
+		if len(update.Set) == 0 || len(update.Where) == 0 {
+			return errors.New("update requires values and a primary key")
+		}
+		if _, err := p.UpdateRow(db, dbName, tableName, update.Set, update.Where); err != nil {
+			return err
+		}
+		return nil
 	}
 	cols, err := browseTableColumns(p, db, dbName, schema, tableName)
 	if err != nil {

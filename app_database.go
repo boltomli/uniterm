@@ -254,7 +254,7 @@ func (a *App) ExecuteStatement(ctx context.Context, sessionID string, dbName str
 
 func (a *App) DBDefaultTableQuery(sessionID string, dbName string, schema string, tableName string, limit int, offset int) (string, error) {
 	log.Writef("[DBDefaultTableQuery] db=%s table=%s entered", dbName, tableName)
-	_, p, err := a.dbProvider(sessionID)
+	ds, p, err := a.dbProvider(sessionID)
 	if err != nil {
 		log.Writef("[DBDefaultTableQuery] db=%s table=%s provider err=%v", dbName, tableName, err)
 		return "", err
@@ -270,9 +270,19 @@ func (a *App) DBDefaultTableQuery(sessionID string, dbName string, schema string
 			return sd.DefaultTableQueryRef(database.TableRef{Database: dbName, Schema: schema, Name: tableName}, limit, offset), nil
 		}
 	}
+	// Aggregate-state columns (ClickHouse AggregateFunction) fail to decode in
+	// a plain SELECT *; swap in an explicit finalizeAggregation list when the
+	// provider supports it. Lookup failure keeps the plain query.
+	query := p.DefaultTableQuery(dbName, tableName, limit, offset)
+	if rw, ok := p.(database.AggregateStateRewriter); ok {
+		query = rw.DefaultTableQueryWithList(dbName, tableName, rw.BrowseSelectList(ds.DB(), dbName, tableName), limit, offset)
+	}
 	log.Writef("[DBDefaultTableQuery] db=%s table=%s done", dbName, tableName)
-	return p.DefaultTableQuery(dbName, tableName, limit, offset), nil
+	return query, nil
 }
+
+// DBPagedTableQuery stays removed on this branch (DB-26: dead half-finished
+// database API). Upstream main still ships it; do not re-add it here.
 
 func (a *App) ExecuteSQLScript(ctx context.Context, sessionID string, dbName string, script string) (*database.ScriptResult, error) {
 	ds, p, err := a.dbProvider(sessionID)

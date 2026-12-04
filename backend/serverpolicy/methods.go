@@ -8,16 +8,19 @@ package serverpolicy
 // generated frontend bindings file, and an unclassified method must fail the
 // AST completeness test instead of silently defaulting to "remote".
 //
-// Source inventory: 409 unique exported *App methods, verified against the
-// AST by TestMethodsCoverEveryAppMethod below. Upstream main contributed eight
-// stateless helpers (CronNextRuns, EncodeString, FormatJSON, GetTOTPCode,
-// HashString, JsonToYaml, LaunchMstsc, YamlToJson); the sec/high-fixes merge
-// added fourteen more (DBUpdateRows, DumpTableToFile, RedisGetHashFields,
-// RedisGetSetMembers, RedisGetZSetRangeCapped, RedisHashSetFields,
-// RedisReplaceList, ReleasePanel, ResolveConnectionSecret,
-// ResolveIdentitySecret, ResolveProxySecret, SessionPauseOutput,
-// SessionResumeOutput, TranslateText) and dropped two that no longer exist
-// upstream (DBPagedTableQuery, OnConnectionsChanged).
+// Source inventory: 409 unique exported *App methods at the sec/high-fixes
+// merge base, verified against the AST by TestMethodsCoverEveryAppMethod
+// below. Upstream main contributed eight stateless helpers (CronNextRuns,
+// EncodeString, FormatJSON, GetTOTPCode, HashString, JsonToYaml, LaunchMstsc,
+// YamlToJson); the sec/high-fixes merge added fourteen more (DBUpdateRows,
+// DumpTableToFile, RedisGetHashFields, RedisGetSetMembers,
+// RedisGetZSetRangeCapped, RedisHashSetFields, RedisReplaceList, ReleasePanel,
+// ResolveConnectionSecret, ResolveIdentitySecret, ResolveProxySecret,
+// SessionPauseOutput, SessionResumeOutput, TranslateText) and dropped two
+// dead APIs that this branch keeps removed (DBPagedTableQuery,
+// OnConnectionsChanged). The origin/main merge that followed added the
+// Copilot / ChatGPT-plan surface; the exact count is asserted by the AST test,
+// not by this comment.
 //
 // Regenerate/verify with TestMethodsCoverEveryAppMethod in ast_test.go.
 
@@ -305,7 +308,14 @@ var Methods = map[string]Group{
 	"AddIndex":                       GroupRemote,
 	"CancelAICompaction":             GroupRemote,
 	"CancelChatStream":               GroupRemote,
+	"BeginCopilotSignIn":             GroupRemote,
+	"CompleteCopilotSignIn":          GroupRemote,
+	"DisconnectCopilotAccount":       GroupRemote,
+	"GetCopilotAccounts":             GroupRemote,
 	"ChatCompletion":                 GroupRemote,
+	"GetChatGPTAccounts":             GroupRemote,
+	"SignInWithChatGPT":              GroupRemote,
+	"DisconnectChatGPTAccount":       GroupRemote,
 	"ClipboardAbortFileTransfer":     GroupRemote,
 	"ClipboardBeginFileTransfer":     GroupRemote,
 	"ClipboardFinishFileTransfer":    GroupRemote,

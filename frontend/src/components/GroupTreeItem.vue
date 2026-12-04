@@ -20,6 +20,10 @@
       <el-icon v-if="expanded.has(node.group.id)"><ChevronDown :size="lucideSize('0.875rem')" /></el-icon>
       <el-icon v-else><ChevronRight :size="lucideSize('0.875rem')" /></el-icon>
     </span>
+    <span class="group-folder">
+      <FolderOpen v-if="expanded.has(node.group.id)" :size="lucideSize('0.875rem')" />
+      <Folder v-else :size="lucideSize('0.875rem')" />
+    </span>
     <span class="group-name">{{ node.group.name }}</span>
     <span v-if="totalCount > 0" class="group-count">{{ totalCount }}</span>
   </div>
@@ -82,7 +86,7 @@
 <script setup lang="ts">
 import { lucideSize } from '../utils/lucideSize'
 import { inject, computed } from 'vue'
-import { ChevronDown, ChevronRight, MoreHorizontal, Star } from '@lucide/vue'
+import { ChevronDown, ChevronRight, Folder, FolderOpen, MoreHorizontal, Star } from '@lucide/vue'
 import type { ConnectionConfig } from '../types/session'
 import type { GroupTreeNode } from '../stores/connectionStore'
 import { useFavoriteStore } from '../stores/favoriteStore'
@@ -231,6 +235,18 @@ function onMoreClick(e: MouseEvent, conn: ConnectionConfig) {
   width: 1rem;
   color: var(--text-disabled);
   flex-shrink: 0;
+}
+/* Folders stand apart from connections: amber folder icon, primary-colour name. */
+.group-folder {
+  display: inline-flex;
+  align-items: center;
+  color: var(--warning);
+  flex-shrink: 0;
+  margin-right: 0.125rem;
+}
+.group-header {
+  color: var(--text-primary);
+  font-size: 0.8125rem;
 }
 .group-name {
   font-weight: 600;

@@ -25,6 +25,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 	"github.com/ys-ll/uniterm/backend/container"
+	backendCopilot "github.com/ys-ll/uniterm/backend/copilot"
 	"github.com/ys-ll/uniterm/backend/credentials"
 	"github.com/ys-ll/uniterm/backend/firewall"
 	"github.com/ys-ll/uniterm/backend/importer"
@@ -36,8 +37,9 @@ import (
 	"github.com/ys-ll/uniterm/backend/netscan"
 	"github.com/ys-ll/uniterm/backend/packetcap"
 	"github.com/ys-ll/uniterm/backend/platform"
-	"github.com/ys-ll/uniterm/backend/session"
 	"github.com/ys-ll/uniterm/backend/serverpolicy"
+	"github.com/ys-ll/uniterm/backend/session"
+	"github.com/ys-ll/uniterm/backend/siwc"
 	"github.com/ys-ll/uniterm/backend/store"
 	"github.com/ys-ll/uniterm/backend/sync"
 	"github.com/ys-ll/uniterm/backend/update"
@@ -64,11 +66,11 @@ type App struct {
 	// already-quitting closes pass through to the default close handler.
 	quitting atomic.Bool
 	// Launch / deep-link state (issue #1571).
-	startHidden     bool
-	forceStartMCP   bool
-	deepLinkMu      stdsync.Mutex
-	deepLinkReady   bool
-	pendingDeepLink *DeepLinkAction
+	startHidden          bool
+	forceStartMCP        bool
+	deepLinkMu           stdsync.Mutex
+	deepLinkReady        bool
+	pendingDeepLink      *DeepLinkAction
 	connectionStore      *store.ConnectionStore
 	aiSessionStore       *store.AISessionStore
 	settingsStore        *store.SettingsStore
@@ -173,6 +175,18 @@ type App struct {
 	httpClient     *http.Client
 	httpClientOnce stdsync.Once
 
+	// ChatGPT plan credentials stay in the OS keychain and are only read by
+	// backend inference/model-list calls; no token is exposed to the renderer.
+	chatGPTOnce       stdsync.Once
+	chatGPTManager    *siwc.Manager
+	chatGPTManagerErr error
+
+	// Copilot runtime-owned credentials are separate from uniTerm's keychain
+	// records; the manager is started lazily by desktop-only settings/inference.
+	copilotOnce       stdsync.Once
+	copilotManager    *backendCopilot.Manager
+	copilotManagerErr error
+
 	// MCP server (external AI agents): listener + token auth + approval
 	// bridge. Lazily created once stores are ready (ensureMCPServer).
 	mcpServer *mcp.Server
@@ -239,10 +253,10 @@ type App struct {
 	// sessionLogAutoStart, when true, starts the log of the first
 	// session on every panel automatically (global default; the
 	// per-connection LogOnConnect still applies independently).
-	customLogDir          string
-	sessionLogFilename    string
-	sessionLogAutoStart   bool
-	sessionLogSettingsMu  stdsync.RWMutex
+	customLogDir         string
+	sessionLogFilename   string
+	sessionLogAutoStart  bool
+	sessionLogSettingsMu stdsync.RWMutex
 
 	// errCh accumulates non-fatal init failures during startup() so the
 	// frontend can surface them (see StartupError / "app:startup-error"
@@ -1235,6 +1249,11 @@ func (a *App) shutdown() {
 	}
 	if a.mcpClient != nil {
 		a.mcpClient.CloseAll()
+	}
+	if a.copilotManager != nil {
+		if err := a.copilotManager.Close(); err != nil {
+			log.Writef("Copilot runtime shutdown failed: %v", err)
+		}
 	}
 	a.tunnelStartsMu.Lock()
 	a.tunnelsClosed = true
