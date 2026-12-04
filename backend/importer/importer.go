@@ -2,9 +2,42 @@ package importer
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 )
+
+// maxImportBytes bounds a single import file read. Import sources are
+// user-selected files, but the parsers (and the NyaTerm decrypt path, which
+// allocates a plaintext buffer the size of the ciphertext) must not be able to
+// exhaust memory on a hostile or accidentally huge file.
+const maxImportBytes = 64 << 20 // 64 MiB
+
+// readImportFile reads srcPath with a hard size cap. The stat check rejects
+// oversized files before any allocation; the LimitReader closes the TOCTOU gap
+// if the file grows between the stat and the read.
+func readImportFile(srcPath string) ([]byte, error) {
+	info, err := os.Stat(srcPath)
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() > maxImportBytes {
+		return nil, fmt.Errorf("import file is too large (%d bytes, limit %d)", info.Size(), maxImportBytes)
+	}
+	f, err := os.Open(srcPath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxImportBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxImportBytes {
+		return nil, fmt.Errorf("import file is too large (limit %d bytes)", maxImportBytes)
+	}
+	return data, nil
+}
 
 // Parse reads the source file and dispatches to the matching provider. Providers
 // return groups/connections with freshly generated ids and restored group paths.
@@ -25,7 +58,7 @@ func Parse(format, srcPath string, opts ParseOptions) (*ImportResult, error) {
 		// directory or zip rather than a single file to read here.
 		return parseFinalShell(srcPath)
 	}
-	data, err := os.ReadFile(srcPath)
+	data, err := readImportFile(srcPath)
 	if err != nil {
 		return nil, err
 	}

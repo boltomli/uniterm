@@ -1684,7 +1684,13 @@ func isOfficialOpenAIURL(base string) bool {
 // gateways that require it on every inference request reject a summary
 // request that arrives without it, which silently breaks compaction exactly
 // when the context has grown long enough to need it.
-func (a *App) SummarizeAIContext(apiKey, baseURL, model, protocol, userAgent, proxyID, requestID, requestJSON, sessionID, sessionHeader string) (string, error) {
+//
+// apiKey may be the masked marker (or empty) — the stored key for modelID is
+// used then (F-09a), exactly like ChatCompletion. The GitHub Copilot and
+// ChatGPT-plan protocols pass an opaque local account ID in apiKey and dial a
+// fixed upstream endpoint, so neither the F-07 base-URL policy nor key
+// resolution applies to them.
+func (a *App) SummarizeAIContext(modelID, apiKey, baseURL, model, protocol, userAgent, proxyID, requestID, requestJSON, sessionID, sessionHeader string) (string, error) {
 	if requestID == "" || strings.TrimSpace(requestJSON) == "" {
 		return "", fmt.Errorf("AI_COMPACTION_INVALID_INPUT")
 	}
@@ -1722,6 +1728,19 @@ func (a *App) SummarizeAIContext(apiKey, baseURL, model, protocol, userAgent, pr
 		}
 		return a.summarizeChatGPTPlan(ctx, client, accessToken, manager.ResponsesEndpoint(), model, userAgent, neutral)
 	}
+
+	// F-07: the summary request carries the whole conversation, so it must not
+	// be allowed to leave over a plaintext or non-http(s) endpoint that the
+	// chat path would refuse.
+	if err := a.validateLLMBaseURL(baseURL); err != nil {
+		return "", err
+	}
+	// F-09a: the renderer only holds the masked marker.
+	resolvedKey, err := a.resolveAPIKey(modelID, apiKey)
+	if err != nil {
+		return "", err
+	}
+	apiKey = resolvedKey
 
 	// tool_choice "none" deterministically stops the model from answering the
 	// handoff request with a tool call (tools ride along only for cache-prefix

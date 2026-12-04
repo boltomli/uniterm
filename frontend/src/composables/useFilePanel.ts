@@ -658,7 +658,10 @@ export function useFilePanel(opts: FilePanelOptions) {
       // When it is empty, keep the existing picker behavior (seeded with the
       // last used directory). The default is only a convenience — conflicts
       // are still resolved with the usual prompt below.
-      const defaultDir = settingsStore.settings.terminal.sftpDownloadDir?.trim()
+      // Null-safe on purpose: a partially initialized settings store must not
+      // turn a download into a silent no-op (the traversal-name guard below
+      // would never run).
+      const defaultDir = settingsStore.settings?.terminal?.sftpDownloadDir?.trim()
       let dir = defaultDir || await OpenDirectoryDialog(...await dialogStartDirs(opts.localCwd?.()))
       if (!dir) return
       if (!defaultDir) rememberDialogDir(dir)

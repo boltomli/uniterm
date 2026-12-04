@@ -80,8 +80,8 @@ describe('incremental context compaction', () => {
     await prepareAgentContext('rules', [], false, () => true, {
       id: 'main', name: 'main', apiKey: 'main-key', baseURL: 'https://main.invalid', model: 'large', protocol: 'openai',
     })
-    expect(vi.mocked(SummarizeAIContext).mock.calls[0].slice(0, 6)).toEqual([
-      'summary-key', 'https://summary.invalid', 'small-model', 'responses', 'summary-agent', 'summary-proxy',
+    expect(vi.mocked(SummarizeAIContext).mock.calls[0].slice(0, 7)).toEqual([
+      'summary', 'summary-key', 'https://summary.invalid', 'small-model', 'responses', 'summary-agent', 'summary-proxy',
     ])
   })
 
@@ -112,7 +112,8 @@ describe('incremental context compaction', () => {
     await prepareAgentContext('rules', [], false, () => true, {
       id: 'snapshot', name: 'snapshot', apiKey: 'snapshot-key', baseURL: 'https://snapshot.invalid', model: 'snapshot', protocol: 'openai',
     })
-    expect(vi.mocked(SummarizeAIContext).mock.calls[0][0]).toBe('snapshot-key')
+    expect(vi.mocked(SummarizeAIContext).mock.calls[0][0]).toBe('snapshot')
+    expect(vi.mocked(SummarizeAIContext).mock.calls[0][1]).toBe('snapshot-key')
   })
 
   it('compresses incrementally, saves a checkpoint and preserves full history', async () => {
@@ -135,7 +136,7 @@ describe('incremental context compaction', () => {
     // The summary pass reuses the chat request shape: the system prompt and
     // serialized history match the conversation, the instruction is the
     // final user message.
-    const summaryRequest = JSON.parse(calls[0][7] as unknown as string)
+    const summaryRequest = JSON.parse(calls[0][8] as unknown as string)
     expect(summaryRequest.system).toBe('rules')
     expect(summaryRequest.messages[summaryRequest.messages.length - 1].content).toContain('handoff')
     expect(summaryRequest.messages[summaryRequest.messages.length - 1].role).toBe('user')
@@ -175,7 +176,7 @@ describe('incremental context compaction', () => {
     })
     vi.mocked(SummarizeAIContext).mockResolvedValue('Updated goal and new evidence')
     await prepareAgentContext('rules', [])
-    const laterPass = JSON.parse(vi.mocked(SummarizeAIContext).mock.calls[count][7] as unknown as string)
+    const laterPass = JSON.parse(vi.mocked(SummarizeAIContext).mock.calls[count][8] as unknown as string)
     expect(JSON.stringify(laterPass.messages[0])).toContain(firstCheckpoint.content)
     expect(store.contextSummary?.throughMessageId).not.toBe(firstCheckpoint.throughMessageId)
     expect(store.contextSummary?.content).toBe('Updated goal and new evidence')

@@ -198,7 +198,7 @@ export async function prepareAgentContext(system: string, tools: unknown[], skip
         // without it, which is what silently broke compaction on long
         // sessions.
         content = await SummarizeAIContext(
-          credentialRef, model.baseURL, model.model, model.protocol,
+          model.id || '', credentialRef, model.baseURL, model.model, model.protocol,
           model.userAgent || '', model.proxyId || '', requestId, JSON.stringify(body),
           sessionId || '', model.sessionHeader || '',
         )

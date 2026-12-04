@@ -6,15 +6,27 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 
 	sdk "github.com/microsoft/copilot-sdk/go/v2"
 	"github.com/microsoft/copilot-sdk/go/v2/rpc"
 )
 
+// Pending device-code flows are bounded: an abandoned flow keeps an SDK
+// session alive, so both a hard cap and a TTL apply.
+const (
+	maxPendingLogins = 4
+	defaultLoginTTL  = 15 * time.Minute
+	maxLoginTTL      = 30 * time.Minute
+)
+
 type pendingLogin struct {
-	session *sdk.Session
-	busy    bool
+	session   *sdk.Session
+	flowID    string
+	expiresAt time.Time
+	busy      bool
 }
 
 // Manager owns the Copilot SDK runtime. Runtime-owned credentials stay inside
@@ -41,28 +53,58 @@ func copilotClientOptions(home string) *sdk.ClientOptions {
 		// ModeEmpty intentionally disables the runtime's OS keychain adapter.
 		// Keep the keychain-capable mode and constrain each uniTerm session with
 		// an explicit AvailableTools allowlist instead.
-		Mode:       sdk.ModeCodingAgent,
+		Mode: sdk.ModeCodingAgent,
+		// COPILOT_HOME (see copilotHome) and COPILOT_SDK_DEFAULT_CONNECTION are
+		// environment inputs: whoever controls the process environment controls
+		// the runtime profile directory and the hosting mode, which is the same
+		// trust level as the user account running uniTerm.
 		Runtime:    sdk.ForDefault(&sdk.OwnedRuntimeOptions{BaseDirectory: home}),
 		ClientInfo: &sdk.ClientInfo{ApplicationName: "uniTerm"},
 	}
 }
 
+// validateRuntimeEnv rejects an unusable COPILOT_SDK_DEFAULT_CONNECTION value
+// before the SDK sees it: sdk.ForDefault panics on anything other than "",
+// "inprocess" or "stdio", and a panic there would take the whole app down.
+func validateRuntimeEnv() error {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("COPILOT_SDK_DEFAULT_CONNECTION"))) {
+	case "", "inprocess", "stdio":
+		return nil
+	default:
+		return errors.New("COPILOT_SDK_DEFAULT_CONNECTION must be \"inprocess\", \"stdio\" or unset")
+	}
+}
+
 func (m *Manager) start(ctx context.Context) error {
 	m.startOnce.Do(func() {
-		home, err := copilotHome()
-		if err != nil {
-			m.startErr = err
-			return
-		}
-		client := sdk.NewClient(copilotClientOptions(home))
-		if err := client.Start(ctx); err != nil {
-			_ = client.Stop()
-			m.startErr = fmt.Errorf("start Copilot runtime: %w", err)
-			return
-		}
-		m.client = client
+		m.startErr = m.startRuntime(ctx)
 	})
 	return m.startErr
+}
+
+func (m *Manager) startRuntime(ctx context.Context) (err error) {
+	// The SDK panics on a malformed runtime configuration (unrecognized
+	// connection mode, bad embedded-CLI hash config). A misconfigured
+	// environment must surface as an error, never as an app crash.
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("start Copilot runtime: %v", r)
+		}
+	}()
+	if err := validateRuntimeEnv(); err != nil {
+		return err
+	}
+	home, err := copilotHome()
+	if err != nil {
+		return err
+	}
+	client := sdk.NewClient(copilotClientOptions(home))
+	if err := client.Start(ctx); err != nil {
+		_ = client.Stop()
+		return fmt.Errorf("start Copilot runtime: %w", err)
+	}
+	m.client = client
+	return nil
 }
 
 func copilotHome() (string, error) {
@@ -114,6 +156,45 @@ func (m *Manager) Accounts(ctx context.Context) ([]AccountSummary, error) {
 	return SummarizeAccounts(*accounts), nil
 }
 
+// loginTTL turns a challenge's ExpiresIn into an absolute deadline, clamped
+// so a hostile or bogus value cannot pin a flow open indefinitely.
+func loginTTL(expiresIn int64) time.Time {
+	ttl := defaultLoginTTL
+	if expiresIn > 0 {
+		ttl = time.Duration(expiresIn) * time.Second
+	}
+	if ttl > maxLoginTTL {
+		ttl = maxLoginTTL
+	}
+	return time.Now().Add(ttl)
+}
+
+// prunePendingLoginsLocked drops expired flows and returns them so the caller
+// can cancel them outside the lock.
+func (m *Manager) prunePendingLoginsLocked(now time.Time) []*pendingLogin {
+	var expired []*pendingLogin
+	for id, pending := range m.pendingLogin {
+		if now.After(pending.expiresAt) {
+			expired = append(expired, pending)
+			delete(m.pendingLogin, id)
+		}
+	}
+	return expired
+}
+
+// cancelFlows best-effort cancels abandoned device flows so the runtime does
+// not keep polling for a code nobody will enter.
+func cancelFlows(ctx context.Context, flows []*pendingLogin) {
+	for _, pending := range flows {
+		if pending == nil || pending.session == nil || pending.flowID == "" {
+			continue
+		}
+		cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		_, _ = pending.session.RPC.Accounts.Login().Cancel(cancelCtx, &rpc.AuthLoginCancelRequest{FlowID: pending.flowID})
+		cancel()
+	}
+}
+
 // BeginSignIn starts GitHub's device authorization flow and opens the
 // verification page in the system browser when a browser opener is available.
 func (m *Manager) BeginSignIn(ctx context.Context) (LoginChallenge, error) {
@@ -136,8 +217,21 @@ func (m *Manager) BeginSignIn(ctx context.Context) (LoginChallenge, error) {
 	}
 	challenge.FlowID = begun.FlowID
 	m.mu.Lock()
-	m.pendingLogin[begun.FlowID] = &pendingLogin{session: session}
+	expired := m.prunePendingLoginsLocked(time.Now())
+	overLimit := len(m.pendingLogin) >= maxPendingLogins
+	if !overLimit {
+		m.pendingLogin[begun.FlowID] = &pendingLogin{
+			session:   session,
+			flowID:    begun.FlowID,
+			expiresAt: loginTTL(challenge.ExpiresIn),
+		}
+	}
 	m.mu.Unlock()
+	cancelFlows(ctx, expired)
+	if overLimit {
+		_, _ = session.RPC.Accounts.Login().Cancel(ctx, &rpc.AuthLoginCancelRequest{FlowID: begun.FlowID})
+		return LoginChallenge{}, errors.New("too many pending GitHub Copilot sign-in flows; finish one or wait for the others to expire")
+	}
 	if m.openURL != nil {
 		if err := m.openURL(challenge.VerificationURI); err != nil {
 			m.mu.Lock()
@@ -155,6 +249,10 @@ func (m *Manager) BeginSignIn(ctx context.Context) (LoginChallenge, error) {
 func (m *Manager) CompleteSignIn(ctx context.Context, flowID string) ([]AccountSummary, error) {
 	m.mu.Lock()
 	pending := m.pendingLogin[flowID]
+	if pending != nil && time.Now().After(pending.expiresAt) {
+		delete(m.pendingLogin, flowID)
+		pending = nil
+	}
 	if pending == nil {
 		m.mu.Unlock()
 		return nil, errors.New("Copilot sign-in flow was not found or has expired")

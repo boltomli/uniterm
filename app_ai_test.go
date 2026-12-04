@@ -1224,7 +1224,7 @@ func TestSummarizeAIContextProtocols(t *testing.T) {
 			var chatCancelled atomic.Bool
 			chatCancel := context.CancelFunc(func() { chatCancelled.Store(true) })
 			app.chatCancel.Store(&chatCancel)
-			got, err := app.SummarizeAIContext("test-key", server.URL+"/v1", "test-model", protocol, "test-agent", "", "request", string(requestJSON), "", "")
+			got, err := app.SummarizeAIContext("", "test-key", server.URL+"/v1", "test-model", protocol, "test-agent", "", "request", string(requestJSON), "", "")
 			if err != nil || got != "handoff" {
 				t.Fatalf("summary = %q, %v", got, err)
 			}
@@ -1265,7 +1265,7 @@ func TestSummarizeAIContextSessionHeader(t *testing.T) {
 
 			app := &App{}
 			requestJSON := `{"model":"m","messages":[{"role":"user","content":"history"}]}`
-			gotSummary, err := app.SummarizeAIContext("k", server.URL, "m", "openai", "", "", "request", requestJSON, tt.sessionID, tt.header)
+			gotSummary, err := app.SummarizeAIContext("", "k", server.URL, "m", "openai", "", "", "request", requestJSON, tt.sessionID, tt.header)
 			if err != nil || gotSummary != "handoff" {
 				t.Fatalf("summary = %q, %v", gotSummary, err)
 			}
@@ -1316,7 +1316,7 @@ func TestSummarizeAIContextRetriesWithoutToolChoice(t *testing.T) {
 		"tools":    []interface{}{map[string]interface{}{"name": "run"}},
 	}
 	requestJSON, _ := json.Marshal(neutral)
-	got, err := app.SummarizeAIContext("k", server.URL, "m", "anthropic", "", "", "request", string(requestJSON), "", "")
+	got, err := app.SummarizeAIContext("", "k", server.URL, "m", "anthropic", "", "", "request", string(requestJSON), "", "")
 	if err != nil || got != "handoff" {
 		t.Fatalf("summary = %q, %v", got, err)
 	}
@@ -1343,7 +1343,7 @@ func TestSummarizeAIContextCancellationIsIsolated(t *testing.T) {
 	app.compactionCancels.Store("other-request", otherCancel)
 	done := make(chan error, 1)
 	go func() {
-		_, err := app.SummarizeAIContext("k", server.URL, "m", "openai", "", "", "cancel-me", `{"messages":[{"role":"user","content":"history"}]}`, "", "")
+		_, err := app.SummarizeAIContext("", "k", server.URL, "m", "openai", "", "", "cancel-me", `{"messages":[{"role":"user","content":"history"}]}`, "", "")
 		done <- err
 	}()
 	select {

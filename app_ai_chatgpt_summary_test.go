@@ -68,7 +68,7 @@ func TestSummarizeAIContextChatGPTUsesStatelessStreaming(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := app.SummarizeAIContext(accountID, "", "gpt-account-model", "chatgpt", "test-agent", "", "request-id", string(neutral), "", "")
+	got, err := app.SummarizeAIContext("", accountID, "", "gpt-account-model", "chatgpt", "test-agent", "", "request-id", string(neutral), "", "")
 	if err != nil {
 		t.Fatalf("SummarizeAIContext() error = %v", err)
 	}
