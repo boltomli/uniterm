@@ -142,7 +142,7 @@ tasks:
       SCRIPT: "{{.SCRIPT}}"
 
   frontend:vendor:puppertino:
-    summary: Verifies the vendored Puppertino CSS (never downloads; see frontend/public/puppertino/VENDOR.md)
+    summary: Verifies the vendored Puppertino CSS (never downloads, never edits sources; see frontend/public/puppertino/VENDOR.md)
     sources:
       - frontend/public/puppertino/puppertino.css
       - frontend/public/puppertino/LICENSE
@@ -155,6 +155,11 @@ tasks:
         # Puppertino is vendored in the repo and pinned to an upstream commit
         # with recorded sha256 sums. The build must never fetch it: an unpinned
         # download would be both a network dependency and a supply-chain risk.
+        #
+        # This task is verification only. It deliberately does NOT rewrite
+        # frontend/index.html: silently editing a tracked source file made the
+        # working tree dirty and hid a real change behind a build step. Wiring
+        # the stylesheet in stays an explicit, reviewable edit.
         DIR=frontend/public/puppertino
         CSS="$DIR/puppertino.css"
         LICENSE_FILE="$DIR/LICENSE"
@@ -175,17 +180,8 @@ tasks:
         check_sum "$CSS" 1e9e5a4125626ec7fe1113870752996ae597d727393f88501218ccc687b3ab6f
         check_sum "$LICENSE_FILE" a82239687742375c71ef1cc05b9351f86db937b0dba8120c1f0a02e2b444508b
         echo "Verified vendored Puppertino ($DIR)."
-        # Ensure index.html includes Puppertino CSS and button classes
-        INDEX_HTML=frontend/index.html
-        if [ -f "$INDEX_HTML" ]; then
-          if ! grep -q 'href="/puppertino/puppertino.css"' "$INDEX_HTML"; then
-            # Insert Puppertino link tag after style.css link
-            awk '
-              /href="\/style.css"\/?/ && !x { print; print "    <link rel=\"stylesheet\" href=\"/puppertino/puppertino.css\"/>"; x=1; next }1
-            ' "$INDEX_HTML" > "$INDEX_HTML.tmp" && mv "$INDEX_HTML.tmp" "$INDEX_HTML"
-          fi
-          # Replace default .btn with Puppertino primary button classes if present
-          sed -E -i'' 's/class=\"btn\"/class=\"p-btn p-prim-col\"/g' "$INDEX_HTML" || true
+        if ! grep -q 'href="/puppertino/puppertino.css"' frontend/index.html 2>/dev/null; then
+          echo "note: frontend/index.html does not reference /puppertino/puppertino.css; add the <link> by hand if you want it active."
         fi
 
 
