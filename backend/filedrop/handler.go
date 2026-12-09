@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -55,6 +56,11 @@ func stage(r *http.Request, root string) (paths []string, err error) {
 	}()
 	tops := map[string]bool{}
 	pending := ""
+	// wantSize is the byte count the renderer declared for the pending file.
+	// It is only a floor: a short staging means WebView2 handed back an empty
+	// or truncated blob, and uploading that would leave a 0-byte remote file
+	// behind a "completed" transfer task.
+	var wantSize int64
 	for {
 		part, nextErr := reader.NextPart()
 		if nextErr == io.EOF {
@@ -87,7 +93,21 @@ func stage(r *http.Request, root string) (paths []string, err error) {
 				}
 			} else {
 				pending = rel
+				wantSize = 0
 			}
+		case "size":
+			if pending == "" {
+				return nil, fmt.Errorf("unexpected dropped file size")
+			}
+			data, readErr := io.ReadAll(io.LimitReader(part, 32))
+			if readErr != nil {
+				return nil, readErr
+			}
+			size, convErr := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+			if convErr != nil || size < 0 {
+				return nil, fmt.Errorf("invalid dropped file size")
+			}
+			wantSize = size
 		case "file":
 			if pending == "" || part.FileName() != path.Base(pending) {
 				return nil, fmt.Errorf("missing or mismatched dropped file name")
@@ -100,7 +120,7 @@ func stage(r *http.Request, root string) (paths []string, err error) {
 			if err != nil {
 				return nil, err
 			}
-			_, copyErr := io.Copy(f, part)
+			written, copyErr := io.Copy(f, part)
 			closeErr := f.Close()
 			if copyErr != nil {
 				return nil, copyErr
@@ -108,7 +128,13 @@ func stage(r *http.Request, root string) (paths []string, err error) {
 			if closeErr != nil {
 				return nil, closeErr
 			}
+			// Reject a short body instead of staging a 0-byte source: the drop
+			// would otherwise upload an empty file and report success.
+			if wantSize > 0 && written != wantSize {
+				return nil, fmt.Errorf("dropped file content was incomplete: %s", pending)
+			}
 			pending = ""
+			wantSize = 0
 		default:
 			return nil, fmt.Errorf("unexpected file drop field")
 		}

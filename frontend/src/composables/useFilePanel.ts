@@ -2,7 +2,7 @@ import { ref, reactive, computed } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { useI18n } from '../i18n'
 import { msg } from '../services/message'
-import { stageWindowsFileDrop } from '../services/desktopFileDrop'
+import { needsContentStaging, stageWindowsFileDrop } from '../services/desktopFileDrop'
 import {
   SftpCopy, SftpMove, SftpRename, SftpRemove, SftpMakeDir, SftpPutContent,
   SftpPut, SftpGet, SftpChmod, SftpSymlink,
@@ -875,8 +875,11 @@ export function useFilePanel(opts: FilePanelOptions) {
     }
   }
 
-  /** Own Windows HTML drops before Wails tries to resolve a native path. */
+  /** Takes over a drop only when it carries no usable native path (a virtual
+   *  file: archive manager / mail client). Returns false so the caller can let
+   *  the Wails native pipe upload real files by absolute path instead. */
   function uploadDrop(event: DragEvent): boolean {
+    if (!needsContentStaging(event)) return false
     const target = uploadTarget()
     const staging = stageWindowsFileDrop(event)
     if (!staging) return false

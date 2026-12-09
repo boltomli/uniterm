@@ -343,7 +343,10 @@ const unbindFileDrop = nativeDrop.unbind
 function onDropUpload(e: DragEvent) {
   e.preventDefault()
   clearDragState()
-  // Windows streams File objects; other platforms keep native path drops.
+  // uploadDrop only claims drops WebView2 cannot back with a native path
+  // (virtual files). A normal OS drop returns false here and is uploaded by
+  // absolute path through common:WindowFilesDropped, exactly like the upload
+  // button's path-based SftpPut.
   uploadDrop(e)
 }
 
