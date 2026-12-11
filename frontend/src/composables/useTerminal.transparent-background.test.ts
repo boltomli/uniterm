@@ -7,7 +7,7 @@ const getPropertyValue = vi.fn()
 const getComputedStyle = vi.fn(() => ({ getPropertyValue })) as unknown as typeof window.getComputedStyle
 
 beforeEach(() => {
-  vi.stubGlobal('document', { documentElement: {} })
+  vi.stubGlobal('document', { documentElement: { style: { setProperty: () => {}, removeProperty: () => {} } } })
   vi.stubGlobal('getComputedStyle', getComputedStyle)
   getPropertyValue.mockReset()
 })

@@ -8,7 +8,7 @@
         style="flex: 1"
         clearable
       >
-        <template #prefix><el-icon :size="lucideSize('0.875rem')"><Search /></el-icon></template>
+        <template #prefix><el-icon size="0.875rem"><Search /></el-icon></template>
       </el-input>
       <el-button size="small" @click="showCreate = true">
         <Plus :size="lucideSize('0.875rem')" /> {{ t('settings.skillsCreate') }}
@@ -47,10 +47,10 @@
           :title="skill.locked ? t('settings.skillsLocked') : t('settings.skillsUnlocked')"
           @click="store.toggleLocked(skill.name)"
         >
-          <el-icon :size="lucideSize('0.9375rem')"><Lock v-if="skill.locked" /><LockOpen v-else /></el-icon>
+          <el-icon size="0.9375rem"><Lock v-if="skill.locked" /><LockOpen v-else /></el-icon>
         </el-button>
         <el-button link @click.stop="actionMenuRef?.toggle($event.currentTarget, skill)">
-          <el-icon :size="lucideSize('0.9375rem')"><Settings2 /></el-icon>
+          <el-icon size="0.9375rem"><Settings2 /></el-icon>
         </el-button>
       </div>
     </div>
@@ -127,6 +127,7 @@ import { Plus, Lock, LockOpen, Settings2, Search, BookOpen, FolderOpen } from '@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from '../i18n'
 import { useSkillStore } from '../stores/skillStore'
+import { matchesSearchText } from '../utils/pinyinSearch'
 import SkillCreateDialog from './SkillCreateDialog.vue'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
@@ -144,9 +145,9 @@ const editSkill = ref<SkillMeta | null>(null)
 const editForm = ref({ description: '', body: '' })
 
 const filteredSkills = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase()
+  const q = searchQuery.value.trim()
   if (!q) return store.skills
-  return store.skills.filter(s => s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q))
+  return store.skills.filter(s => matchesSearchText(s.name, q) || matchesSearchText(s.description, q))
 })
 
 async function openEdit(skill: SkillMeta) {

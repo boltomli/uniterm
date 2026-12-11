@@ -5,7 +5,7 @@ vi.hoisted(() => {
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => {} }) })
   vi.stubGlobal('document', {
   createElement: () => ({}),
-  documentElement: { dataset: {}, style: {} },
+  documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} } },
   // element-plus' directives register a document-level listener on import
   // (pulled in via connectionStore → services/message) in this node env.
   addEventListener: () => {},

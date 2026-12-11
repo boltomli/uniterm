@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -47,20 +48,44 @@ func aiRetryInteger(body map[string]interface{}, key string, fallback, max int) 
 	return int(value)
 }
 
+// aiRetryCountGiven reports whether the body asked for a retry count of
+// its own (and the value was a usable one). Such a caller budgets the
+// attempts itself and every attempt gets a fresh timeout.
+func aiRetryCountGiven(body map[string]interface{}) bool {
+	value, ok := body["retry_count"].(float64)
+	return ok && value >= 0 && value <= 10 && value == float64(int(value))
+}
+
 func (a *App) newAIRequest(body map[string]interface{}) (*aiRequestState, func(), error) {
 	id, _ := body["client_request_id"].(string)
 	delete(body, "client_request_id")
+	// Read before aiRetryInteger consumes the key.
+	callerOwnsRetries := aiRetryCountGiven(body)
 	state := &aiRequestState{
 		requestID:  id,
 		timeout:    aiRequestTimeout(body),
-		maxRetries: aiRetryInteger(body, "retry_count", 0, 10),
+		maxRetries: aiRetryInteger(body, "retry_count", 2, 10),
 		interval:   time.Duration(aiRetryInteger(body, "retry_interval_seconds", 2, 3600)) * time.Second,
 	}
 	parent := a.ctx
 	if parent == nil {
 		parent = context.Background()
 	}
-	ctx, cancel := context.WithCancel(parent)
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if callerOwnsRetries {
+		// The caller budgets the attempts, so each attempt keeps its own
+		// timeout (TestAIRequestRetryIndependentAttemptTimeout).
+		ctx, cancel = context.WithCancel(parent)
+	} else {
+		// Nobody asked for retries, so the configured request timeout has to
+		// bound the WHOLE request. As a per-attempt deadline only it was
+		// multiplied by the default retry count: a request set to 60s ran
+		// 3x60s plus backoff, so the per-model timeout the user configured
+		// was silently 7x the value they picked. The overall deadline also
+		// ends the retry wait, so a spent budget is not restarted.
+		ctx, cancel = context.WithTimeout(parent, state.timeout)
+	}
 	state.ctx = ctx
 	state.cancelRequest = cancel
 	if id != "" {
@@ -122,8 +147,15 @@ func aiRetryable(err error) bool {
 	var unknown x509.UnknownAuthorityError
 	var invalid x509.CertificateInvalidError
 	var hostname x509.HostnameError
-	if errors.As(err, &cert) || errors.As(err, &record) || errors.As(err, &unknown) || errors.As(err, &invalid) || errors.As(err, &hostname) {
+	if errors.As(err, &cert) || errors.As(err, &unknown) || errors.As(err, &invalid) || errors.As(err, &hostname) {
 		return false
+	}
+	if errors.As(err, &record) {
+		// A proxied connection that has gone stale can answer the TLS
+		// handshake with a plaintext HTTP response ("server gave HTTP
+		// response to HTTPS client"). Retry on a fresh connection instead
+		// of leaving the chat stuck until the app is restarted.
+		return strings.Contains(record.Msg, "server gave HTTP response to HTTPS client")
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
@@ -140,6 +172,20 @@ func aiRetryable(err error) bool {
 	return false
 }
 
+// aiStateError maps an expired request context to the error the renderer
+// recognizes, so a deadline that fires during the retry backoff reports the
+// same AI_REQUEST_TIMEOUT as one that fires mid-request.
+func aiStateError(ctx context.Context) error {
+	err := ctx.Err()
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return aiTimeoutError{}
+	}
+	return err
+}
+
 func (s *aiRequestState) run(a *App, attempt func() (string, error)) (result string, finalErr error) {
 	retriesExhausted := false
 	defer func() {
@@ -151,12 +197,12 @@ func (s *aiRequestState) run(a *App, attempt func() (string, error)) (result str
 		}
 	}()
 	for retry := 0; ; retry++ {
-		if err := s.ctx.Err(); err != nil {
+		if err := aiStateError(s.ctx); err != nil {
 			return "", err
 		}
 		result, err := attempt()
-		if canceled := s.ctx.Err(); canceled != nil {
-			return "", canceled
+		if expired := aiStateError(s.ctx); expired != nil {
+			return "", expired
 		}
 		if err == nil || s.outputObserved || retry >= s.maxRetries || !aiRetryable(err) {
 			retriesExhausted = err != nil && !s.outputObserved && s.maxRetries > 0 && retry >= s.maxRetries && aiRetryable(err)
@@ -167,10 +213,10 @@ func (s *aiRequestState) run(a *App, attempt func() (string, error)) (result str
 		select {
 		case <-s.ctx.Done():
 			timer.Stop()
-			return "", s.ctx.Err()
+			return "", aiStateError(s.ctx)
 		case <-timer.C:
 		}
-		if err := s.ctx.Err(); err != nil {
+		if err := aiStateError(s.ctx); err != nil {
 			return "", err
 		}
 		s.retryEvent(a, retry+1, 0)

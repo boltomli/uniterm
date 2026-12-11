@@ -6,7 +6,7 @@ const { eventsHandlers } = vi.hoisted(() => ({ eventsHandlers: {} as Record<stri
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => {} }) })
-  vi.stubGlobal('document', { createElement: () => ({}), documentElement: { dataset: {}, style: {} } })
+  vi.stubGlobal('document', { createElement: () => ({}), documentElement: { dataset: {}, style: { setProperty: () => {}, removeProperty: () => {} } } })
   vi.stubGlobal('localStorage', { setItem: () => {} })
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }))
 })

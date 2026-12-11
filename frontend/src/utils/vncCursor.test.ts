@@ -79,17 +79,23 @@ describe('VNC fullscreen cursor using the noVNC cursor renderer', () => {
     expect([d.overlay.width, d.overlay.height]).toEqual([16, 18])
     expect(d.overlay.style.left).toBe('119px')
     expect(d.overlay.style.top).toBe('92px')
+    // The software cursor is not fullscreen-only: WebView2 cannot render
+    // the native data-URI cursor at all, so the mirror keeps painting after
+    // the window leaves fullscreen and the native cursor stays suppressed.
     d.fullscreen(false)
-    expect(d.overlay.style.visibility).toBe('hidden')
-    expect(d.target.style.cursor).toBe('url(data:image/png;16x18)4 5, default')
+    expect(d.overlay.style.visibility).toBe('visible')
+    expect(d.target.style.cursor).toBe('none')
     d.stop()
   })
 
-  it('hides over toolbars and for an empty cursor, then restores the current image', async () => {
+  it('keeps the mirror over toolbars and hides it for an empty cursor, then restores the current image', async () => {
     const d = await desktop()
     d.image(); d.move(); d.fullscreen(true)
+    // Hovering another element no longer hides the mirror: the overlay is
+    // pointer-events:none and the native cursor stays suppressed, so hiding
+    // it would leave no visible pointer at all.
     d.hover(new Element())
-    expect(d.overlay.style.visibility).toBe('hidden')
+    expect(d.overlay.style.visibility).toBe('visible')
     d.hover(d.target)
     expect(d.overlay.style.visibility).toBe('visible')
     // An unfocused window must still paint the overlay: the native cursor is
@@ -112,12 +118,15 @@ describe('VNC fullscreen cursor using the noVNC cursor renderer', () => {
     d.cursor.attach(d.target); d.image()
     expect(d.overlay.style.visibility).toBe('visible')
     d.cursor.detach()
-    expect(d.overlay.style.visibility).toBe('hidden')
+    // Detaching only restores the native cursor on the canvas; the mirror
+    // keeps painting the last shape the server sent.
+    expect(d.overlay.style.visibility).toBe('visible')
     d.cursor.attach(d.target); d.image()
     expect(d.overlay.style.visibility).toBe('visible')
     d.stop()
     expect(d.overlay.parentNode).toBeNull()
-    expect(d.target.style.cursor).toBe('url(data:image/png;8x9)2 3, default')
+    // Disposal hands the canvas back to the browser.
+    expect(d.target.style.cursor).toBe('')
     d.image(5, 5)
     expect(d.overlay.width).toBe(8)
   })

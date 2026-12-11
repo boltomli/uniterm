@@ -11,7 +11,7 @@
   >
     <!-- Connecting state -->
     <div v-if="status === 'connecting'" class="spice-overlay">
-      <el-icon class="is-loading" :size="lucideSize('2rem')"><Loader /></el-icon>
+      <el-icon class="is-loading" size="2rem"><Loader /></el-icon>
       <p>{{ t('spice.connecting', { host: config?.host || '...' }) }}</p>
     </div>
 
@@ -91,7 +91,6 @@
 </template>
 
 <script setup lang="ts">
-import { lucideSize } from '../utils/lucideSize'
 import { ref, watch, onMounted, onBeforeUnmount, onActivated, onDeactivated, nextTick } from 'vue'
 import { Loader } from '@lucide/vue'
 import RemoteDesktopToolbar from './RemoteDesktopToolbar.vue'

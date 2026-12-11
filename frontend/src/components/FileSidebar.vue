@@ -115,7 +115,7 @@
             :disabled="!followSupported"
             :title="t('sftp.followPathHint')"
             @click="toggleFollow"
-          ><el-icon><FolderSync :size="lucideSize('0.875rem')" /></el-icon></button>
+          ><el-icon size="0.875rem"><FolderSync /></el-icon></button>
         </template>
         <template #actions-end>
           <button
@@ -123,7 +123,7 @@
             :disabled="!sessionId"
             :title="t('companion.openSftpTab')"
             @click="openStandaloneSftp"
-          ><el-icon><ExternalLink :size="lucideSize('0.875rem')" /></el-icon></button>
+          ><el-icon size="0.875rem"><ExternalLink /></el-icon></button>
         </template>
       </TransferPanel>
     </template>
@@ -173,7 +173,6 @@
 </template>
 
 <script setup lang="ts">
-import { lucideSize } from '../utils/lucideSize'
 import { ExternalLink, FolderLock, FolderSync, LoaderCircle, Terminal, TriangleAlert } from '@lucide/vue'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { ElMessageBox } from 'element-plus'

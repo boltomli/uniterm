@@ -53,8 +53,22 @@ type SyncService struct {
 	readyOnce sync.Once
 }
 
+// Stable sync result codes returned in SyncResult.Code. The frontend
+// translates them via i18n so toasts follow the UI language; Message keeps
+// a Chinese default for older frontends.
+const (
+	SyncResultUpToDate            = "upToDate"
+	SyncResultPulled              = "pulled"
+	SyncResultPushed              = "pushed"
+	SyncResultOverwroteRemote     = "overwroteRemote"
+	SyncResultOverwroteLocal      = "overwroteLocal"
+	SyncResultConfigured          = "configured"
+	SyncResultConfiguredAndPulled = "configuredAndPulled"
+)
+
 type SyncResult struct {
 	Direction SyncDirection `json:"direction"`
+	Code      string        `json:"code,omitempty"`
 	Message   string        `json:"message"`
 	Conflict  *ConflictInfo `json:"conflict,omitempty"`
 }
@@ -334,7 +348,7 @@ func (s *SyncService) Sync() (*SyncResult, error) {
 			return nil, fmt.Errorf("decrypt files: %w", err)
 		}
 		s.updateLastSyncResult("success", "")
-		return &SyncResult{Direction: SyncPull, Message: "配置已下载"}, nil
+		return &SyncResult{Direction: SyncPull, Code: SyncResultPulled, Message: "配置已下载"}, nil
 	}
 	if heads.Remote == nil {
 		// The remote branch does not exist (wiped or force-emptied) —
@@ -351,7 +365,7 @@ func (s *SyncService) Sync() (*SyncResult, error) {
 		}
 		if same {
 			s.updateLastSyncResult("success", "")
-			return &SyncResult{Message: "已是最新"}, nil
+			return &SyncResult{Code: SyncResultUpToDate, Message: "已是最新"}, nil
 		}
 		return s.pushLocalConfig(repo, encKey, username, token)
 	}
@@ -388,7 +402,7 @@ func (s *SyncService) Sync() (*SyncResult, error) {
 				return nil, fmt.Errorf("reset: %w", err)
 			}
 			s.updateLastSyncResult("success", "")
-			return &SyncResult{Message: "已是最新"}, nil
+			return &SyncResult{Code: SyncResultUpToDate, Message: "已是最新"}, nil
 		}
 		localTime, err := repo.CommitTime(*heads.Local)
 		if err != nil {
@@ -444,7 +458,7 @@ func (s *SyncService) Sync() (*SyncResult, error) {
 			return nil, fmt.Errorf("reset: %w", err)
 		}
 		s.updateLastSyncResult("success", "")
-		return &SyncResult{Message: "已是最新"}, nil
+		return &SyncResult{Code: SyncResultUpToDate, Message: "已是最新"}, nil
 
 	case localChanged && !remoteChanged:
 		// Only the local content is newer. Re-anchor the clone on the
@@ -468,7 +482,7 @@ func (s *SyncService) Sync() (*SyncResult, error) {
 			return nil, fmt.Errorf("decrypt files: %w", err)
 		}
 		s.updateLastSyncResult("success", "")
-		return &SyncResult{Direction: SyncPull, Message: "配置已下载"}, nil
+		return &SyncResult{Direction: SyncPull, Code: SyncResultPulled, Message: "配置已下载"}, nil
 
 	default:
 		// Both sides changed content since the merge base — a genuine
@@ -613,7 +627,7 @@ func (s *SyncService) pushLocalConfig(repo *GitRepo, encKey []byte, username, to
 	}
 	s.updateLastSyncResult("success", "")
 	s.maybeCompactHistory()
-	return &SyncResult{Direction: SyncPush, Message: "配置已上传"}, nil
+	return &SyncResult{Direction: SyncPush, Code: SyncResultPushed, Message: "配置已上传"}, nil
 }
 
 // dataMatchesCommit compares the local config dir with the config as
@@ -754,7 +768,7 @@ func (s *SyncService) ResolveConflict(useLocal bool) (*SyncResult, error) {
 		}
 		s.updateLastSyncResult("success", "")
 		s.maybeCompactHistory()
-		return &SyncResult{Direction: SyncPush, Message: "已用本地配置覆盖远端"}, nil
+		return &SyncResult{Direction: SyncPush, Code: SyncResultOverwroteRemote, Message: "已用本地配置覆盖远端"}, nil
 	}
 
 	if heads.Remote != nil {
@@ -767,7 +781,7 @@ func (s *SyncService) ResolveConflict(useLocal bool) (*SyncResult, error) {
 	}
 
 	s.updateLastSyncResult("success", "")
-	return &SyncResult{Direction: SyncPull, Message: "已用远端配置覆盖本地"}, nil
+	return &SyncResult{Direction: SyncPull, Code: SyncResultOverwroteLocal, Message: "已用远端配置覆盖本地"}, nil
 }
 
 // TestConnection verifies the sync backend is reachable with stored credentials.
@@ -901,7 +915,7 @@ func (s *SyncService) ConfigureRepo(repoURL, username, token, masterPassword str
 			}
 			_ = s.configStore.Save(cfg)
 			s.updateLastSyncResult("success", "")
-			return &SyncResult{Direction: SyncPull, Message: "仓库配置成功，已从远端同步配置"}, nil
+			return &SyncResult{Direction: SyncPull, Code: SyncResultConfiguredAndPulled, Message: "仓库配置成功，已从远端同步配置"}, nil
 		}
 		if !remoteEmpty {
 			// Both have data — compare
@@ -955,7 +969,7 @@ func (s *SyncService) ConfigureRepo(repoURL, username, token, masterPassword str
 				return nil, fmt.Errorf("decrypt files: %w", err)
 			}
 			s.updateLastSyncResult("success", "")
-			return &SyncResult{Message: "仓库配置成功"}, nil
+			return &SyncResult{Code: SyncResultConfigured, Message: "仓库配置成功"}, nil
 		}
 		// Remote is empty — fall through to encrypt and push below
 	} else {
@@ -1023,7 +1037,7 @@ func (s *SyncService) ConfigureRepo(repoURL, username, token, masterPassword str
 	s.maybeCompactHistory()
 
 	s.updateLastSyncResult("success", "")
-	return &SyncResult{Direction: SyncPush, Message: "仓库配置成功"}, nil
+	return &SyncResult{Direction: SyncPush, Code: SyncResultConfigured, Message: "仓库配置成功"}, nil
 }
 
 // getConfigModTime returns the latest modification time of config files in a directory.

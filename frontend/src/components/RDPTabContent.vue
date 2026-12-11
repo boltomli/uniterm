@@ -12,7 +12,7 @@
   >
     <!-- Connecting state -->
     <div v-if="status === 'connecting'" class="rdp-overlay">
-      <el-icon class="is-loading" :size="lucideSize('2rem')"><Loader /></el-icon>
+      <el-icon class="is-loading" size="2rem"><Loader /></el-icon>
       <p>{{ t('rdp.connecting', { host: config?.host || '...' }) }}</p>
     </div>
 
@@ -169,7 +169,6 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, onActivated, onDeactivated, nextTick } from 'vue'
-import { lucideSize } from '../utils/lucideSize'
 import { Loader } from '@lucide/vue'
 import RemoteDesktopToolbar from './RemoteDesktopToolbar.vue'
 import RemoteDesktopKeysMenu from './RemoteDesktopKeysMenu.vue'
@@ -196,7 +195,7 @@ import { RDP_RESOLUTION_PRESETS, resolutionSentinels, seedResolutionChoice } fro
 import type { RdpResolutionChoice } from '../utils/rdpResolutions'
 import { proxyAuthToken, toWebSocketURL } from '../utils/webSocketUrl'
 import { rdpErrorHintKey } from '../utils/rdpErrorHint'
-import { observeRdpCanvas } from '../utils/rdpDiagnostics'
+import { observeRdpCanvas, observeRdpEngineLogs } from '../utils/rdpDiagnostics'
 import { adaptiveSizeRatio, zoomedCssSize } from '../utils/rdpZoom'
 import RemoteDesktopZoomSelect from './RemoteDesktopZoomSelect.vue'
 import { useRemoteDesktopPreferences } from '../composables/useRemoteDesktopPreferences'
@@ -371,6 +370,7 @@ function resolveSecurityMode(config: ConnectionConfig | null): RdpSecurityMode {
 
 let session: any = null
 let canvasDiagnostics: ReturnType<typeof observeRdpCanvas> | null = null
+let engineLogDiagnostics: ReturnType<typeof observeRdpEngineLogs> | null = null
 let connectTimer: ReturnType<typeof setTimeout> | null = null
 let started = false
 let clientGeneration = 0
@@ -435,7 +435,9 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
   const generation = ++clientGeneration
   const sessionID = currentSessionId.value
   const startedAt = performance.now()
-  const clientLog = (message: string) => rdpLog(`elapsed=${Math.round(performance.now() - startedAt)}ms ${message}`, generation, sessionID)
+  const clientLog = (message: string) => rdpLog(`elapsed=${Math.round(performance.now() - startedAt)}ms ${message}`, generation, sessionID || currentSessionId.value)
+  engineLogDiagnostics?.dispose()
+  engineLogDiagnostics = observeRdpEngineLogs(clientLog)
   let stage = 'credentials'
   status.value = 'connecting'
   errorMessage.value = ''
@@ -681,6 +683,8 @@ function teardownClient(reason: string) {
   if (started || session) rdpLog(`client teardown: reason=${reason} status=${status.value}`)
   canvasDiagnostics?.dispose()
   canvasDiagnostics = null
+  engineLogDiagnostics?.dispose()
+  engineLogDiagnostics = null
   onFocusOut()
   ++clientGeneration
   clearConnectTimer()
@@ -824,10 +828,16 @@ function onRemoteClipboard(clipboardData: any) {
 }
 
 function onPaste(e: ClipboardEvent) {
-  const text = e.clipboardData?.getData('text')
-  if (!text || !session || !wasmModule) return
+  if (!session || !wasmModule) return
+  const text = e.clipboardData?.getData('text') || ''
+  const hasFiles = (e.clipboardData?.files?.length ?? 0) > 0
+  if (!text && !hasFiles) return
   e.preventDefault()
-  inputQueue.enqueue(() => syncLocalClipboardNow(text))
+  inputQueue.enqueue(async () => {
+    // Prefer copied files over Finder/Explorer's fallback filename text.
+    const files = await ClipboardGetFiles()
+    await syncLocalClipboardNow(files.length ? undefined : text)
+  })
   // A native/menu paste has no forwarded key event of its own.
   inputQueue.enqueue(() => {
     const tx = new wasmModule.InputTransaction()

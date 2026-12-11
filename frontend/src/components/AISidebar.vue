@@ -24,10 +24,10 @@
       >
       <div class="ai-actions">
         <button class="ai-action-btn" @click="onNewSession" :title="t('ai.newSession')">
-          <el-icon><MessageSquarePlus :size="lucideSize('0.875rem')" /></el-icon>
+          <el-icon size="0.875rem"><MessageSquarePlus /></el-icon>
         </button>
         <button v-if="aiStore.sessions.length > 0" class="ai-action-btn" :title="t('ai.recentSessions')" @click.stop="toggleMenu(sessionMenuRef, $event)" >
-          <el-icon><History :size="lucideSize('0.875rem')" /></el-icon>
+          <el-icon size="0.875rem"><History /></el-icon>
         </button>
         <Menu ref="sessionMenuRef" v-model:visible="sessionMenuVisible">
           <MenuItem
@@ -39,13 +39,13 @@
             <span class="session-item-name">{{ s.name }}</span>
             <span class="session-time">{{ formatRelativeTime(s.updatedAt) }}</span>
             <template #trailing>
-              <el-icon class="session-delete" :title="t('ai.renameSession')" @click.stop="onSessionRename(s.id); closeMenus()"><Pencil :size="lucideSize('0.875rem')" /></el-icon>
-              <el-icon class="session-delete" :title="t('common.delete')" @click.stop="aiStore.deleteSession(s.id); closeMenus()"><Trash2 :size="lucideSize('0.875rem')" /></el-icon>
+              <el-icon size="0.875rem" class="session-delete" :title="t('ai.renameSession')" @click.stop="onSessionRename(s.id); closeMenus()"><Pencil /></el-icon>
+              <el-icon size="0.875rem" class="session-delete" :title="t('common.delete')" @click.stop="aiStore.deleteSession(s.id); closeMenus()"><Trash2 /></el-icon>
             </template>
           </MenuItem>
         </Menu>
         <button class="ai-action-btn" @click="searchVisible = !searchVisible" :title="t('ai.search')">
-          <el-icon><Search :size="lucideSize('0.875rem')" /></el-icon>
+          <el-icon size="0.875rem"><Search /></el-icon>
         </button>
 
       </div>
@@ -70,7 +70,7 @@
         <ChevronDown :size="lucideSize('0.875rem')" />
       </button>
       <button class="search-btn" @click="closeSearch" :title="t('common.close')">
-        <el-icon><X :size="lucideSize('0.75rem')" /></el-icon>
+        <el-icon size="0.75rem"><X /></el-icon>
       </button>
     </div>
 
@@ -92,8 +92,8 @@
       <div v-if="aiStore.contextRecord && contextRecordIndex < 0" class="ai-context-notice" :class="{ 'ai-context-record-failed': aiStore.contextRecord.failed }" role="status">{{ aiStore.contextRecord.text }}</div>
       <div v-if="aiStore.failedRequest && !busy" class="ai-context-notice" role="status">
         <span>{{ t(aiStore.failedRequest.exhausted ? 'ai.retriesExhausted' : 'ai.requestFailed') }}</span>
-        <button class="ai-action-btn" @click="onRetryFailed">{{ t('ai.retryRequest') }}</button>
-        <button class="ai-action-btn" @click="aiStore.clearFailedRequest()">{{ t('ai.stop') }}</button>
+        <button class="ai-context-btn" @click="onRetryFailed">{{ t('ai.retryRequest') }}</button>
+        <button class="ai-context-btn" @click="aiStore.clearFailedRequest()">{{ t('ai.stop') }}</button>
       </div>
       <div v-if="aiStore.isRunning || aiStore.pendingCommand || aiStore.pendingQuestion" class="ai-thinking" role="status" aria-live="polite">
         <div class="thinking-row" :class="{ clickable: thinkingToggleVisible }" :title="thinkingToggleVisible ? t('ai.thinkingToggleHint') : undefined" @click="thinkingToggleVisible && toggleThinking()">
@@ -116,6 +116,13 @@
           <div v-else class="thinking-empty">{{ t('ai.noThinkingContent') }}</div>
         </div>
       </div>
+      <!-- Queued user input: pinned to the very bottom of the transcript,
+           below the running command and the status row. -->
+      <template v-for="msg in pendingSendMessages" :key="msg.id">
+        <div @contextmenu.stop.prevent="onMessageContextMenu($event, msg.id)">
+          <AIMessage :message="msg" :search-text="searchText" />
+        </div>
+      </template>
     </div>
 
     <!-- AI messages context menu -->
@@ -221,14 +228,6 @@
           </div>
         </div>
 
-        <div v-if="aiStore.queuedMessages.length" class="queued-area">
-          <div v-for="q in aiStore.queuedMessages" :key="q.id" class="queued-chip">
-            <span class="queued-text">{{ q.content }}</span>
-            <button class="queued-remove" :title="t('ai.queueRemove')" @click="aiStore.removeQueuedMessage(q.id)">
-              <X :size="lucideSize('0.75rem')" />
-            </button>
-          </div>
-        </div>
         <div v-if="attachments.length" class="attachments-row">
           <div v-for="att in attachments" :key="att.id" class="attachment-chip" :title="`${att.name} · ${formatBytes(att.size)}`">
             <img v-if="att.kind === 'image'" class="attachment-thumb" :src="attachmentPreviewUrl(att)" :alt="att.name" />
@@ -940,6 +939,10 @@ function focusInput() {
 
 const visibleMessages = computed(() => {
   return aiStore.messages.filter(m => {
+    // Pending-send bubbles render in their own block after the thinking
+    // indicator so they stay at the very bottom of the transcript, below the
+    // running command / status row (see pendingSendMessages).
+    if (m.pendingSend) return false
     if (m.role === 'tool' && m.tool_call_id) return false
     if (m.role === 'tool' && !m.tool_call_id) return true
     if (m.role !== 'assistant') return true
@@ -947,6 +950,10 @@ const visibleMessages = computed(() => {
     return m.content || m.tool_calls?.length || hasPending || m.needsContinue
   })
 })
+
+// Queued user input shown at the bottom of the transcript while the agent is
+// busy: after the running command and the thinking/status row, never above them.
+const pendingSendMessages = computed(() => aiStore.queuedMessages)
 
 // Index in visibleMessages after which the compaction record renders:
 // the message the last summary attempt split the history at, not the
@@ -2128,9 +2135,11 @@ async function onSend() {
 
   if (busy.value) {
     if (cmd) aiStore.addCommandCard(cmd.name, cmd.args)
+    if (skillName) aiStore.addSkillCard(skillName, 'explicit')
     aiStore.enqueueMessage(cmd ? '' : final, skillName || undefined, skillBody || undefined, cmd ? final : undefined, pending)
     clearInput()
     clearAttachments()
+    scrollToBottom()
     return
   }
   clearInput()
@@ -2164,12 +2173,10 @@ function onStop() {
       content: 'User cancelled this command.',
       tool_call_id: cmd.toolId
     })
-    aiStore.clearQueue()
     return
   }
   if (aiStore.pendingQuestion) {
     dismissQuestion()
-    aiStore.clearQueue()
     return
   }
   if (aiStore.activeRequestId) CancelAIRequest(aiStore.activeRequestId).catch(() => { /* ignore */ })
@@ -2431,10 +2438,30 @@ defineExpose({ focusInput })
   -webkit-user-select: text;
 }
 .ai-context-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
   padding: 0.5rem 0.75rem;
   color: var(--text-muted);
   font-size: 0.75rem;
   line-height: 1.5;
+}
+/* Text button for notices: .ai-action-btn is a fixed 26x26 icon button and
+   squeezes label text into a one-character column. */
+.ai-context-btn {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  padding: 0.0625rem 0.5rem;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.ai-context-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 .ai-context-record-failed {
   color: var(--el-color-warning);
@@ -2996,43 +3023,5 @@ defineExpose({ focusInput })
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-/* Skill chip */
-.queued-area {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  padding: 0.5rem 0.5rem 0 0.5rem;
-}
-.queued-chip {
-  display: flex;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.25rem 0.5rem;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  font-size: 0.75rem;
-  font-family: var(--font-ui);
-  color: var(--text-secondary);
-}
-.queued-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.queued-remove {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  padding: 0;
-}
-.queued-remove:hover {
-  color: var(--text-primary);
 }
 </style>

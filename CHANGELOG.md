@@ -13,6 +13,8 @@
 - SSH: a "tunneled web browser" context-menu entry opens the embedded browser through that connection — handy for intranet web UIs, with no need to save a separate connection.
 - Import: connections from NyaTerm (.nya) — enter the export password and connections, groups, credentials and private keys come over. (@Munchkin5819)
 - Tools: a Chinese–English translation tool for quick translation while reading docs or logs, no API key needed. (@AuroraLZDF)
+- UI: configurable interface fonts — a primary face, a fallback face and a monospace face for code blocks, logs and addresses, applied live and re-applied before the first paint.
+- UI: long dropdown lists are searchable — system fonts, terminal color schemes, group trees, import formats, database schema and target pickers, the Redis database switcher and the AI summary model.
 
 **Improvements**
 
@@ -34,6 +36,10 @@
 - Terminal: the interrupt key is configurable — rebind copy to Ctrl+C and still be able to interrupt running commands.
 - Monitor: overview cards show a spinner while loading instead of the previous session's stale values.
 - MCP: terminals opened by external AI agents no longer steal focus — they open quietly in the background and their output is there when you switch to the tab. (@surenwuyuwuqiu)
+- AI: messages typed while the agent is busy now appear right away as pending bubbles at the bottom of the conversation, and can be withdrawn with the × button before they are sent.
+- AI: a chat request that hits a stale proxied TLS tunnel is retried on a fresh connection instead of leaving the chat stuck until the app restarts.
+- Connections: pinyin search now covers commands, notes, skills and tunnels too, not just connection names.
+- Files: transfer tasks are listed newest first, and the expanded per-file detail shows the newest files first.
 
 **Bug Fixes**
 
@@ -58,6 +64,13 @@
 - Files: band-selecting files in the panel no longer stutters — the sweep is frame-throttled and no longer re-renders the whole table when the selection has not changed.
 - Terminal: dragging the rz transfer progress box no longer crashes and reloads the UI. A global guard also stops accidental promotion into native drags — a WebView2 renderer-kill defect — covering dialog headers as well.
 - Local services: chosen root directories survive restarts, no need to set them again on every launch. (@arsalankhan786777)
+- Remote desktop: the clipboard can copy files both ways on macOS.
+- Remote desktop: modifier keys (Shift / Ctrl / Alt / Super) are handled correctly on macOS.
+- Remote desktop: the pointer is drawn by the app on WebView2, where the native cursor could disappear entirely.
+- Mosh: connects over IPv6.
+- Remote desktop: the status bar and the fullscreen toolbar keep their compact height.
+- Cloud sync: the result messages are localized.
+- AI: the per-model request timeout now bounds the whole request, retries included — a "60 second" model timeout no longer keeps the request alive for minutes.
 
 **Notes**
 
@@ -76,6 +89,8 @@ Thanks to @elmenshawy90, @hshloveyy, @Munchkin5819, @AuroraLZDF, @NatureLProokie
 - SSH：右键菜单新增「隧道网页浏览器」——经该连接打开内置浏览器访问内网 Web 界面，无需另存连接。
 - 导入：新增 NyaTerm（.nya）导入——输入导出密码，连接、分组、凭据与私钥一并带入。(@Munchkin5819)
 - 工具箱：新增中英互译工具，阅读文档或日志时无需切换外部网站即可快速翻译。(@AuroraLZDF)
+- 界面：新增可配置的界面字体——主字体、回退字体，以及用于代码块、日志与地址的等宽字体，改动即时生效并在首屏绘制前重新应用。
+- 界面：长下拉列表支持搜索——系统字体、终端配色方案、分组树、导入格式、数据库结构与目标库选择、Redis 库切换与 AI 摘要模型。
 
 **改进**
 
@@ -97,6 +112,10 @@ Thanks to @elmenshawy90, @hshloveyy, @Munchkin5819, @AuroraLZDF, @NatureLProokie
 - 终端：中断按键可自定义——把复制改绑为 Ctrl+C 后仍能中断正在运行的命令。
 - 监控：概览卡片加载时显示加载动画，不再把上一会话的旧值当作当前数据。
 - MCP：外部 AI Agent 打开的终端不再抢占焦点——后台静默连接，切入标签页时输出已在等待。(@surenwuyuwuqiu)
+- AI：Agent 忙碌时输入的消息现在立即以待发送气泡显示在对话底部，并可在发送前用 × 撤回。
+- AI：经代理的 TLS 隧道失效时改为在新连接上重试，不再让对话卡住直到重启应用。
+- 连接：拼音搜索除连接名外，同样覆盖命令、笔记、技能与隧道。
+- 文件：传输任务按最新在前排序，展开的逐文件明细也按最新在前显示。
 
 **问题修复**
 
@@ -121,6 +140,13 @@ Thanks to @elmenshawy90, @hshloveyy, @Munchkin5819, @AuroraLZDF, @NatureLProokie
 - 文件：文件面板框选文件不再卡顿——拖动按帧节流，选区未变化时不再触发整表重渲染。
 - 终端：拖动 rz 传输进度框不再导致界面崩溃重载；同时全局阻止非拖拽元素升级为系统级拖拽（WebView2 渲染进程崩溃缺陷），弹窗标题栏拖动一并防护。
 - 本地服务：已选择的根目录跨重启保留，无需每次启动重新设置。(@arsalankhan786777)
+- 远程桌面：macOS 下剪贴板支持文件双向复制粘贴。
+- 远程桌面：macOS 下修饰键（Shift / Ctrl / Alt / Super）处理正确。
+- 远程桌面：WebView2 下由应用自行绘制指针，不再出现原生光标整个消失的情况。
+- Mosh：支持 IPv6 连接。
+- 远程桌面：状态栏与全屏工具栏恢复紧凑高度。
+- 云同步：结果提示文案已本地化。
+- AI：按模型配置的请求超时现在约束整个请求（含重试），60 秒的模型超时不会再让请求持续数分钟。
 
 **说明**
 

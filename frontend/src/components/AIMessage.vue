@@ -64,7 +64,7 @@
 
       <div v-if="message.role === 'assistant' && message.content?.trim()" class="copy-action">
         <button class="copy-md-btn" @click="copyAsMarkdown" :title="t('ai.copyMarkdown')">
-          <el-icon><Copy :size="lucideSize('0.875rem')" /></el-icon>
+          <el-icon size="0.875rem"><Copy /></el-icon>
           <span class="copy-md-label">{{ copyMdLabel }}</span>
         </button>
       </div>
@@ -84,7 +84,7 @@
               <span class="tool-box-label">{{ t('ai.in') }}</span>
               <span class="tool-box-name">{{ formatToolName(tc) }}</span>
               <span class="tool-box-count"></span>
-              <button class="tool-copy-btn" @click.stop="copyToolText(formatToolBody(tc), tc.id + '-in')" :title="t('common.copy')"><el-icon><Check v-if="copiedTool === tc.id + '-in'" :size="lucideSize('0.875rem')" /><Copy v-else :size="lucideSize('0.875rem')" /></el-icon></button>
+              <button class="tool-copy-btn" @click.stop="copyToolText(formatToolBody(tc), tc.id + '-in')" :title="t('common.copy')"><el-icon size="0.875rem"><Check v-if="copiedTool === tc.id + '-in'" /><Copy v-else /></el-icon></button>
               <span class="toggle-icon">{{ inExpanded ? '▼' : '▶' }}</span>
             </div>
             <div v-show="inExpanded" class="tool-box-body">
@@ -97,7 +97,7 @@
             <div class="tool-box-header" @click="outExpanded = !outExpanded">
               <span class="tool-box-label">{{ t('ai.out') }}</span>
               <span class="tool-box-count"></span>
-              <button class="tool-copy-btn" @click.stop="copyToolText(getToolResult(tc.id)?.content || '', tc.id + '-out')" :title="t('common.copy')"><el-icon><Check v-if="copiedTool === tc.id + '-out'" :size="lucideSize('0.875rem')" /><Copy v-else :size="lucideSize('0.875rem')" /></el-icon></button>
+              <button class="tool-copy-btn" @click.stop="copyToolText(getToolResult(tc.id)?.content || '', tc.id + '-out')" :title="t('common.copy')"><el-icon size="0.875rem"><Check v-if="copiedTool === tc.id + '-out'" /><Copy v-else /></el-icon></button>
               <span class="toggle-icon">{{ outExpanded ? '▼' : '▶' }}</span>
             </div>
             <div v-show="outExpanded" class="tool-box-body">
@@ -134,7 +134,7 @@
             @click="toggleOption(i, !pendingQ.multiSelect)"
           >
             <span v-if="pendingQ.multiSelect" class="option-check">
-              <el-icon v-if="selectedOptions.includes(i)"><Check :size="lucideSize('0.875rem')" /></el-icon>
+              <el-icon size="0.875rem" v-if="selectedOptions.includes(i)"><Check /></el-icon>
               <span v-else class="option-check-empty"></span>
             </span>
             <span v-else class="option-radio" :class="{ on: selectedOptions.includes(i) }"></span>
@@ -149,7 +149,7 @@
             @click="toggleOther"
           >
             <span v-if="pendingQ.multiSelect" class="option-check">
-              <el-icon v-if="otherSelected"><Check :size="lucideSize('0.875rem')" /></el-icon>
+              <el-icon size="0.875rem" v-if="otherSelected"><Check /></el-icon>
               <span v-else class="option-check-empty"></span>
             </span>
             <span v-else class="option-radio" :class="{ on: otherSelected }"></span>
@@ -190,7 +190,7 @@
             :class="{ selected: aq.answer.selectedLabels.includes(opt.label) }"
           >
             <span v-if="aq.args.multiSelect" class="option-check">
-              <el-icon v-if="aq.answer.selectedLabels.includes(opt.label)"><Check :size="14" /></el-icon>
+              <el-icon :size="14" v-if="aq.answer.selectedLabels.includes(opt.label)"><Check /></el-icon>
               <span v-else class="option-check-empty"></span>
             </span>
             <span v-else class="option-radio" :class="{ on: aq.answer.selectedLabels.includes(opt.label) }"></span>
@@ -201,7 +201,7 @@
           </label>
           <label class="question-option" :class="{ selected: aq.answer.customText !== undefined }">
             <span v-if="aq.args.multiSelect" class="option-check">
-              <el-icon v-if="aq.answer.customText !== undefined"><Check :size="14" /></el-icon>
+              <el-icon :size="14" v-if="aq.answer.customText !== undefined"><Check /></el-icon>
               <span v-else class="option-check-empty"></span>
             </span>
             <span v-else class="option-radio" :class="{ on: aq.answer.customText !== undefined }"></span>
@@ -221,6 +221,7 @@
            timestamp first, then hover-revealed actions to its right — copy the
            reply for assistant messages, copy/delete the turn for user ones. -->
       <div v-if="message.role !== 'tool'" class="msg-meta-row">
+        <span v-if="message.pendingSend" class="pending-send-badge">{{ t('ai.pendingSend') }}</span>
         <el-tooltip
           v-if="messageTimeLabel"
           :content="createdAtFullLabel"
@@ -237,14 +238,17 @@
             @click="onReplyCopy"
             :title="t('ai.copyMarkdown')"
           >
-            <el-icon><Check v-if="replyCopied" :size="lucideSize('0.8125rem')" /><Copy v-else :size="lucideSize('0.8125rem')" /></el-icon>
+            <el-icon size="0.8125rem"><Check v-if="replyCopied" /><Copy v-else /></el-icon>
           </button>
           <template v-if="message.role === 'user'">
             <button class="msg-action-btn" :class="{ active: userCopied }" @click="onUserCopy" :title="t('common.copy')">
-              <el-icon><Check v-if="userCopied" :size="lucideSize('0.8125rem')" /><Copy v-else :size="lucideSize('0.8125rem')" /></el-icon>
+              <el-icon size="0.8125rem"><Check v-if="userCopied" /><Copy v-else /></el-icon>
+            </button>
+            <button v-if="message.pendingSend" class="msg-action-btn danger" @click="onPendingWithdraw" :title="t('ai.queueRemove')">
+              <el-icon size="0.8125rem"><X /></el-icon>
             </button>
             <button class="msg-action-btn danger" @click="onUserDelete" :title="t('common.delete')">
-              <el-icon><Trash2 :size="lucideSize('0.8125rem')" /></el-icon>
+              <el-icon size="0.8125rem"><Trash2 /></el-icon>
             </button>
           </template>
         </div>
@@ -258,7 +262,7 @@ import { lucideSize } from '../utils/lucideSize'
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { writeClipboard } from '../composables/useClipboardWrite'
-import { Copy, Check, BookOpen, Terminal, FileText, Trash2 } from '@lucide/vue'
+import { Copy, Check, BookOpen, Terminal, FileText, Trash2, X } from '@lucide/vue'
 import { useAIStore } from '../stores/aiStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useI18n } from '../i18n'
@@ -551,6 +555,12 @@ async function copyAsMarkdown() {
   const copied = await writeClipboard(props.message.content)
   copyMdLabel.value = t(copied ? 'common.copied' : 'ai.copyFailed')
   setTimeout(() => { copyMdLabel.value = t('ai.copyMarkdown') }, 2000)
+}
+
+// Withdraw a not-yet-sent queued message: remove just this bubble, no
+// confirmation needed since it never reached the model.
+function onPendingWithdraw() {
+  aiStore.deleteMessage(props.message.id)
 }
 
 const copiedTool = ref('')
@@ -1089,6 +1099,17 @@ function escapeHtml(text: string): string {
 }
 .msg-meta-row .msg-meta {
   margin-top: 0;
+}
+/* Queued-while-busy marker: the message is shown but not yet sent to the
+   model; it goes out with the next turn. */
+.pending-send-badge {
+  font-size: 0.625rem;
+  padding: 0.0625rem 0.375rem;
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  user-select: none;
+  white-space: nowrap;
 }
 .thinking-content {
   margin: 0.25rem 0 0 0;

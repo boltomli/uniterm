@@ -8,7 +8,7 @@
         style="flex: 1"
         clearable
       >
-        <template #prefix><el-icon :size="lucideSize('0.875rem')"><Search /></el-icon></template>
+        <template #prefix><el-icon size="0.875rem"><Search /></el-icon></template>
       </el-input>
       <el-button size="small" @click="showCreate = true">
         <Plus :size="lucideSize('0.875rem')" /> {{ t('settings.commandsCreate') }}
@@ -47,10 +47,10 @@
           :title="cmd.locked ? t('settings.commandsLocked') : t('settings.commandsUnlocked')"
           @click="store.toggleLocked(cmd.name)"
         >
-          <el-icon :size="lucideSize('0.9375rem')"><Lock v-if="cmd.locked" /><LockOpen v-else /></el-icon>
+          <el-icon size="0.9375rem"><Lock v-if="cmd.locked" /><LockOpen v-else /></el-icon>
         </el-button>
         <el-button link @click.stop="actionMenuRef?.toggle($event.currentTarget, cmd)">
-          <el-icon :size="lucideSize('0.9375rem')"><Settings2 /></el-icon>
+          <el-icon size="0.9375rem"><Settings2 /></el-icon>
         </el-button>
       </div>
     </div>
@@ -135,6 +135,7 @@ import { Plus, Lock, LockOpen, Settings2, Search, Terminal, FolderOpen } from '@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from '../i18n'
 import { useCommandStore } from '../stores/commandStore'
+import { matchesSearchText } from '../utils/pinyinSearch'
 import CommandCreateDialog from './CommandCreateDialog.vue'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
@@ -159,9 +160,9 @@ const editCommand = ref<CommandMeta | null>(null)
 const editForm = ref({ description: '', argumentHint: '', body: '' })
 
 const filteredCommands = computed(() => {
-  const q = searchQuery.value.trim().toLowerCase()
+  const q = searchQuery.value.trim()
   if (!q) return store.commands
-  return store.commands.filter(c => c.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(q))
+  return store.commands.filter(c => matchesSearchText(c.name, q) || matchesSearchText(c.description, q))
 })
 
 async function openEdit(cmd: CommandMeta) {

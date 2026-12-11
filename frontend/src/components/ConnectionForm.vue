@@ -98,7 +98,7 @@
               <div class="name-group-row">
                 <el-input v-model="form.name" :placeholder="t('conn.namePlaceholder')" class="name-input" />
                 <el-tree-select
-                  v-model="selectedGroupId"
+                  v-model="selectedGroupId" filterable
                   :data="groupTreeData"
                   :render-after-expand="false"
                   check-strictly
@@ -219,13 +219,13 @@
                   <div class="key-path-actions">
                     <el-tooltip :content="t('conn.selectKeyFile')" placement="top">
                       <el-button :aria-label="t('conn.selectKeyFile')" @click="selectKeyFile">
-                        <el-icon><FolderOpen :size="lucideSize('1rem')" /></el-icon>
+                        <el-icon size="1rem"><FolderOpen /></el-icon>
                       </el-button>
                     </el-tooltip>
                     <span class="key-path-divider" aria-hidden="true"></span>
                     <el-tooltip :content="t('conn.useDefaultKey')" placement="top">
                       <el-button :aria-label="t('conn.useDefaultKey')" @click="useDefaultKeyPath">
-                        <el-icon><KeyRound :size="lucideSize('1rem')" /></el-icon>
+                        <el-icon size="1rem"><KeyRound /></el-icon>
                       </el-button>
                     </el-tooltip>
                   </div>
@@ -235,7 +235,7 @@
             <el-form-item v-if="form.authType === 'keyText' && (form.type === 'ssh' || form.type === 'scp' || form.type === 'sftp' || form.type === 'mosh' || form.type === 'x11-desktop')" :label="t('conn.keyContent')">
               <template v-if="!keyContentRevealed">
                 <el-button size="small" @click="keyContentRevealed = true">
-                  <el-icon><Eye :size="lucideSize('0.875rem')" /></el-icon>
+                  <el-icon size="0.875rem"><Eye /></el-icon>
                   <span style="margin-left: 0.25rem">{{ t('conn.keyTextReveal') }}</span>
                 </el-button>
               </template>
@@ -250,11 +250,11 @@
                 />
                 <div class="key-content-actions">
                   <el-button size="small" @click="keyContentRevealed = false">
-                    <el-icon><EyeOff :size="lucideSize('0.875rem')" /></el-icon>
+                    <el-icon size="0.875rem"><EyeOff /></el-icon>
                     <span style="margin-left: 0.25rem">{{ t('conn.keyTextHide') }}</span>
                   </el-button>
                   <el-button size="small" @click="importKeyText">
-                    <el-icon><FolderOpen :size="lucideSize('0.875rem')" /></el-icon>
+                    <el-icon size="0.875rem"><FolderOpen /></el-icon>
                     <span style="margin-left: 0.25rem">{{ t('conn.importFromFile') }}</span>
                   </el-button>
                 </div>
@@ -369,7 +369,7 @@
                 <el-input v-model="form.k8sConfigPath" placeholder="~/.kube/config">
                   <template #append>
                     <el-button @click="pickKubeconfigFile">
-                      <el-icon><FolderOpen :size="lucideSize('1rem')" /></el-icon>
+                      <el-icon size="1rem"><FolderOpen /></el-icon>
                     </el-button>
                   </template>
                 </el-input>
@@ -378,7 +378,7 @@
               <el-form-item v-else :label="t('conn.k8sConfigInline')">
                 <template v-if="!k8sConfigRevealed">
                   <el-button size="small" @click="k8sConfigRevealed = true">
-                    <el-icon><Eye :size="lucideSize('0.875rem')" /></el-icon>
+                    <el-icon size="0.875rem"><Eye /></el-icon>
                     <span style="margin-left: 0.25rem">{{ t('conn.k8sConfigReveal') }}</span>
                   </el-button>
                 </template>
@@ -391,11 +391,11 @@
                   />
                   <div class="key-content-actions">
                     <el-button size="small" @click="k8sConfigRevealed = false">
-                      <el-icon><EyeOff :size="lucideSize('0.875rem')" /></el-icon>
+                      <el-icon size="0.875rem"><EyeOff /></el-icon>
                       <span style="margin-left: 0.25rem">{{ t('conn.k8sConfigHide') }}</span>
                     </el-button>
                     <el-button size="small" @click="importKubeconfigText">
-                      <el-icon><FolderOpen :size="lucideSize('0.875rem')" /></el-icon>
+                      <el-icon size="0.875rem"><FolderOpen /></el-icon>
                       <span style="margin-left: 0.25rem">{{ t('conn.importFromFile') }}</span>
                     </el-button>
                   </div>
@@ -408,7 +408,7 @@
                     <el-option v-for="c in k8sContexts" :key="c.name" :value="c.name" :label="c.current ? c.name + ' (current)' : c.name" />
                   </el-select>
                   <el-button @click="reloadK8sContexts" :loading="k8sContextsLoading" :title="t('conn.k8sReloadContexts')">
-                    <el-icon><RefreshCw :size="lucideSize('1rem')" /></el-icon>
+                    <el-icon size="1rem"><RefreshCw /></el-icon>
                   </el-button>
                 </div>
               </el-form-item>
@@ -507,7 +507,7 @@
               </div>
             </el-form-item>
             <div v-if="showAdvancedToggle" class="advanced-toggle" @click="showAdvanced = !showAdvanced">
-              <el-icon class="advanced-arrow" :class="{ expanded: showAdvanced }"><ChevronRight :size="lucideSize('0.875rem')" /></el-icon>
+              <el-icon size="0.875rem" class="advanced-arrow" :class="{ expanded: showAdvanced }"><ChevronRight /></el-icon>
               <span>{{ t('conn.advanced') }}</span>
             </div>
             <template v-if="showAdvanced">
@@ -894,7 +894,7 @@
       </el-form-item>
       <el-form-item :label="t('conn.parentGroup')">
         <el-tree-select
-          v-model="newGroupParentId"
+          v-model="newGroupParentId" filterable
           :data="groupTreeData"
           :render-after-expand="false"
           check-strictly

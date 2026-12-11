@@ -14,7 +14,7 @@
           class="filter-icon-btn"
           :title="collapsed ? t('sftp.transferPanel.show') : t('sftp.transferPanel.hide')"
           @click.stop="emit('update:collapsed', !collapsed)"
-        ><el-icon><ChevronDown v-if="!collapsed" :size="lucideSize('0.875rem')" /><ChevronUp v-else :size="lucideSize('0.875rem')" /></el-icon></button>
+        ><el-icon size="0.875rem"><ChevronDown v-if="!collapsed" /><ChevronUp v-else /></el-icon></button>
         <span v-if="title" class="transfer-panel-title">{{ title }}</span>
       </div>
       <div class="transfer-panel-actions">
@@ -24,13 +24,13 @@
           :disabled="!hasFinished"
           :title="t('companion.clearTransfers')"
           @click.stop="emit('clearCompleted')"
-        ><el-icon><BrushCleaning :size="lucideSize('0.875rem')" /></el-icon></button>
+        ><el-icon size="0.875rem"><BrushCleaning /></el-icon></button>
         <slot name="actions-end" />
       </div>
     </div>
     <div v-if="!collapsed && !tasks.length" class="transfer-empty">{{ t('companion.noTransfers') }}</div>
     <div v-else-if="!collapsed" class="transfer-progress-bar">
-      <div v-for="task in tasks" :key="task.id" class="transfer-task-wrap">
+      <div v-for="task in orderedTasks" :key="task.id" class="transfer-task-wrap">
         <div class="transfer-task">
           <span class="task-type"><ArrowUp v-if="task.type === 'upload'" :size="lucideSize('0.75rem')" /><ArrowDown v-else :size="lucideSize('0.75rem')" /></span>
           <span
@@ -150,15 +150,20 @@ function toggleExpand(task: TransferTaskUI) {
 // Rows to render for one task. Map insertion order is event order, so the
 // last 200 entries behave like the old array slice. Reading the revision
 // subscribes the render to status flips on markRaw'd (raw) entries, which
-// cannot trigger Vue on their own.
+// cannot trigger Vue on their own. Newest first, so a just-started file is
+// visible without scrolling to the bottom of the expanded detail.
 function fileRows(task: TransferTaskUI) {
   void fileEntriesRevision.value
-  return Array.from(task.files.values()).slice(-200)
+  return Array.from(task.files.values()).slice(-200).reverse()
 }
 
 const hasFinished = computed(() =>
   props.tasks.some(t => t.status === 'done' || t.status === 'error' || t.status === 'cancelled')
 )
+
+// Tasks are appended in arrival order; render newest first so a just-started
+// transfer is visible without scrolling to the bottom of the panel.
+const orderedTasks = computed(() => [...props.tasks].reverse())
 
 function onResizeStart(e: MouseEvent) {
   // Block the mousedown default action so the drag cannot promote into a text
