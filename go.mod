@@ -48,9 +48,9 @@ require (
 	github.com/zalando/go-keyring v0.2.8
 	go.bug.st/serial v1.8.0
 	go.mongodb.org/mongo-driver v1.17.10
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/image v0.48.0
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.44.0
@@ -165,4 +165,3 @@ replace github.com/refraction-networking/utls => github.com/ys-ll/utls v1.8.3-0.
 // Verbatim mirror of gitee.com/GBase8s/go-gbase8s at v1.0.2 (GRSL license,
 // unmodified fork); upstream sync is manual.
 replace gitee.com/GBase8s/go-gbase8s => github.com/ys-ll/go-gbase8s v1.0.2
-
