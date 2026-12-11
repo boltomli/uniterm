@@ -25,6 +25,12 @@ func TestProbeConnectionDatabaseDispatchesByDBType(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if tc.dbType == "mongodb" && testing.Short() {
+				// The mongo driver retries a refused dial for its whole
+				// server-selection timeout (10s); the other probes fail fast.
+				t.Skip("mongo driver server-selection timeout; run without -short")
+			}
 			config := ConnectionConfig{
 				Type:   "database",
 				DBType: tc.dbType,

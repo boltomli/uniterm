@@ -189,7 +189,19 @@ func commitLocalWithoutPush(t *testing.T, s *SyncService, key []byte) {
 // TestSync_SilentPullWhenRemoteAdvanced is the issue-#745 regression: the
 // other machine pushed a change, this machine changed nothing. Sync must
 // silently pull — never surface the conflict dialog.
+
+// requireGit gates the sync integration tests: each one builds a bare remote
+// and pushes through go-git, which costs seconds per round. The fast loop
+// (go test -short ./...) skips them; CI and release runs execute them.
+func requireGit(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("drives a real go-git remote; run without -short")
+	}
+}
+
 func TestSync_SilentPullWhenRemoteAdvanced(t *testing.T) {
+	requireGit(t)
 	s, key := newFlowService(t)
 
 	writeConnections(t, s.dataDir, "c1")
@@ -219,6 +231,7 @@ func TestSync_SilentPullWhenRemoteAdvanced(t *testing.T) {
 // changed independently since the merge base — only then is the conflict
 // dialog legitimate.
 func TestSync_ConflictOnlyWhenBothChanged(t *testing.T) {
+	requireGit(t)
 	s, key := newFlowService(t)
 
 	writeConnections(t, s.dataDir, "c1")
@@ -244,6 +257,7 @@ func TestSync_ConflictOnlyWhenBothChanged(t *testing.T) {
 // orphaned the other machine's head so it conflicted again on its next
 // open, forever.
 func TestResolveConflict_LocalKeepsHistoryFastForwardable(t *testing.T) {
+	requireGit(t)
 	s, key := newFlowService(t)
 
 	writeConnections(t, s.dataDir, "c1")
@@ -295,6 +309,7 @@ func TestResolveConflict_LocalKeepsHistoryFastForwardable(t *testing.T) {
 // decrypted content is identical (e.g. re-encrypt noise) — Sync must heal
 // the history silently instead of showing the conflict dialog.
 func TestSync_HealsDivergedHeadsWithSameContent(t *testing.T) {
+	requireGit(t)
 	s, key := newFlowService(t)
 
 	writeConnections(t, s.dataDir, "c1")
@@ -321,6 +336,7 @@ func TestSync_HealsDivergedHeadsWithSameContent(t *testing.T) {
 // push on a previous sync must not wedge the next sync — the changed
 // content is re-anchored on the remote head and pushed.
 func TestSync_RecoversFromUnpushedLocalCommit(t *testing.T) {
+	requireGit(t)
 	s, key := newFlowService(t)
 
 	writeConnections(t, s.dataDir, "c1")
@@ -374,6 +390,10 @@ func remoteDepth(t *testing.T, s *SyncService) int {
 // compactionThreshold, the next successful push rewrites the remote down to
 // compactionKeep commits and rebuilds the local clone.
 func TestCompaction_TriggersAtThreshold(t *testing.T) {
+	if testing.Short() {
+		// 50 real push+clone rounds through go-git (~30s).
+		t.Skip("drives compactionThreshold real git rounds; run without -short")
+	}
 	s, _ := newFlowService(t)
 
 	writeConnections(t, s.dataDir, "c1")
@@ -419,6 +439,7 @@ func TestCompaction_TriggersAtThreshold(t *testing.T) {
 // TestCompaction_SkipsBelowThreshold: below the threshold a sync must not
 // rewrite anything.
 func TestCompaction_SkipsBelowThreshold(t *testing.T) {
+	requireGit(t)
 	s, key := newFlowService(t)
 
 	writeConnections(t, s.dataDir, "c1")
@@ -464,6 +485,7 @@ func rewriteRemoteHistory(t *testing.T, s *SyncService, keep int) {
 // rewritten chain with identical content, this device must silently
 // re-anchor — no conflict dialog.
 func TestSync_NilBaseSameContentHeals(t *testing.T) {
+	requireGit(t)
 	s, key := newFlowService(t)
 
 	writeConnections(t, s.dataDir, "c1")
@@ -507,6 +529,7 @@ func TestSync_NilBaseSameContentHeals(t *testing.T) {
 // different content surfaces the conflict dialog, and resolving with
 // local converges to a quiet, sharing-history state.
 func TestSync_NilBaseDifferentContentConflicts(t *testing.T) {
+	requireGit(t)
 	s, key := newFlowService(t)
 
 	writeConnections(t, s.dataDir, "c1")
@@ -546,6 +569,7 @@ func TestSync_NilBaseDifferentContentConflicts(t *testing.T) {
 // TestSync_NilBaseConflictResolvedWithRemote: the pull direction of a
 // nil-base conflict also converges.
 func TestSync_NilBaseConflictResolvedWithRemote(t *testing.T) {
+	requireGit(t)
 	s, key := newFlowService(t)
 
 	writeConnections(t, s.dataDir, "c1")
@@ -630,6 +654,7 @@ func TestEffectiveFilesDefaultsToLegacy(t *testing.T) {
 // remote (no network) and asserts the post-configure config still carries
 // the device-local SyncScope and AutoSync saved beforehand.
 func TestConfigureRepoPreservesSyncScope(t *testing.T) {
+	requireGit(t)
 	keyring.MockInit()
 
 	// Bare remote holding one commit with .sync-salt, so ConfigureRepo
@@ -855,6 +880,7 @@ func TestIsConfigDirEmptyArrayFiles(t *testing.T) {
 // status record reflects the password_mismatch outcome (not a generic
 // "failed").
 func TestSync_WrongPasswordSetsPasswordMismatchStatus(t *testing.T) {
+	requireGit(t)
 	s, repoPath := initLocalRepoWithBareRemote(t)
 
 	realKey := DeriveKey("correct-password", []byte("0123456789abcdef"))
@@ -933,6 +959,7 @@ func TestVerifyDecryptionCoversEveryPresentBlob(t *testing.T) {
 // (b) re-encrypt every repo file so the new key decrypts them and the old
 // key does not.
 func TestChangePassword_RewritesSaltAndReencryptsFiles(t *testing.T) {
+	requireGit(t)
 	s, repoPath := initLocalRepoWithBareRemote(t)
 
 	oldSalt := []byte("0123456789abcdef")
@@ -1037,6 +1064,7 @@ func TestChangePassword_RewritesSaltAndReencryptsFiles(t *testing.T) {
 // is random, so without the change-detection skip every push rewrote every
 // file and the repo grew by the whole config on every sync.
 func TestSyncCommitOnlyCarriesChangedFiles(t *testing.T) {
+	requireGit(t)
 	s, key := newFlowService(t)
 
 	writeConnections(t, s.dataDir, "c1")

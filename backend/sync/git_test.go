@@ -66,6 +66,10 @@ func TestCommitDepth_CountsFirstParent(t *testing.T) {
 }
 
 func TestCommitDepth_CapsScanAtSixty(t *testing.T) {
+	if testing.Short() {
+		// Builds 60 real commits through go-git; only the cap is asserted.
+		t.Skip("builds 60 real git commits; run without -short")
+	}
 	g := newTestRepo(t)
 	for i := 0; i < 65; i++ {
 		commitFile(t, g, i)
@@ -159,6 +163,7 @@ func TestCommitDepth_IgnoresSideBranchOnMerge(t *testing.T) {
 }
 
 func TestRewriteHistory_KeepsRecentCommits(t *testing.T) {
+	requireGit(t)
 	g := newTestRepo(t)
 	for i := 0; i < 15; i++ {
 		commitFile(t, g, i)
@@ -292,6 +297,7 @@ func TestRewriteHistory_NoopWhenBelowKeep(t *testing.T) {
 }
 
 func TestPushForce_ReplacesRemoteHistory(t *testing.T) {
+	requireGit(t)
 	g := newTestRepo(t)
 	remoteDir := t.TempDir()
 	if _, err := git.PlainInit(remoteDir, true); err != nil {

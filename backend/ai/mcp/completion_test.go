@@ -29,6 +29,9 @@ func TestCompletionScannerEveryReadBoundary(t *testing.T) {
 }
 
 func TestCompletionCommandsInRealShells(t *testing.T) {
+	if testing.Short() {
+		t.Skip("spawns real bash/powershell; run without -short")
+	}
 	for _, shell := range []string{"bash", "powershell"} {
 		t.Run(shell, func(t *testing.T) {
 			path, err := exec.LookPath(shell)

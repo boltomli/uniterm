@@ -1,3 +1,6 @@
+# Embedded Copilot CLI runtime blobs produced by the old bundler tool (tens of MB)
+/zcopilot*
+
 # Build output (only NSIS installer template is tracked)
 build/*
 !build/windows/

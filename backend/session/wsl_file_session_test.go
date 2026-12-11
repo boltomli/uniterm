@@ -156,6 +156,11 @@ func TestWSLShareError(t *testing.T) {
 // the test when none is installed (docker-desktop internals don't count).
 func wslTestDistro(t *testing.T) string {
 	t.Helper()
+	if testing.Short() {
+		// Every WSL case shells out to wsl.exe several times (seconds each);
+		// the whole family is opt-out of -short so the fast loop stays fast.
+		t.Skip("spawns wsl.exe round trips; run without -short")
+	}
 	out, err := exec.Command("wsl.exe", "-l", "-q").Output()
 	if err != nil {
 		t.Skipf("wsl.exe not usable: %v", err)

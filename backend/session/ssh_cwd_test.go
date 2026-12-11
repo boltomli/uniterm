@@ -406,6 +406,11 @@ func TestSSHCwdOverSFTPAndClones(t *testing.T) {
 func TestSSHCwdUnavailablePreservesTerminal(t *testing.T) {
 	for _, mode := range []string{"deny", "hang", "no-proc"} {
 		t.Run(mode, func(t *testing.T) {
+			if mode == "hang" && testing.Short() {
+				// The point of this case is that the probe is BOUNDED: it waits
+				// out sshCwdTimeout (5s) against a server that never answers.
+				t.Skip("waits out sshCwdTimeout against a hanging server; run without -short")
+			}
 			fs := newTestCwdFS()
 			if mode == "no-proc" {
 				delete(fs.files, "/proc/self/stat")
