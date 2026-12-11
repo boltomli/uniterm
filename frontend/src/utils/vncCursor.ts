@@ -29,11 +29,15 @@ export function installVncCursor(rfb: VncCursorTarget, fullscreenRoot: HTMLEleme
 
   let position: { x: number; y: number } | null = null
   // Whether the server actually sent a cursor shape. The noVNC cursor canvas
-  // starts at the default 300x150, so its size alone cannot tell "no shape
-  // yet" from "a shape arrived": trusting the size showed a blank mirror and
-  // suppressed the native cursor on servers that never send a shape, leaving
-  // no pointer at all. noVNC routes a zero-sized shape to clear().
-  let hasImage = false
+  // starts at the default 300x150 and is only resized by change()/clear(), so
+  // its size is only meaningful once the cursor is attached to the canvas:
+  // before that it would read as a 300x150 shape, the native cursor would be
+  // suppressed and a blank mirror would be shown on servers that never send
+  // one. An attached cursor holds 0x0 when it was cleared and the real shape
+  // size after change(), so the size tells the two apart - and a shape that
+  // arrived before this ran (the tab cache restores an already connected RFB)
+  // is still picked up.
+  let hasImage = cursor._target !== null && cursor._canvas.width > 0 && cursor._canvas.height > 0
 
   function sync() {
     // Show the mirror whenever the pointer is inside the window AND a remote

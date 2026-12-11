@@ -111,6 +111,36 @@ describe('VNC fullscreen cursor using the noVNC cursor renderer', () => {
     d.stop()
   })
 
+  it('mirrors a shape that arrived before the mirror was installed', async () => {
+    const body = new Element(), root = new Element(), target = new Element()
+    body.appendChild(root); root.appendChild(target)
+    const doc = Object.assign(new EventTarget(), {
+      body, documentElement: new Element(), fullscreenElement: null as Element | null,
+      createElement: () => new Element(),
+      contains: (element: Element) => body.contains(element),
+      hasFocus: () => true, elementFromPoint: () => target,
+    })
+    const win = new EventTarget()
+    vi.stubGlobal('document', doc)
+    vi.stubGlobal('window', win)
+    vi.stubGlobal('navigator', { maxTouchPoints: 0 })
+    vi.stubGlobal('ImageData', class {})
+    vi.resetModules()
+    const Cursor = (await import('@novnc-internals/util/cursor.js')).default
+    const cursor = new Cursor()
+    cursor.attach(target)
+    // The tab cache restores an already connected RFB, so the server shape
+    // arrives before the mirror is installed.
+    cursor.change(new Uint8Array(8 * 9 * 4).fill(255), 2, 3, 8, 9)
+    const stop = installVncCursor({ _canvas: target, _cursor: cursor } as any, root as any)
+    const overlay = root.children[1]!
+    win.dispatchEvent(Object.assign(new Event('mousemove'), { clientX: 123, clientY: 97 }))
+    expect(overlay.style.visibility).toBe('visible')
+    expect(target.style.cursor).toBe('none')
+    expect([overlay.width, overlay.height]).toEqual([8, 9])
+    stop()
+  })
+
   it('handles delayed cursor attachment, disconnects and disposal while fullscreen', async () => {
     const d = await desktop(false)
     d.move(); d.fullscreen(true)
