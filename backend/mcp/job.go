@@ -739,9 +739,9 @@ type Screen struct {
 	// rows (pre-job screen content a stream scroll displaced) are marked
 	// false and lineAt reports them not-ok, so a scroll at the bottom of a
 	// fresh grid can't emit the pre-job screen as phantom lines.
-	absTop            int
-	scrollback        []string
-	sbDeclared        []bool
+	absTop     int
+	scrollback []string
+	sbDeclared []bool
 
 	// declared[i] marks grid row i as part of the logical line stream: the
 	// cursor entered it via a linefeed/scroll boundary (or runes were painted

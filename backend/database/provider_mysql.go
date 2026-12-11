@@ -95,7 +95,6 @@ func (p *mysqlProvider) DefaultTableQuery(dbName, tableName string, limit, offse
 	return fmt.Sprintf("SELECT * FROM %s LIMIT %d", p.Quote(tableName), limit)
 }
 
-
 func (p *mysqlProvider) InsertRow(db *sql.DB, dbName, tableName string, values map[string]any) error {
 	cols := sortedKeys(values)
 	quotedCols := make([]string, len(cols))
@@ -313,8 +312,8 @@ func (p *mysqlProvider) GetTableSchema(db *sql.DB, dbName, tableName string) (*S
 // SHOW FULL COLUMNS so DEFAULT values survive the round-trip (DB-22):
 // COLUMN_DEFAULT is NULL both for "no default" and for an explicit
 // DEFAULT NULL on a nullable column (MySQL cannot separate the two — both
-// become defaultType "null"), while DEFAULT '' comes back as an empty
-// STRING and is now preserved as defaultType "value" instead of being
+// become defaultType "null"), while an empty-string DEFAULT comes back as an
+// empty STRING and is now preserved as defaultType "value" instead of being
 // mistaken for "no default" and silently dropped by MODIFY COLUMN.
 // Expression defaults (MySQL 8) arrive parenthesised — e.g. (uuid()) — and
 // pass the DEFAULT whitelist as-is (see RenderDefaultLiteral).

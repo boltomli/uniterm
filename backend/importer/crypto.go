@@ -67,5 +67,5 @@ func decryptField(encoded string, key []byte) (string, error) {
 	return credentials.DecryptField(encoded, key)
 }
 
-func encodeSalt(salt []byte) string { return base64.StdEncoding.EncodeToString(salt) }
+func encodeSalt(salt []byte) string       { return base64.StdEncoding.EncodeToString(salt) }
 func decodeSalt(s string) ([]byte, error) { return base64.StdEncoding.DecodeString(s) }

@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"sync"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -916,6 +916,7 @@ func TestPtyAdapterForwardsExecFilterEncoding(t *testing.T) {
 		t.Fatalf("session without hint reported %q", got)
 	}
 }
+
 type foregroundInterruptSession struct {
 	*session.SSHSession
 	writes   []string

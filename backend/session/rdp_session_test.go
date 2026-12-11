@@ -566,15 +566,15 @@ func TestTsRequestStage(t *testing.T) {
 		rec  []byte
 		want string
 	}{
-		"negoTokens only":            {derEncodeTLV(0x30, nego), "NEGOTIATE"},
-		"negoTokens + pubKeyAuth":    {derEncodeTLV(0x30, auth), "AUTHENTICATE"},
-		"authInfo":                   {derEncodeTLV(0x30, authInfo), "AUTH_INFO"},
-		"errorCode":                  {derEncodeTLV(0x30, errCode), "ERROR_CODE"},
-		"version only":               {derEncodeTLV(0x30, versionOnly), "VERSION_ONLY"},
-		"truncated":                  {derEncodeTLV(0x30, nego)[:len(nego)], ""},
-		"not a TSRequest":            {[]byte{0x03, 0x00, 0x00, 0x0b}, ""},
-		"DER without version field":  {derEncodeTLV(0x30, derExplicit(1, 0x04, []byte{1})), ""},
-		"trailing garbage rejected":  {append(derEncodeTLV(0x30, nego), 0x00), ""},
+		"negoTokens only":           {derEncodeTLV(0x30, nego), "NEGOTIATE"},
+		"negoTokens + pubKeyAuth":   {derEncodeTLV(0x30, auth), "AUTHENTICATE"},
+		"authInfo":                  {derEncodeTLV(0x30, authInfo), "AUTH_INFO"},
+		"errorCode":                 {derEncodeTLV(0x30, errCode), "ERROR_CODE"},
+		"version only":              {derEncodeTLV(0x30, versionOnly), "VERSION_ONLY"},
+		"truncated":                 {derEncodeTLV(0x30, nego)[:len(nego)], ""},
+		"not a TSRequest":           {[]byte{0x03, 0x00, 0x00, 0x0b}, ""},
+		"DER without version field": {derEncodeTLV(0x30, derExplicit(1, 0x04, []byte{1})), ""},
+		"trailing garbage rejected": {append(derEncodeTLV(0x30, nego), 0x00), ""},
 	}
 	for name, tc := range cases {
 		if got := tsRequestStage(tc.rec); got != tc.want {

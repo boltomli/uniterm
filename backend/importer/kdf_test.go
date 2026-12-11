@@ -21,15 +21,15 @@ func manyFieldStore(n int) session.ConnectionStoreData {
 	conns := make([]session.ConnectionConfig, n)
 	for i := range conns {
 		conns[i] = session.ConnectionConfig{
-			ID:     fmt.Sprintf("c%d", i),
-			Name:   fmt.Sprintf("host-%d", i),
-			Type:   "ssh",
-			Host:   "192.0.2.1",
-			Port:   22,
-			User:   "root",
-			AuthType: "keyText",
-			Password:    "pw",
-			KeyContent:  "-----BEGIN OPENSSH PRIVATE KEY-----",
+			ID:         fmt.Sprintf("c%d", i),
+			Name:       fmt.Sprintf("host-%d", i),
+			Type:       "ssh",
+			Host:       "192.0.2.1",
+			Port:       22,
+			User:       "root",
+			AuthType:   "keyText",
+			Password:   "pw",
+			KeyContent: "-----BEGIN OPENSSH PRIVATE KEY-----",
 		}
 	}
 	return session.ConnectionStoreData{Connections: conns}

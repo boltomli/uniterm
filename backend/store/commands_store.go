@@ -30,16 +30,16 @@ const (
 
 // CommandMeta 是一个 command 暴露给前端的完整视图（文件扫描 + 偏好合并后的结果）。
 type CommandMeta struct {
-	Name        string `json:"name"`        // = 文件名（去 .md），唯一键（源:文件）
-	Description string `json:"description"` // frontmatter.description，可空（源:文件）
+	Name         string `json:"name"`         // = 文件名（去 .md），唯一键（源:文件）
+	Description  string `json:"description"`  // frontmatter.description，可空（源:文件）
 	ArgumentHint string `json:"argumentHint"` // frontmatter.argument-hint，可空（源:文件）
-	Origin      string `json:"origin"`      // created | imported（源:prefs）
-	Locked      bool   `json:"locked"`      // 锁定态（源:prefs）
-	Enabled     bool   `json:"enabled"`     // 是否进 / 补全（源:prefs）
-	SortOrder   int    `json:"sortOrder"`   // 列表排序（源:prefs）
-	Path        string `json:"path"`        // .md 文件绝对路径（源:文件）
-	CreatedAt   string `json:"createdAt"`   // RFC3339（源:prefs）
-	Version     int    `json:"version"`     // 版本号（源:prefs）
+	Origin       string `json:"origin"`       // created | imported（源:prefs）
+	Locked       bool   `json:"locked"`       // 锁定态（源:prefs）
+	Enabled      bool   `json:"enabled"`      // 是否进 / 补全（源:prefs）
+	SortOrder    int    `json:"sortOrder"`    // 列表排序（源:prefs）
+	Path         string `json:"path"`         // .md 文件绝对路径（源:文件）
+	CreatedAt    string `json:"createdAt"`    // RFC3339（源:prefs）
+	Version      int    `json:"version"`      // 版本号（源:prefs）
 }
 
 // commandPref 是 commands.json 里每个 command 的用户偏好条目（按 name 关联）。

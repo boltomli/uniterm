@@ -45,7 +45,7 @@ type SecretFile struct {
 //
 // connections.json: password holds the login password for password auth and
 // the private-key passphrase for key/keyText auth; keyContent holds the
-	// inline private key for keyText auth; totpSecret holds the per-host TOTP
+// inline private key for keyText auth; totpSecret holds the per-host TOTP
 // seed. SentinelPassword (Redis Sentinel), TunnelSSHPassword (jump-host
 // credentials), K8sConfigInline (inline kubeconfig with cluster credentials)
 // and PostLoginScript (often carries commands with embedded credentials)

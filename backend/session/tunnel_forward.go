@@ -17,7 +17,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/net/proxy"
-
 )
 
 // ConnResolver resolves a saved SSH connection by its ID. app.go supplies one

@@ -51,10 +51,10 @@ const (
 
 // HTTPConfig holds the parameters for the HTTP file server.
 type HTTPConfig struct {
-	RootDir       string `json:"rootDir"`
-	Port          int    `json:"port"`
-	ListDir       bool   `json:"listDir"`
-	TimeoutSeconds int   `json:"timeoutSeconds"` // 0 = no auto-stop
+	RootDir        string `json:"rootDir"`
+	Port           int    `json:"port"`
+	ListDir        bool   `json:"listDir"`
+	TimeoutSeconds int    `json:"timeoutSeconds"` // 0 = no auto-stop
 }
 
 // TFTPConfig holds the parameters for the TFTP server.

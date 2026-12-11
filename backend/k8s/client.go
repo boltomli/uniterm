@@ -149,9 +149,9 @@ func resolveClientCert(user userEntry) ([]byte, []byte, error) {
 // a 401 response must surface to a single retry with a refreshed token
 // (K8S-01 / K8S-09).
 type authRoundTripper struct {
-	base        http.RoundTripper
-	token       string
-	refreshTok  func() (string, error) // optional; called on 401 to fetch a new token
+	base       http.RoundTripper
+	token      string
+	refreshTok func() (string, error) // optional; called on 401 to fetch a new token
 }
 
 func (a *authRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {

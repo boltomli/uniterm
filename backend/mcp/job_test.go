@@ -1029,7 +1029,6 @@ func TestRegistryConcurrencySetting(t *testing.T) {
 	jobs = append(jobs, job)
 }
 
-
 func TestInterruptSessionReleasesUnknownShell(t *testing.T) {
 	for _, timedOut := range []bool{false, true} {
 		name := "running"

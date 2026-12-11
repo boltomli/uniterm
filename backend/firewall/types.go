@@ -52,8 +52,8 @@ const (
 type Persistence string
 
 const (
-	PersistPermanent  Persistence = "permanent"
-	PersistTemporary  Persistence = "temporary"
+	PersistPermanent Persistence = "permanent"
+	PersistTemporary Persistence = "temporary"
 )
 
 // PortRule is one allow/deny rule shown in the list and used to add/remove it.

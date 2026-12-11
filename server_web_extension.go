@@ -106,7 +106,10 @@ func (s *WebStreamService) cleanupStagingLoop() {
 		// walked too: files whose browser download never completed would
 		// otherwise pile up forever, since nothing else removes them.
 		saveEntries := mustReadDir(filepath.Join(s.stagingDir, "save"))
-		type doomed struct{ path string; modTime time.Time }
+		type doomed struct {
+			path    string
+			modTime time.Time
+		}
 		var doomedFiles []doomed
 		for _, e := range entries {
 			if info, err := e.Info(); err == nil && !info.IsDir() {
@@ -991,6 +994,7 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
 }
+
 // memKeychain is the server-build keychain: an in-memory map with no disk
 // presence. The container has no D-Bus secret service, and the previous
 // file-backed implementation wrote the credential master key to a plaintext
@@ -1041,6 +1045,7 @@ func (k *memKeychain) List() ([]string, error) {
 	sort.Strings(keys)
 	return keys, nil
 }
+
 // syncKeychainFile is the sync keychain's encrypted backing file inside the
 // tenant data dir. Registered in store.SecretFiles so credential reset blanks
 // it and the setup guard counts its ciphertext like any other secret file.

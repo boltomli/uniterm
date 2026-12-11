@@ -105,7 +105,6 @@ func TestConnectionStoreImportPlainRejectsGarbage(t *testing.T) {
 	}
 }
 
-
 func TestConnectionStoreDesktopRegions(t *testing.T) {
 	s := mustConnStore(t)
 	view := &session.DesktopView{
@@ -144,7 +143,6 @@ func TestConnectionStoreDesktopRegions(t *testing.T) {
 		t.Fatalf("region deletion did not persist: %+v", loaded.Connections[0].DesktopView)
 	}
 }
-
 
 func TestConnectionStoreDesktopPreferences(t *testing.T) {
 	for _, protocol := range []string{"vnc", "rdp", "spice"} {
@@ -193,7 +191,6 @@ func TestConnectionStoreDesktopPreferences(t *testing.T) {
 		})
 	}
 }
-
 
 // fakeLegacyKC is a LegacyPasswordSource keyed by connection ID, mimicking the
 // pre-enc:v1 keychain (conn/<id>) holding plaintext passwords. DeletePassword
@@ -341,7 +338,6 @@ func mustWriteConnections(t *testing.T, dir string, data session.ConnectionStore
 		t.Fatalf("writeJSONFile: %v", err)
 	}
 }
-
 
 // enc returns the fakeCipherStore encoding of pw (used to seed encrypted fields).
 func enc(pw string) string {
@@ -647,7 +643,6 @@ func TestConnectionStore_SaveSkipsUnchangedContent(t *testing.T) {
 		t.Fatal("Save skipped content that actually changed")
 	}
 }
-
 
 func TestConnectionTOTPVaultAndSync(t *testing.T) {
 	const secret = "JBSWY3DPEHPK3PXP"

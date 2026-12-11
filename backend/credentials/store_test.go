@@ -56,7 +56,9 @@ func (transientKeychain) Get(string) (string, error) {
 }
 func (transientKeychain) Set(string, string) error { return nil }
 func (transientKeychain) Delete(string) error      { return nil }
-func (transientKeychain) List() ([]string, error)  { return nil, errors.New("keychain temporarily unavailable") }
+func (transientKeychain) List() ([]string, error) {
+	return nil, errors.New("keychain temporarily unavailable")
+}
 
 func TestSetupKeychainMode(t *testing.T) {
 	dir := t.TempDir()

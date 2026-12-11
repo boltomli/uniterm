@@ -1,9 +1,9 @@
 package session
 
 import (
-"bytes"
+	"bytes"
 	"net"
-"sync"
+	"sync"
 	"testing"
 	"time"
 )
@@ -96,7 +96,6 @@ func TestTelnetTTYPEDefaultTermType(t *testing.T) {
 	}
 }
 
-
 func TestTapRemovalKeepsOtherObservers(t *testing.T) {
 	s := &baseSession{}
 	var data, status [3]int
@@ -129,7 +128,6 @@ func TestTapRemovalKeepsOtherObservers(t *testing.T) {
 		t.Fatalf("unsubscribe removed a reused slot: n=%d data=%v status=%v", n, data, status)
 	}
 }
-
 
 // Tests for the async, bounded emit path (issue #1053): a flood of terminal
 // output must never block the session's readLoop against the synchronous
@@ -538,7 +536,7 @@ func TestEmitBinaryBatchesChunksWithoutLoss(t *testing.T) {
 	}
 	seen := make(map[[2]byte]int)
 	for i := 0; i < len(got); i += 2 {
-		seen[[2]byte{got[i], got[i + 1]}]++
+		seen[[2]byte{got[i], got[i+1]}]++
 	}
 	for p := 0; p < producers; p++ {
 		for i := 0; i < perProducer; i++ {

@@ -83,7 +83,6 @@ func (p *oracleProvider) DefaultTableQuery(dbName, tableName string, limit, offs
 	return oraclePagingWrap(fmt.Sprintf("SELECT * FROM %s", p.Quote(tableName)), offset, limit)
 }
 
-
 func (p *oracleProvider) InsertRow(db *sql.DB, dbName, tableName string, values map[string]any) error {
 	values = p.rawArgs(db, dbName, tableName, values)
 	cols := sortedKeys(values)

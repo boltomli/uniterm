@@ -57,9 +57,9 @@ type connection struct {
 	id           string
 	client       *http.Client
 	base         string
-	token        string      // exec 等 WebSocket 场景复用的 bearer token
-	tlsConfig    *tls.Config // 复用 REST client 的 TLS 配置
-	dialOverride DialFunc    // 可选的 dial 劫持（SSH 隧道）
+	token        string              // exec 等 WebSocket 场景复用的 bearer token
+	tlsConfig    *tls.Config         // 复用 REST client 的 TLS 配置
+	dialOverride DialFunc            // 可选的 dial 劫持（SSH 隧道）
 	watches      map[string]struct{} // 属于本 conn 的 watchID 集合，Disconnect 时统一停
 	onClose      func()              // Disconnect 时触发（例如拆 SSH 隧道）；只调一次
 }

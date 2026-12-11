@@ -84,8 +84,8 @@ type SkillsStore struct {
 	// listCache holds the merged result of the most recent List call. F-107:
 	// re-scanning the whole skills tree (every SKILL.md + references/ +
 	// scripts/ probe) per call is wasteful when the frontend polls.
-	listMu      sync.Mutex
-	listCache   []SkillMeta
+	listMu       sync.Mutex
+	listCache    []SkillMeta
 	listCachedAt time.Time
 
 	saveMu        sync.Mutex // serializes savePrefs (incl. lastSavedHash)
@@ -427,8 +427,8 @@ type skillSyncSkill struct {
 }
 
 type skillSyncBundle struct {
-	Version int             `json:"version"`
-	Prefs   []skillPref     `json:"prefs"`
+	Version int              `json:"version"`
+	Prefs   []skillPref      `json:"prefs"`
 	Skills  []skillSyncSkill `json:"skills"`
 }
 

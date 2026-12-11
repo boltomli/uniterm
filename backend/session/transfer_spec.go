@@ -4,7 +4,7 @@ package session
 // the App-boundary shape for retry: the frontend holds the checkpoint
 // (which files finished) and passes the original request back.
 type TransferSpec struct {
-	Type       string `json:"type"`       // "upload" | "download"
+	Type       string `json:"type"` // "upload" | "download"
 	LocalPath  string `json:"localPath"`
 	RemotePath string `json:"remotePath"`
 	Recursive  bool   `json:"recursive"`

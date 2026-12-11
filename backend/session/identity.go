@@ -4,12 +4,12 @@ import "fmt"
 
 // Identity 是一个可复用的登录凭证，存于 identities.json。
 type Identity struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Username string `json:"username"`
-	AuthType   string `json:"authType"`           // "password" | "key" | "keyText"
-	Password   string `json:"password,omitempty"` // 解密后的密码 / key passphrase
-	KeyPath    string `json:"keyPath,omitempty"`  // key 类型：私钥文件路径
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Username   string `json:"username"`
+	AuthType   string `json:"authType"`             // "password" | "key" | "keyText"
+	Password   string `json:"password,omitempty"`   // 解密后的密码 / key passphrase
+	KeyPath    string `json:"keyPath,omitempty"`    // key 类型：私钥文件路径
 	KeyContent string `json:"keyContent,omitempty"` // keyText 类型：私钥文本内容（PEM）
 }
 

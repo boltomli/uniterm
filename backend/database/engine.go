@@ -261,7 +261,6 @@ func dbDriverName(dbType string) string {
 	}
 }
 
-
 // queryer is satisfied by *sql.DB and *sql.Conn — metadata probes run on
 // either depending on the dialect's connection policy (DB-24 pins SQL
 // Server's database switch to a dedicated connection).

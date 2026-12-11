@@ -1,10 +1,10 @@
 package store
 
 import (
-"fmt"
-"os"
-"path/filepath"
-"strings"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -46,7 +46,6 @@ func TestMCPConcurrencySettingRoundTrip(t *testing.T) {
 		}
 	}
 }
-
 
 // Smoke test for F-108 + F-109: Save/Load round-trip via the public API.
 func TestSettingsStore_SaveLoadRoundTrip(t *testing.T) {

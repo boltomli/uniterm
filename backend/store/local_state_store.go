@@ -25,8 +25,8 @@ type LocalState struct {
 	PanelToggleLayout string `json:"panelToggleLayout"`
 	// Sidebar widths in px. Local-only UI state, never synced; 0 means an
 	// older config without the key and keeps the component default.
-	SidebarWidth      int      `json:"sidebarWidth"`
-	AISidebarWidth    int      `json:"aiSidebarWidth"`
+	SidebarWidth   int `json:"sidebarWidth"`
+	AISidebarWidth int `json:"aiSidebarWidth"`
 	// NotesListWidth is the notes panel's list-column width in px (wide /
 	// bottom-panel layout). Local-only UI state, never synced; 0 means an
 	// older config and keeps the component default.

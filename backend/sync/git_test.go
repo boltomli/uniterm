@@ -127,8 +127,8 @@ func TestCommitDepth_IgnoresSideBranchOnMerge(t *testing.T) {
 	}
 	when := time.Now()
 	mergeCommit := &object.Commit{
-		Author:    object.Signature{Name: "t", Email: "t@example.com", When: when},
-		Committer: object.Signature{Name: "t", Email: "t@example.com", When: when},
+		Author:       object.Signature{Name: "t", Email: "t@example.com", When: when},
+		Committer:    object.Signature{Name: "t", Email: "t@example.com", When: when},
 		Message:      "merge side into main",
 		TreeHash:     c1Commit.TreeHash,
 		ParentHashes: []plumbing.Hash{c1Hash, sideHash},

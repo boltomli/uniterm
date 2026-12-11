@@ -14,4 +14,3 @@ var errStopped = errors.New("capture stopped")
 //
 // Each defines `platformCapture(ctx, cfg, onPacket) error` and
 // `enumerateInterfaces() []Interface`.
-

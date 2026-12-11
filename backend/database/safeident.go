@@ -2,8 +2,8 @@ package database
 
 import (
 	"errors"
-	"regexp"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -153,6 +153,7 @@ func identValidate(name string) error {
 	}
 	return nil
 }
+
 // RenderDefaultLiteral renders a UI-entered column DEFAULT for interpolation
 // into a DDL statement (DB-22, 2026-10-25 regression audit). The old
 // per-dialect rules either quoted EVERYTHING (MySQL turning CURRENT_TIMESTAMP
@@ -162,8 +163,8 @@ func identValidate(name string) error {
 // the DDL stream.
 //
 // The contract:
-//   - empty input             → '' (an empty-string default stays expressible
-//     instead of being dropped as "no default")
+//   - empty input             → empty quoted literal (an empty-string default
+//     stays expressible instead of being dropped as "no default")
 //   - whitelisted bare token  → unquoted: numbers, NULL/TRUE/FALSE, the
 //     CURRENT_TIMESTAMP / LOCALTIME family with optional precision
 //   - whitelisted no-arg fn   → unquoted: now(), SYSDATE, SYSTIMESTAMP,
@@ -248,11 +249,11 @@ var whitelistedDefaultFuncs = map[string]bool{
 // defaults read paths actually return (Postgres sequences, Oracle date
 // conversions). Everything else with arguments is treated as a string.
 var whitelistedDefaultFuncsWithArgs = map[string]bool{
-	"nextval":     true,
-	"to_char":     true,
-	"to_date":     true,
+	"nextval":      true,
+	"to_char":      true,
+	"to_date":      true,
 	"to_timestamp": true,
-	"to_number":   true,
+	"to_number":    true,
 }
 
 // isSafeDefaultExpr validates a parenthesised expression default: only

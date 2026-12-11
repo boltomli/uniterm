@@ -83,10 +83,10 @@ type ConnectionConfig struct {
 	// connections to different environments can be told apart at a glance.
 	// Empty means no tint.
 	Color string `json:"color,omitempty"`
-	Type   string `json:"type"`
-	Host   string `json:"host"`
-	Port   int    `json:"port"`
-	User   string `json:"user"`
+	Type  string `json:"type"`
+	Host  string `json:"host"`
+	Port  int    `json:"port"`
+	User  string `json:"user"`
 	// SSHAlgorithms customizes the negotiated algorithms for SSH-based
 	// sessions. nil keeps the compatible default.
 	SSHAlgorithms *SSHAlgoConfig `json:"sshAlgorithms,omitempty"`

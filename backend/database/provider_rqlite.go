@@ -63,7 +63,6 @@ func (p *rqliteProvider) DefaultTableQuery(dbName, tableName string, limit, offs
 	return fmt.Sprintf("SELECT * FROM %s LIMIT %d", p.Quote(tableName), limit)
 }
 
-
 func (p *rqliteProvider) InsertRow(db *sql.DB, dbName, tableName string, values map[string]any) error {
 	cols := sortedKeys(values)
 	quotedCols := make([]string, len(cols))

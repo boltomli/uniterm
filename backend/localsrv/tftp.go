@@ -316,10 +316,10 @@ func (m *Manager) tftpWriteFile(ctx context.Context, id string, conn net.PacketC
 	m.log(ServiceTFTP, id, fmt.Sprintf("WRQ %s -> %s", clientAddr, filepath.Base(fullPath)))
 
 	block := uint16(1)
-	idleTimeouts := 0   // consecutive 10s windows with no packet
-	hardErrors := 0     // consecutive non-timeout read errors (e.g. WSAECONNRESET)
-	written := 0        // bytes persisted so far
-	dups := 0           // duplicate blocks re-ACKed
+	idleTimeouts := 0 // consecutive 10s windows with no packet
+	hardErrors := 0   // consecutive non-timeout read errors (e.g. WSAECONNRESET)
+	written := 0      // bytes persisted so far
+	dups := 0         // duplicate blocks re-ACKed
 	for {
 		select {
 		case <-ctx.Done():

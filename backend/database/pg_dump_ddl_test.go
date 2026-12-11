@@ -45,8 +45,10 @@ type pgDumpDDLRows struct {
 	i     int
 }
 
-func (r *pgDumpDDLRows) Columns() []string { return []string{"attname", "fmt", "attnotnull", "default"} }
-func (r *pgDumpDDLRows) Close() error      { return nil }
+func (r *pgDumpDDLRows) Columns() []string {
+	return []string{"attname", "fmt", "attnotnull", "default"}
+}
+func (r *pgDumpDDLRows) Close() error { return nil }
 func (r *pgDumpDDLRows) Next(dest []driver.Value) error {
 	if r.i >= len(r.names) {
 		return io.EOF

@@ -24,7 +24,7 @@ type unixTelnetPty struct {
 	once sync.Once
 }
 
-func (p *unixTelnetPty) Data() <-chan []byte  { return p.data }
+func (p *unixTelnetPty) Data() <-chan []byte   { return p.data }
 func (p *unixTelnetPty) Done() <-chan struct{} { return p.done }
 
 func (p *unixTelnetPty) Write(b []byte) error {

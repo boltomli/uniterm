@@ -15,19 +15,19 @@ const aiConfigFileName = "ai.json"
 // model choice lives in local_state.json — it is per-device
 // "current selection" state, not a shareable asset.
 type AIStoreData struct {
-	MaxTurns           *int            `json:"maxTurns"`
+	MaxTurns *int `json:"maxTurns"`
 	// Nil keeps automatic compaction enabled for older configurations.
-	AutoCompact        *bool           `json:"autoCompact,omitempty"`
-	ContextTokenBudget int             `json:"contextTokenBudget,omitempty"`
-	SummaryModelID     string          `json:"summaryModelId,omitempty"`
+	AutoCompact        *bool  `json:"autoCompact,omitempty"`
+	ContextTokenBudget int    `json:"contextTokenBudget,omitempty"`
+	SummaryModelID     string `json:"summaryModelId,omitempty"`
 	// UserMessageStyle controls how user messages render in the AI panel:
 	// "" (plain, default) keeps the shared left-aligned full-width layout,
 	// "bubble" right-aligns a content-sized chat bubble (issue #1478).
-	UserMessageStyle string          `json:"userMessageStyle,omitempty"`
+	UserMessageStyle string `json:"userMessageStyle,omitempty"`
 	// SendKey selects the AI-panel send shortcut: "enter" (default) sends on
 	// Enter, "ctrl-enter" sends on Ctrl/Cmd+Enter and Enter inserts a newline.
-	SendKey          string          `json:"sendKey,omitempty"`
-	Models           []AIModelConfig `json:"models"`
+	SendKey string          `json:"sendKey,omitempty"`
+	Models  []AIModelConfig `json:"models"`
 }
 
 type AIConfigStore struct {

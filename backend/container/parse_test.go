@@ -2,7 +2,7 @@ package container
 
 import (
 	"os"
-"strings"
+	"strings"
 	"testing"
 )
 
@@ -324,7 +324,6 @@ func TestFormatPortObjectsWSLCUDP(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
-
 
 func TestParseInspectDocker(t *testing.T) {
 	raw, err := os.ReadFile("testdata/docker_inspect.json")

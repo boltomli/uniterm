@@ -26,7 +26,7 @@ type winTelnetPty struct {
 	once sync.Once
 }
 
-func (p *winTelnetPty) Data() <-chan []byte  { return p.data }
+func (p *winTelnetPty) Data() <-chan []byte   { return p.data }
 func (p *winTelnetPty) Done() <-chan struct{} { return p.done }
 
 func (p *winTelnetPty) Write(b []byte) error {

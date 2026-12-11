@@ -250,9 +250,9 @@ func (p *Packet) decodeARP(payload []byte, base int) {
 		opName = "2 (应答/reply)"
 	}
 	p.Fields = append(p.Fields, FieldNode{
-		Name:  "ARP",
+		Name:   "ARP",
 		Offset: base,
-		Len:   28,
+		Len:    28,
 		Children: []FieldNode{
 			fn("硬件类型 (Hardware type)", fmt.Sprintf("0x%04x", hwType), base, 2),
 			fn("协议类型 (Protocol type)", fmt.Sprintf("0x%04x", protoType), base+2, 2),
@@ -387,9 +387,9 @@ func (p *Packet) decodeICMP(body []byte, base int) {
 		typeName = "11 (超时/Time exceeded)"
 	}
 	p.Fields = append(p.Fields, FieldNode{
-		Name:  "ICMP",
+		Name:   "ICMP",
 		Offset: base,
-		Len:   8,
+		Len:    8,
 		Children: []FieldNode{
 			fn("类型 (Type)", fmt.Sprintf("%d (%s)", typ, typeName), base, 1),
 			fn("代码 (Code)", strconv.Itoa(int(code)), base+1, 1),
@@ -511,9 +511,9 @@ func decodeDHCP(payload []byte, base int) FieldNode {
 		opts := decodeDHCPOptions(payload[240:], base+240)
 		if len(opts) > 0 {
 			children = append(children, FieldNode{
-				Name:  fmt.Sprintf("选项 (Options, %d 个)", len(opts)),
-				Offset: base + 240,
-				Len:   len(payload) - 240,
+				Name:     fmt.Sprintf("选项 (Options, %d 个)", len(opts)),
+				Offset:   base + 240,
+				Len:      len(payload) - 240,
 				Children: opts,
 			})
 		}
@@ -1174,9 +1174,9 @@ func decodeHTTP(payload []byte, base int) FieldNode {
 		return FieldNode{}
 	}
 	return FieldNode{
-		Name:  "HTTP",
+		Name:   "HTTP",
 		Offset: base,
-		Len:   len(payload),
+		Len:    len(payload),
 		Children: []FieldNode{
 			fn("请求/响应 (Request/Response)", s, base, len(s)),
 		},

@@ -464,4 +464,3 @@ func waitJobState(t *testing.T, j *mcp.Job, timeout time.Duration) (string, stri
 	t.Fatal("job never left running state")
 	return "", ""
 }
-

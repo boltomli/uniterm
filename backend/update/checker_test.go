@@ -38,10 +38,10 @@ func TestIsLoopbackAPIBase(t *testing.T) {
 		{"http://localhost:8080", true},
 		{"https://localhost", true},
 		{"http://127.0.0.1.evil.tld", false}, // DNS name, not an IP literal
-		{"http://127.1/", false},              // shorthand rejected by net.ParseIP
+		{"http://127.1/", false},             // shorthand rejected by net.ParseIP
 		{"http://localhost.evil.tld", false},
 		{"http://192.168.1.1", false}, // loopback check, not private ranges
-		{"ftp://localhost", false},     // http(s) only
+		{"ftp://localhost", false},    // http(s) only
 		{"", false},
 	}
 	for _, c := range cases {

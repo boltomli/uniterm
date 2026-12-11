@@ -108,8 +108,8 @@ func TestParseDBeaver(t *testing.T) {
 				},
 			},
 			"sqlite-x": map[string]any{
-				"name":         "Local File",
-				"provider":     "sqlite",
+				"name":          "Local File",
+				"provider":      "sqlite",
 				"configuration": map[string]any{"host": "", "database": "/tmp/x.db"},
 			},
 		},

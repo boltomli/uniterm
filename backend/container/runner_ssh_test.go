@@ -1,11 +1,11 @@
 package container
 
 import (
-"bytes"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-"errors"
+	"errors"
 	"io"
 	"net"
 	"strings"
@@ -265,7 +265,6 @@ func newRunnerTestSSHClient(t *testing.T, execute func(ssh.Channel, string)) *ss
 	t.Cleanup(func() { _ = client.Close() })
 	return client
 }
-
 
 func imageSSHRunner(t *testing.T, handle func(string, ssh.Channel)) *SSHRunner {
 	t.Helper()

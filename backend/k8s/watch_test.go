@@ -123,9 +123,9 @@ func TestWatchReconnectDoesNotCallOnEnd(t *testing.T) {
 	client, base, _ := BuildClient(kc, "t")
 
 	var (
-		mu          sync.Mutex
-		endCalls    int
-		reconCalls  int
+		mu         sync.Mutex
+		endCalls   int
+		reconCalls int
 	)
 	endName := "ended"
 	reconName := "reconnect"

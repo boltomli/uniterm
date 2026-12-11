@@ -3,8 +3,8 @@ package k8s
 import (
 	"bytes"
 	"context"
-	"io"
 	"fmt"
+	"io"
 	"path"
 	"strings"
 

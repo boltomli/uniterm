@@ -1,7 +1,7 @@
 package importer
 
 import (
-"encoding/base64"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -174,7 +174,6 @@ func mustParseMRemoteNG(t *testing.T, data string, opts ParseOptions) *ImportRes
 	}
 	return res
 }
-
 
 // Fixed vectors generated independently using Node crypto, not the Go decoder.
 // Parameters follow mRemoteNG AeadCryptographyProvider and Pkcs5S2KeyGenerator:

@@ -329,8 +329,8 @@ func TestS3DownloadChunkSizeFor(t *testing.T) {
 		size int64
 		want int64
 	}{
-		{16 * mb, 16 * mb},                 // at the multipart threshold
-		{100 * mb, 16 * mb},                // comfortably under the request budget
+		{16 * mb, 16 * mb},                  // at the multipart threshold
+		{100 * mb, 16 * mb},                 // comfortably under the request budget
 		{100 << 30, (100<<30 + 999) / 1000}, // 100 GB: grow chunks to stay under 1000
 	}
 	for _, c := range cases {

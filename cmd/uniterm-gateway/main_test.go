@@ -2,15 +2,15 @@ package main
 
 import (
 	"compress/gzip"
-"encoding/json"
+	"encoding/json"
 	"errors"
-"fmt"
-"github.com/gorilla/websocket"
+	"fmt"
+	"github.com/gorilla/websocket"
 	"io"
-"net"
+	"net"
 	"net/http"
 	"net/http/httptest"
-"os"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -145,7 +145,6 @@ func TestCompressibleAssets(t *testing.T) {
 	}
 }
 
-
 // TestServeSessionProxyRelay verifies the gateway's session-proxy relay end
 // to end: a browser WebSocket upgrade for /api/web/session-proxy/<token> is
 // resolved via the worker's plain-HTTP lookup endpoint and then relayed to
@@ -230,7 +229,6 @@ func TestServeSessionProxyRelay(t *testing.T) {
 		t.Fatalf("echo mismatch: %q", msg)
 	}
 }
-
 
 // TestMain doubles as the fake worker binary for the spawn tests: when
 // re-executed with GO_WORKER_HELPER=1 it serves /health on

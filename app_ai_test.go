@@ -1569,6 +1569,7 @@ func TestResponsesCompletedStreamStillSucceeds(t *testing.T) {
 		t.Fatalf("completed stream failed: %s, %v", result, err)
 	}
 }
+
 // Regression: ai:block_start payloads must be snapshots. The SSE parsers
 // mutate the block map after emitting block_start (streamed deltas are
 // accumulated into it), while Wails serializes the emitted payload on a

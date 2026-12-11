@@ -109,9 +109,9 @@ func TestSQLServerModifyColumnAppliesDefault(t *testing.T) {
 }
 
 // The MySQL read path must come from information_schema so an empty-string
-// default (COLUMN_DEFAULT = '') is distinguishable from "no default" — the
-// old SHOW FULL COLUMNS scan collapsed both into "" and MODIFY COLUMN then
-// dropped the default (DB-22).
+// default (COLUMN_DEFAULT holding one) is distinguishable from "no default" —
+// the old SHOW FULL COLUMNS scan collapsed both into "" and MODIFY COLUMN
+// then dropped the default (DB-22).
 func TestMySQLColumnInfoUsesInformationSchema(t *testing.T) {
 	src, err := os.ReadFile("provider_mysql.go")
 	if err != nil {

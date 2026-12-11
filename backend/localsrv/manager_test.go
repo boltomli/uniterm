@@ -1,17 +1,17 @@
 package localsrv
 
 import (
-"bytes"
+	"bytes"
 	"context"
-"encoding/binary"
+	"encoding/binary"
 	"errors"
-"fmt"
+	"fmt"
 	"io"
 	"net"
-"os"
-"path/filepath"
+	"os"
+	"path/filepath"
 	"strconv"
-"strings"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,7 +172,6 @@ func TestSSHForwardRejectsInvalidDestination(t *testing.T) {
 	}
 }
 
-
 // TestTftpPlainWRQ512 simulates a client that performs a plain RFC 1350 WRQ
 // with NO option negotiation (so 512-byte blocks), as many network devices do.
 func TestTftpPlainWRQ512(t *testing.T) {
@@ -283,7 +282,6 @@ func plainWrq(t *testing.T, port int, name string, payload []byte) error {
 		block++
 	}
 }
-
 
 // TestTftpWriteMultiBlock simulates a network device doing a WRQ (put) with
 // a blksize option and a multi-block payload — the scenario that previously

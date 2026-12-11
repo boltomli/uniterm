@@ -13,13 +13,13 @@ const terminalHistoryDebounce = 500 * time.Millisecond
 type TerminalHistoryStore struct {
 	configDir string
 
-	mu      sync.Mutex
-	pending []HistoryEntry // latest snapshot from the most recent Save call
-	timer   *time.Timer
-	stop    chan struct{}
-	done    chan struct{}
-	closed  bool
-	closeOnce sync.Once
+	mu            sync.Mutex
+	pending       []HistoryEntry // latest snapshot from the most recent Save call
+	timer         *time.Timer
+	stop          chan struct{}
+	done          chan struct{}
+	closed        bool
+	closeOnce     sync.Once
 	lastSavedHash string // F-105 skip state (pre-encryption content hash)
 }
 

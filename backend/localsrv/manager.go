@@ -13,10 +13,10 @@ import (
 // Stop/StopAll cancel the workers so no goroutines leak when the dialog closes
 // or the app exits.
 type Manager struct {
-	mu       sync.Mutex
-	servers  map[string]*runningServer
-	counter  atomic.Uint64
-	emitter  Emitter
+	mu      sync.Mutex
+	servers map[string]*runningServer
+	counter atomic.Uint64
+	emitter Emitter
 }
 
 // runningServer pairs a server's cancel func with a stop func that closes the

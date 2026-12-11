@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
-
 )
 
 type sshConnDialer func() (net.Conn, error)

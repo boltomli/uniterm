@@ -34,11 +34,11 @@ const linuxDaemonHello = "packetcap:linux-daemon"
 // daemon command the parent sends over the daemon's stdin. One capture runs at
 // a time (a raw socket is held open for it).
 type linuxDaemonCmd struct {
-	Cmd      string `json:"cmd"`      // "start" | "stop"
-	ID       string `json:"id"`       // capture id (start only)
-	Iface    string `json:"iface"`    // interface IP (start only)
+	Cmd       string `json:"cmd"`       // "start" | "stop"
+	ID        string `json:"id"`        // capture id (start only)
+	Iface     string `json:"iface"`     // interface IP (start only)
 	IfaceName string `json:"ifaceName"` // interface name (start only)
-	Filter   string `json:"filter"`   // filter (start only)
+	Filter    string `json:"filter"`    // filter (start only)
 }
 
 // daemon event the daemon emits over its stdout.

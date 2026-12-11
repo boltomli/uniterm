@@ -37,7 +37,6 @@ func platformCapturePackets(ctx context.Context, cfg CaptureConfig, onPacket fun
 	return captureViaWorker(ctx, cfg, onPacket)
 }
 
-
 // errNoAdmin is used to tell the frontend the limitation clearly.
 type adminRequiredError struct{ msg string }
 

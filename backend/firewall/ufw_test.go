@@ -22,7 +22,7 @@ func TestParseUfwAddedLine(t *testing.T) {
 		{"ufw allow 53/udp", &PortRule{Direction: DirectionIn, Protocol: ProtocolUDP, Port: "53", Source: "", Persist: PersistPermanent}},
 		{"ufw allow from 192.168.0.5 to any port 8080 proto tcp",
 			&PortRule{Direction: DirectionIn, Protocol: ProtocolTCP, Port: "8080", Source: "192.168.0.5", Persist: PersistPermanent}},
-		{"ufw allow in on eth0 to 192.168.0.1 proto gre", nil}, // dest is not "any" → unmanageable
+		{"ufw allow in on eth0 to 192.168.0.1 proto gre", nil},   // dest is not "any" → unmanageable
 		{"ufw allow out on eth0 to any port 443 proto tcp", nil}, // outbound → skipped
 		{"ufw allow OpenSSH", nil},                               // app profile, no numeric port
 		{"ufw deny 21/tcp", nil},                                 // deny not surfaced
