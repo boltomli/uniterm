@@ -551,6 +551,8 @@
   "settings.tabCloseButtonRight": "Droite",
   "settings.showTabShortcutHints": "Afficher les raccourcis des onglets",
   "settings.showTabShortcutHintsDesc": "Affiche le raccourci numérique (ex. Ctrl+1) sur chaque onglet",
+  "settings.connectionsSortAlpha": "Trier les connexions A–Z",
+  "settings.connectionsSortAlphaDesc": "Trier les groupes et connexions par nom au lieu de l'ordre du glisser-déposer",
   "settings.newTabAction": "Bouton nouvel onglet",
   "settings.newTabActionDesc": "Ce que le bouton « + » de la barre d'onglets et le raccourci nouvel onglet ouvrent",
   "settings.newTabActionStartPage": "Page d'accueil",

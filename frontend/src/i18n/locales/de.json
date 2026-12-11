@@ -551,6 +551,8 @@
   "settings.tabCloseButtonRight": "Rechts",
   "settings.showTabShortcutHints": "Tab-Shortcut-Hinweise anzeigen",
   "settings.showTabShortcutHintsDesc": "Zeigt den Zahlen-Shortcut (z. B. Strg+1) auf jedem Tab",
+  "settings.connectionsSortAlpha": "Verbindungen A–Z sortieren",
+  "settings.connectionsSortAlphaDesc": "Gruppen und Verbindungen nach Namen statt in Zieh-Reihenfolge sortieren",
   "settings.newTabAction": "Neuer-Tab-Button",
   "settings.newTabActionDesc": "Was die Schaltfläche „+\" in der Tab-Leiste und der Neue-Tab-Shortcut öffnen",
   "settings.newTabActionStartPage": "Startseite",

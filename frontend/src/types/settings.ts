@@ -446,6 +446,10 @@ export interface AppSettings {
   // Connections panel list density: "full" shows each connection's subtitle
   // (host) line; "compact" hides it for single-line rows.
   connectionsDisplayMode: 'full' | 'compact'
+  // Whether the connections panel sorts groups and connections A–Z. Off
+  // (default) keeps the drag & drop order persisted in connections.json, so
+  // a hand-arranged list survives restarts instead of snapping to A–Z.
+  connectionsSortAlpha: boolean
   // Quick-commands panel display style: "list" (rows with name + command)
   // or "buttons" (name-only buttons tiled horizontally).
   quickCommandsDisplayMode: 'list' | 'buttons'
@@ -634,6 +638,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   minimizeToTray: false,
   hostListMenuStyle: 'button',
   connectionsDisplayMode: 'full',
+  connectionsSortAlpha: false,
   quickCommandsDisplayMode: 'buttons',
   monitorSections: { ...MONITOR_SECTION_DEFAULTS },
   newTabAction: 'startPage',

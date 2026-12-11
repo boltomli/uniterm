@@ -195,6 +195,20 @@
             </div>
           </div>
 
+          <!-- Connections panel sort: A–Z vs. the manual drag & drop order
+               saved in connections.json. Off keeps a hand-arranged list
+               intact across restarts. Same setting the sidebar's A–Z
+               toolbar button toggles. -->
+          <div class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.connectionsSortAlpha') }}</div>
+              <div class="setting-desc">{{ t('settings.connectionsSortAlphaDesc') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-switch v-model="settingsStore.settings.connectionsSortAlpha" @change="settingsStore.save()" />
+            </div>
+          </div>
+
           <!-- Tab bar "+" default action (issue #1043): start page or local
                terminal. Also applies to the new-tab keyboard shortcut. -->
           <div class="setting-card">

@@ -551,6 +551,8 @@
   "settings.tabCloseButtonRight": "오른쪽",
   "settings.showTabShortcutHints": "탭 단축키 힌트 표시",
   "settings.showTabShortcutHintsDesc": "탭에 숫자 단축키(예: Ctrl+1)를 표시합니다",
+  "settings.connectionsSortAlpha": "연결 이름순 정렬",
+  "settings.connectionsSortAlphaDesc": "그룹과 연결을 끌어서 놓은 순서 대신 이름순으로 정렬합니다",
   "settings.newTabAction": "새 탭 버튼",
   "settings.newTabActionDesc": "탭 표시줄의 \"+\" 버튼과 새 탭 단축키로 열 내용",
   "settings.newTabActionStartPage": "시작 페이지",

@@ -551,6 +551,8 @@
   "settings.tabCloseButtonRight": "Справа",
   "settings.showTabShortcutHints": "Показывать подсказки ярлыков вкладок",
   "settings.showTabShortcutHintsDesc": "Показывать цифровой ярлык (напр. Ctrl+1) на каждой вкладке",
+  "settings.connectionsSortAlpha": "Сортировать подключения A–Z",
+  "settings.connectionsSortAlphaDesc": "Сортировать группы и подключения по имени вместо порядка перетаскивания",
   "settings.newTabAction": "Кнопка новой вкладки",
   "settings.newTabActionDesc": "Что открывает кнопка «+» на панели вкладок и сочетание клавиш для новой вкладки",
   "settings.newTabActionStartPage": "Стартовая страница",

@@ -551,6 +551,8 @@
   "settings.tabCloseButtonRight": "右",
   "settings.showTabShortcutHints": "タブショートカットヒントを表示",
   "settings.showTabShortcutHintsDesc": "タブに数字ショートカット（例：Ctrl+1）を表示します",
+  "settings.connectionsSortAlpha": "接続を名前順に並べる",
+  "settings.connectionsSortAlphaDesc": "グループと接続をドラッグ順ではなく名前順に並べます",
   "settings.newTabAction": "新規タブボタン",
   "settings.newTabActionDesc": "タブバーの「+」ボタンと新規タブショートカットで開くコンテンツ",
   "settings.newTabActionStartPage": "スタートページ",

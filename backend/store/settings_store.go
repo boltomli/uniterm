@@ -17,27 +17,27 @@ func intPtr(i int) *int       { return &i }
 func strPtr(s string) *string { return &s }
 
 type TerminalSettings struct {
-	Theme             string `json:"theme"`
-	FontFamily        string `json:"fontFamily"`
-	FontSize          int    `json:"fontSize"`
-	SelectionAction   string `json:"selectionAction"`
-	RightClickAction  string `json:"rightClickAction"`
+	Theme            string `json:"theme"`
+	FontFamily       string `json:"fontFamily"`
+	FontSize         int    `json:"fontSize"`
+	SelectionAction  string `json:"selectionAction"`
+	RightClickAction string `json:"rightClickAction"`
 	// Osc52Clipboard gates remote OSC-52 clipboard writes: ask (default) /
 	// allow / deny. F-12.5: an unfiltered write lets a prompt-injected
 	// sequence plant commands into the local clipboard for a later paste.
-	Osc52Clipboard string `json:"osc52Clipboard,omitempty"`
+	Osc52Clipboard    string `json:"osc52Clipboard,omitempty"`
 	MiddleClickAction string `json:"middleClickAction"`
 	// MultilinePaste controls multi-line paste protection (issue #1370):
 	// "confirm" opens an editable preview dialog before multi-line clipboard
 	// content is written to the terminal, "direct" pastes without asking.
 	// Empty means the frontend falls back to "confirm".
-	MultilinePaste string `json:"multilinePaste,omitempty"`
-	MaxHistoryLines   int    `json:"maxHistoryLines"`
-	SmartCompletion   *bool  `json:"smartCompletion"`
-	SuggestionPopup   *bool  `json:"suggestionPopup"`
-	InlineHint        *bool  `json:"inlineHint"`
-	AiTranscription   *bool  `json:"aiTranscription"`
-	HighlightEnabled  *bool  `json:"highlightEnabled"`
+	MultilinePaste   string `json:"multilinePaste,omitempty"`
+	MaxHistoryLines  int    `json:"maxHistoryLines"`
+	SmartCompletion  *bool  `json:"smartCompletion"`
+	SuggestionPopup  *bool  `json:"suggestionPopup"`
+	InlineHint       *bool  `json:"inlineHint"`
+	AiTranscription  *bool  `json:"aiTranscription"`
+	HighlightEnabled *bool  `json:"highlightEnabled"`
 	// CursorBlink controls xterm.js's cursor blink. Pointer + omitempty so
 	// settings.json written by older builds (which lack this field) still
 	// load; the frontend falls back to `true` when nil, matching the
@@ -182,18 +182,18 @@ type AIModelConfig struct {
 }
 
 type AISettings struct {
-	MaxTurns           *int            `json:"maxTurns"`
-	AutoCompact        *bool           `json:"autoCompact,omitempty"`
-	ContextTokenBudget int             `json:"contextTokenBudget,omitempty"`
-	SummaryModelID     string          `json:"summaryModelId,omitempty"`
+	MaxTurns           *int   `json:"maxTurns"`
+	AutoCompact        *bool  `json:"autoCompact,omitempty"`
+	ContextTokenBudget int    `json:"contextTokenBudget,omitempty"`
+	SummaryModelID     string `json:"summaryModelId,omitempty"`
 	// UserMessageStyle controls how user messages render in the AI panel:
 	// "" (plain, default) keeps the shared left-aligned full-width layout,
 	// "bubble" right-aligns a content-sized chat bubble (issue #1478).
-	UserMessageStyle string          `json:"userMessageStyle,omitempty"`
+	UserMessageStyle string `json:"userMessageStyle,omitempty"`
 	// SendKey selects the AI-panel send shortcut: "enter" (default) sends on
 	// Enter, "ctrl-enter" sends on Ctrl/Cmd+Enter and Enter inserts a newline.
-	SendKey          string          `json:"sendKey,omitempty"`
-	Models           []AIModelConfig `json:"models"`
+	SendKey string          `json:"sendKey,omitempty"`
+	Models  []AIModelConfig `json:"models"`
 	// Read only for migration to local_state.json. New clients omit this field.
 	ActiveModelID string `json:"activeModelId,omitempty"`
 	// ExecutionMode is the AI panel's confirmation policy:
@@ -326,6 +326,11 @@ type AppSettings struct {
 	// "full" (each connection shows a subtitle line) or "compact"
 	// (single-line rows). Empty means the frontend falls back to "full".
 	ConnectionsDisplayMode string `json:"connectionsDisplayMode,omitempty"`
+	// ConnectionsSortAlpha sorts the connections panel A–Z instead of
+	// keeping the drag & drop order saved in connections.json. Pointer +
+	// omitempty so settings.json written by older builds (which lack this
+	// field) still loads; nil means "manual order" (the frontend default).
+	ConnectionsSortAlpha *bool `json:"connectionsSortAlpha,omitempty"`
 	// Display style of the quick-commands panel ("list"/"buttons"); the
 	// frontend owns the fallback when empty.
 	QuickCommandsDisplayMode string `json:"quickCommandsDisplayMode,omitempty"`

@@ -578,6 +578,8 @@
   "settings.tabCloseButtonRight": "Right",
   "settings.showTabShortcutHints": "Show Tab Shortcut Hints",
   "settings.showTabShortcutHintsDesc": "Display the numeric shortcut (e.g. Ctrl+1) on each tab",
+  "settings.connectionsSortAlpha": "Sort Connections A–Z",
+  "settings.connectionsSortAlphaDesc": "Sort groups and connections by name instead of their drag & drop order",
   "settings.newTabAction": "New tab button",
   "settings.newTabActionDesc": "What the tab bar \"+\" button and the new-tab shortcut open",
   "settings.newTabActionStartPage": "Start page",

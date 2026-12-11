@@ -551,6 +551,8 @@
   "settings.tabCloseButtonRight": "Direita",
   "settings.showTabShortcutHints": "Mostrar dicas de atalhos de abas",
   "settings.showTabShortcutHintsDesc": "Exibir o atalho numérico (ex.: Ctrl+1) em cada aba",
+  "settings.connectionsSortAlpha": "Ordenar conexões A–Z",
+  "settings.connectionsSortAlphaDesc": "Ordenar grupos e conexões por nome em vez da ordem de arrastar",
   "settings.newTabAction": "Botão de nova aba",
   "settings.newTabActionDesc": "O que o botão \"+\" da barra de abas e o atalho de nova aba abrem",
   "settings.newTabActionStartPage": "Página inicial",

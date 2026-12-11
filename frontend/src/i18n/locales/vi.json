@@ -551,6 +551,8 @@
   "settings.tabCloseButtonRight": "Phải",
   "settings.showTabShortcutHints": "Hiện gợi ý phím tắt thẻ",
   "settings.showTabShortcutHintsDesc": "Hiển thị phím tắt số (vd. Ctrl+1) trên mỗi thẻ",
+  "settings.connectionsSortAlpha": "Sắp xếp kết nối A–Z",
+  "settings.connectionsSortAlphaDesc": "Sắp xếp nhóm và kết nối theo tên thay vì thứ tự kéo thả",
   "settings.newTabAction": "Nút tab mới",
   "settings.newTabActionDesc": "Nội dung mở khi bấm nút \"+\" trên thanh tab và phím tắt tab mới",
   "settings.newTabActionStartPage": "Trang bắt đầu",

@@ -578,6 +578,8 @@
   "settings.tabCloseButtonRight": "右边",
   "settings.showTabShortcutHints": "显示标签页快捷键提示",
   "settings.showTabShortcutHintsDesc": "在标签上显示数字快捷键（如 Ctrl+1）",
+  "settings.connectionsSortAlpha": "连接按名称排序",
+  "settings.connectionsSortAlphaDesc": "按名称排列分组和连接；关闭后保留拖拽排列的顺序",
   "settings.newTabAction": "新建标签页按钮",
   "settings.newTabActionDesc": "点击标签栏“+”按钮及新建标签快捷键时打开的内容",
   "settings.newTabActionStartPage": "开始页",

@@ -578,6 +578,8 @@
   "settings.tabCloseButtonRight": "右邊",
   "settings.showTabShortcutHints": "顯示分頁快捷鍵提示",
   "settings.showTabShortcutHintsDesc": "在分頁上顯示數字快捷鍵（如 Ctrl+1）",
+  "settings.connectionsSortAlpha": "連線依名稱排序",
+  "settings.connectionsSortAlphaDesc": "依名稱排列群組與連線；關閉後保留拖曳排列的順序",
   "settings.newTabAction": "新建標籤頁按鈕",
   "settings.newTabActionDesc": "點擊標籤列「+」按鈕及新建標籤快速鍵時開啟的內容",
   "settings.newTabActionStartPage": "開始頁",

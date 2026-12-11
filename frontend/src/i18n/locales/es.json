@@ -551,6 +551,8 @@
   "settings.tabCloseButtonRight": "Derecha",
   "settings.showTabShortcutHints": "Mostrar atajos en las pestañas",
   "settings.showTabShortcutHintsDesc": "Muestra el atajo numérico (p. ej. Ctrl+1) en cada pestaña",
+  "settings.connectionsSortAlpha": "Ordenar conexiones A–Z",
+  "settings.connectionsSortAlphaDesc": "Ordenar grupos y conexiones por nombre en lugar del orden de arrastre",
   "settings.newTabAction": "Botón de nueva pestaña",
   "settings.newTabActionDesc": "Qué abre el botón \"+\" de la barra de pestañas y el atajo de nueva pestaña",
   "settings.newTabActionStartPage": "Página de inicio",

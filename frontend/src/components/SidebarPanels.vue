@@ -645,16 +645,16 @@ async function setAllGroupsExpanded(open: boolean) {
   await persistCollapsedState()
 }
 
-// ── A–Z sort (default on, per device; off keeps the manual drag order) ──
-const SORT_ALPHA_KEY = 'uniterm.sidebar.sortAlpha'
-function readSortAlpha(): boolean {
-  // On unless this device turned it off.
-  try { return localStorage.getItem(SORT_ALPHA_KEY) !== '0' } catch { return true }
-}
-const sortAlpha = ref(readSortAlpha())
+// ── A–Z sort (synced setting, default off; off keeps the manual drag order) ──
+const sortAlpha = computed<boolean>({
+  get: () => settingsStore.settings.connectionsSortAlpha,
+  set: (v: boolean) => {
+    settingsStore.settings.connectionsSortAlpha = v
+    settingsStore.save()
+  },
+})
 function toggleSortAlpha() {
   sortAlpha.value = !sortAlpha.value
-  try { localStorage.setItem(SORT_ALPHA_KEY, sortAlpha.value ? '1' : '0') } catch { /* not critical */ }
 }
 const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
 function sortTreeAlpha(nodes: GroupTreeNode[]): GroupTreeNode[] {
