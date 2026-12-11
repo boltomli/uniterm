@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import type { AppSettings, AIModelConfig, CustomTerminalTheme } from '../types/settings'
-import { DEFAULT_SETTINGS, normalizeKeyBindings, normalizeContextTokenBudget } from '../types/settings'
+import { DEFAULT_SETTINGS, normalizeKeyBindings, normalizeContextTokenBudget, normalizeAIRetryCount, normalizeAIRetryInterval } from '../types/settings'
 import { isExecutionMode } from '../types/ai'
 import { SaveSettings, LoadSettings, GetAvailableShells, SetDefaultSessionLogDir } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { Events } from '@wailsio/runtime'
@@ -21,8 +21,16 @@ export const useSettingsStore = defineStore('settings', () => {
   // Deep clone so nested objects (terminal, ai.models, keyboard bindings) are
   // ours to mutate: the old `{ ...DEFAULT_SETTINGS }` shallow copy meant a
   // failed load + one edit rewrote DEFAULT_SETTINGS itself ("reset" stopped
-  // resetting).
-  const settings = ref<AppSettings>(structuredClone(DEFAULT_SETTINGS))
+  // resetting). Retry knobs are re-normalized so a hand-edited settings.json
+  // cannot ship an out-of-range value.
+  const settings = ref<AppSettings>(structuredClone({
+    ...DEFAULT_SETTINGS,
+    ai: {
+      ...DEFAULT_SETTINGS.ai,
+      retryCount: normalizeAIRetryCount(),
+      retryIntervalSeconds: normalizeAIRetryInterval(),
+    },
+  }))
   const loaded = ref(false)
   // Set when LoadSettings throws: `settings` then holds pure defaults, and
   // persisting them would overwrite the user's real settings.json. Every
@@ -74,6 +82,8 @@ export const useSettingsStore = defineStore('settings', () => {
     const aiCfg = useAIConfigStore()
     const models = aiCfg.models.length ? aiCfg.models : settings.value.ai.models
     settings.value.ai = {
+      retryCount: aiCfg.retryCount,
+      retryIntervalSeconds: aiCfg.retryIntervalSeconds,
       maxTurns: aiCfg.maxTurns,
       autoCompact: aiCfg.autoCompact,
       contextTokenBudget: aiCfg.contextTokenBudget,
@@ -96,6 +106,8 @@ export const useSettingsStore = defineStore('settings', () => {
     if (aiJson === lastSavedAiJson) return
     lastSavedAiJson = aiJson
     const aiCfg = useAIConfigStore()
+    aiCfg.retryCount = normalizeAIRetryCount(settings.value.ai.retryCount)
+    aiCfg.retryIntervalSeconds = normalizeAIRetryInterval(settings.value.ai.retryIntervalSeconds)
     aiCfg.maxTurns = settings.value.ai.maxTurns
     aiCfg.autoCompact = settings.value.ai.autoCompact ?? true
     aiCfg.contextTokenBudget = normalizeContextTokenBudget(settings.value.ai.contextTokenBudget)
@@ -265,7 +277,10 @@ export const useSettingsStore = defineStore('settings', () => {
     if (loadFailed.value) return
     if (applyingLoadedSettings || !settingsReadyToSave) return
     try {
-      await SaveSettings(settings.value)
+      await SaveSettings({ ...settings.value, ai: { ...settings.value.ai,
+        retryCount: normalizeAIRetryCount(settings.value.ai.retryCount),
+        retryIntervalSeconds: normalizeAIRetryInterval(settings.value.ai.retryIntervalSeconds),
+      } })
       // Mirror the syncable AI slice into ai.json (skipped when unchanged).
       syncAiConfigFromSettings()
       // Keep the backend override in sync on every save. Cheap and
@@ -404,9 +419,14 @@ export const useSettingsStore = defineStore('settings', () => {
       const wasApplyingSettings = applyingLoadedSettings
       applyingLoadedSettings = true
       try {
+        // A sync payload can come from an older build: its ai.models list may
+        // be stale and this device already resolved its own model config, so
+        // keep the live list. The scalar AI preferences (retry, compaction,
+        // maxTurns, ...) are syncable and do come from the payload.
         const liveAi = settings.value.ai
-        settings.value = mergeSettings(data)
-        settings.value.ai = liveAi
+        const merged = mergeSettings(data)
+        merged.ai.models = liveAi.models
+        settings.value = merged
       } finally {
         applyingLoadedSettings = wasApplyingSettings
       }
@@ -422,6 +442,8 @@ export const useSettingsStore = defineStore('settings', () => {
     const data = ev.data as Partial<AppSettings['ai']> | null
     if (data) {
       const aiCfg = useAIConfigStore()
+      aiCfg.retryCount = normalizeAIRetryCount(data.retryCount)
+      aiCfg.retryIntervalSeconds = normalizeAIRetryInterval(data.retryIntervalSeconds)
       aiCfg.maxTurns = data.maxTurns ?? DEFAULT_SETTINGS.ai.maxTurns
       aiCfg.autoCompact = data.autoCompact ?? true
       aiCfg.contextTokenBudget = normalizeContextTokenBudget(data.contextTokenBudget)
@@ -497,6 +519,8 @@ function mergeSettings(loaded: AppSettings): AppSettings {
         : loaded.terminal?.theme || DEFAULT_SETTINGS.terminal.theme
     },
     ai: {
+      retryCount: normalizeAIRetryCount(loaded.ai?.retryCount),
+      retryIntervalSeconds: normalizeAIRetryInterval(loaded.ai?.retryIntervalSeconds),
       maxTurns: loaded.ai?.maxTurns ?? DEFAULT_SETTINGS.ai.maxTurns,
       autoCompact: loaded.ai?.autoCompact ?? true,
       contextTokenBudget: normalizeContextTokenBudget(loaded.ai?.contextTokenBudget),
@@ -530,9 +554,6 @@ function mergeSettings(loaded: AppSettings): AppSettings {
     minimizeToTray: loaded.minimizeToTray ?? DEFAULT_SETTINGS.minimizeToTray,
     hostListMenuStyle: loaded.hostListMenuStyle || DEFAULT_SETTINGS.hostListMenuStyle,
     connectionsDisplayMode: loaded.connectionsDisplayMode === 'compact' ? 'compact' : 'full',
-    // Absent (older settings.json) or non-boolean falls back to the manual
-    // drag & drop order.
-    connectionsSortAlpha: loaded.connectionsSortAlpha === true,
     quickCommandsDisplayMode: loaded.quickCommandsDisplayMode === 'list' ? 'list' : 'buttons',
     monitorSections: {
       ...DEFAULT_SETTINGS.monitorSections,

@@ -168,7 +168,7 @@ const props = defineProps<{
 
 // The VNC protocol runs in the webview's noVNC client, which reads the
 // password straight off the panel config — the backend's identity
-// materialization never reaches it. resolvePassword() therefore resolves an
+// materialization never reaches it. resolveCredentials() therefore resolves an
 // identity reference here (password-type identities only; VNC has no username
 // concept) and falls back to the guarded backend lookup.
 // The store may not be loaded yet on a fresh window; refresh it lazily.
@@ -180,7 +180,8 @@ const currentSessionId = ref<string | null>(props.sessionId)
 const container = ref<HTMLDivElement | null>(null)
 const isFullscreen = ref(false)
 const vncContainer = ref<HTMLDivElement | null>(null)
-const savedPassword = ref<string>('')
+type VNCCredentials = { username?: string; password: string }
+const savedCredentials = ref<VNCCredentials>({ password: '' })
 const { zoom, scaleViewport, viewOnly, showDotCursor } = useRemoteDesktopPreferences(() => props.config)
 const displayState = ref<DesktopDisplayState>({ displays: [], width: 0, height: 0, view: { selected: 'all' } })
 let displayController: ReturnType<typeof installVncDisplays> | null = null
@@ -281,18 +282,21 @@ function onPixelRatioChange() {
 
 // LoadConnections 脱敏后渲染层不再持有连接密码；noVNC 的 RFB 握手需要明文，
 // 按连接 ID 向后端解析（config.password 仍覆盖凭据弹窗内联输入的场景）。
-async function resolvePassword(): Promise<string> {
-  if (!props.config) return ''
-  // An identity reference wins (it is what the connection form shows), then
-  // an inline password from the credential dialog.
-  const identityPassword = resolveIdentityCredentials(props.config, identityStore.identities)?.password
-  if (identityPassword) return identityPassword
-  if (props.config.password) return props.config.password
+async function resolveCredentials(): Promise<VNCCredentials> {
+  const config = props.config
+  if (!config) return { password: '' }
+  // An identity reference wins (it is what the connection form shows), then an
+  // inline password from the credential dialog, then the stored secret the
+  // backend materializes on demand (LoadConnections ships a redacted copy).
+  const identity = resolveIdentityCredentials(config, identityStore.identities)
+  const username = (identity?.user ?? config.user) || undefined
+  if (identity?.password) return { username, password: identity.password }
+  if (config.password) return { username, password: config.password }
   try {
-    const secret = await ResolveConnectionSecret(props.config.id) as { password?: string }
-    return secret.password || ''
+    const secret = await ResolveConnectionSecret(config.id) as { password?: string }
+    return { username, password: secret.password || '' }
   } catch {
-    return ''
+    return { username, password: '' }
   }
 }
 // RFB version-negotiation retry state: currentProxyAddr powers the 3.3
@@ -319,8 +323,8 @@ async function connect() {
     sessionStore.initSession(info.id)
     if (info.proxyAddr) {
       panelStore.setProxyAddr(props.panelId, info.proxyAddr)
-      savedPassword.value = await resolvePassword()
-      initRFB(info.proxyAddr, savedPassword.value)
+      savedCredentials.value = await resolveCredentials()
+      initRFB(info.proxyAddr, savedCredentials.value)
     }
   } catch (e: any) {
     console.error('VNC connect error:', e)
@@ -351,7 +355,7 @@ async function reconnect() {
   await connect()
 }
 
-function initRFB(proxyAddr: string, password: string, forceRfb33 = false) {
+function initRFB(proxyAddr: string, credentials: VNCCredentials, forceRfb33 = false) {
   if (isIniting) return
   isIniting = true
   onFocusOut()
@@ -382,14 +386,14 @@ function initRFB(proxyAddr: string, password: string, forceRfb33 = false) {
 
   const RFB = (window as any).__novnc_RFB
   if (RFB) {
-    createRFB(RFB, proxyAddr, password, forceRfb33)
+    createRFB(RFB, proxyAddr, credentials, forceRfb33)
     return
   }
 
   import('@novnc/novnc').then((module: any) => {
     const LoadedRFB = module.default || module
     ;(window as any).__novnc_RFB = LoadedRFB
-    createRFB(LoadedRFB, proxyAddr, password, forceRfb33)
+    createRFB(LoadedRFB, proxyAddr, credentials, forceRfb33)
   }).catch((e: any) => {
     console.error('Failed to load noVNC module:', e)
     lastError.value = e?.message || String(e)
@@ -586,7 +590,7 @@ function onVisibilityChange() {
   else onFocusIn()
 }
 
-function createRFB(RFB: any, proxyAddr: string, password: string, forceRfb33 = false) {
+function createRFB(RFB: any, proxyAddr: string, credentials: VNCCredentials, forceRfb33 = false) {
   if (!vncContainer.value || vncContainer.value.childElementCount > 0) {
     isIniting = false
     return
@@ -594,7 +598,7 @@ function createRFB(RFB: any, proxyAddr: string, password: string, forceRfb33 = f
 
   try {
     rfb = new RFB(vncContainer.value, toWebSocketURL(proxyAddr), {
-      credentials: { password: password || '' },
+      credentials: { ...credentials },
       shared: props.config?.vncShared ?? true,
       repeaterID: props.config?.vncRepeaterID || '',
     })
@@ -679,7 +683,7 @@ function onRfbDisconnect(e: any) {
     // Give the backend VNCProxy a beat to release the previous
     // WebSocket/TCP pair before reconnecting through it.
     setTimeout(() => {
-      initRFB(currentProxyAddr, savedPassword.value, true)
+      initRFB(currentProxyAddr, savedCredentials.value, true)
     }, 500)
     return
   }
@@ -796,14 +800,14 @@ onMounted(() => {
           panelStore.setProxyAddr(props.panelId, data.proxyAddr)
         }
         if (props.config && data.proxyAddr) {
-          void resolvePassword().then((password) => {
-            savedPassword.value = password
-            initRFB(data.proxyAddr, password)
+          void resolveCredentials().then((credentials) => {
+            savedCredentials.value = credentials
+            initRFB(data.proxyAddr, credentials)
           })
         } else {
           const proxy = panelStore.getProxyAddr(props.panelId)
           if (proxy) {
-            initRFB(proxy, savedPassword.value)
+            initRFB(proxy, savedCredentials.value)
           }
         }
         break
@@ -842,9 +846,9 @@ onMounted(() => {
 
   const storedProxy = panelStore.getProxyAddr(props.panelId)
   if (storedProxy && props.config) {
-    void resolvePassword().then((password) => {
-      savedPassword.value = password
-      initRFB(storedProxy, password)
+    void resolveCredentials().then((credentials) => {
+      savedCredentials.value = credentials
+      initRFB(storedProxy, credentials)
     })
   } else {
     connect()

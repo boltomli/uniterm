@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 const version = process.env.VITE_VERSION || 'dev'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     vue(),
     // Element Plus on demand: every <el-*> used in a template gets its own
@@ -14,11 +14,16 @@ export default defineConfig({
     // (~740 kB of JS + the full 360 kB stylesheet were on the critical path).
     // dirs: [] — local components are always imported explicitly, there is
     // nothing to scan; dts off so no components.d.ts is generated.
-    Components({
+    //
+    // Skipped under vitest: unit tests mount SFCs in jsdom and register their
+    // own <el-*> stubs as globals (createApp().component(...)). A compile-time
+    // import would bypass those stubs: the real Element Plus component renders
+    // (and teleports) instead of the stub the assertions query.
+    ...(mode === 'test' ? [] : [Components({
       dirs: [],
       dts: false,
       resolvers: [ElementPlusResolver({ importStyle: 'css' })],
-    }),
+    })]),
   ],
   resolve: {
     // noVNC's core modules (display, cursor, ...) are imported directly by
@@ -53,4 +58,4 @@ export default defineConfig({
     port: 34115,
     strictPort: true
   }
-})
+}))

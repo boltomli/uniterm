@@ -18,8 +18,239 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ys-ll/uniterm/backend/ai/copilot"
+	"github.com/ys-ll/uniterm/backend/ai/siwc"
+	"github.com/ys-ll/uniterm/backend/credentials"
 	"github.com/ys-ll/uniterm/backend/store"
 )
+
+func TestChatCompletionWaitsBeyondSharedHeaderTimeout(t *testing.T) {
+	for _, protocol := range []string{"anthropic", "openai", "responses"} {
+		t.Run(protocol, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]interface{}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				if _, leaked := body["request_timeout_seconds"]; leaked {
+					t.Error("backend timeout metadata was sent to the provider")
+				}
+				time.Sleep(80 * time.Millisecond)
+				switch protocol {
+				case "anthropic":
+					fmt.Fprint(w, "data: {\"type\":\"message_stop\"}\n\n")
+				case "openai":
+					fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n")
+				case "responses":
+					fmt.Fprint(w, "data: {\"type\":\"response.completed\"}\n\n")
+				}
+			}))
+			defer server.Close()
+			tr := http.DefaultTransport.(*http.Transport).Clone()
+			tr.Proxy = nil
+			tr.ResponseHeaderTimeout = 20 * time.Millisecond
+			app := &App{}
+			app.httpClientOnce.Do(func() { app.httpClient = &http.Client{Transport: tr} })
+			defer app.httpClient.CloseIdleConnections()
+			_, err := app.ChatCompletion("m", "key", server.URL, "model", `{"messages":[],"request_timeout_seconds":2}`, protocol, "test", "system", "session", "")
+			if err != nil {
+				t.Fatalf("model thinking was cut off by the shared header timeout: %v", err)
+			}
+			if tr.ResponseHeaderTimeout != 20*time.Millisecond {
+				t.Fatal("inference changed the shared transport timeout")
+			}
+		})
+	}
+}
+
+func TestAIRequestTimeoutDefaultsAndSanitizesMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		value interface{}
+		want  time.Duration
+	}{
+		{nil, 600 * time.Second}, {float64(0), 600 * time.Second}, {float64(-1), 600 * time.Second},
+		{float64(86401), 600 * time.Second}, {float64(1.5), 600 * time.Second},
+		{float64(1200), 1200 * time.Second}, {"1200", 600 * time.Second},
+	} {
+		body := map[string]interface{}{"request_timeout_seconds": tc.value}
+		if got := aiRequestTimeout(body); got != tc.want {
+			t.Errorf("aiRequestTimeout(%v) = %v, want %v", tc.value, got, tc.want)
+		}
+		if _, exists := body["request_timeout_seconds"]; exists {
+			t.Errorf("backend timeout metadata was not removed: %#v", body)
+		}
+	}
+}
+
+func TestLLMInferenceClientReusesPoolWithoutChangingSharedTimeout(t *testing.T) {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.ResponseHeaderTimeout = 20 * time.Millisecond
+	app := &App{}
+	app.httpClientOnce.Do(func() { app.httpClient = &http.Client{Transport: transport} })
+
+	for _, proxyID := range []string{"", "system"} {
+		t.Run(proxyID, func(t *testing.T) {
+			first, err := app.llmInferenceClientFor(proxyID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			second, err := app.llmInferenceClientFor(proxyID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if first != second {
+				t.Fatal("inference client was recreated instead of reusing its connection pool")
+			}
+			if got := first.Transport.(*http.Transport).ResponseHeaderTimeout; got != 0 {
+				t.Fatalf("inference response-header timeout = %v, want none", got)
+			}
+			first.CloseIdleConnections()
+		})
+	}
+	if transport.ResponseHeaderTimeout != 20*time.Millisecond || llmDirectClient().Transport.(*http.Transport).ResponseHeaderTimeout != 30*time.Second {
+		t.Fatal("creating an inference client changed the shared timeout")
+	}
+}
+
+func TestChatCompletionUsesConfiguredOverallRequestTimeout(t *testing.T) {
+	for _, protocol := range []string{"anthropic", "openai", "responses"} {
+		for _, streaming := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/streaming=%t", protocol, streaming), func(t *testing.T) {
+				release := make(chan struct{})
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					if streaming {
+						w.Header().Set("Content-Type", "text/event-stream")
+						fmt.Fprint(w, ": thinking\n\n")
+						w.(http.Flusher).Flush()
+					}
+					select {
+					case <-r.Context().Done():
+					case <-release:
+					}
+				}))
+				defer server.Close()
+				defer close(release)
+				transport := http.DefaultTransport.(*http.Transport).Clone()
+				transport.Proxy = nil
+				app := &App{}
+				app.httpClientOnce.Do(func() { app.httpClient = &http.Client{Transport: transport} })
+				defer app.httpClient.CloseIdleConnections()
+
+				begin := time.Now()
+				_, err := app.ChatCompletion("m", "key", server.URL, "model", `{"messages":[],"request_timeout_seconds":1}`, protocol, "test", "system", "session", "")
+				if err == nil || !strings.Contains(err.Error(), "AI_REQUEST_TIMEOUT") {
+					t.Fatalf("expected configured request timeout, got %v", err)
+				}
+				if elapsed := time.Since(begin); elapsed < time.Second || elapsed > 5*time.Second {
+					t.Fatalf("request timeout fired after %v, want about 1 second", elapsed)
+				}
+			})
+		}
+	}
+}
+
+func copilotTimeoutTestApp(t *testing.T, apiBase string) *App {
+	t.Helper()
+	authClient := &http.Client{
+		Timeout: 100 * time.Millisecond,
+		Transport: llmRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.URL.Path != "/copilot_internal/v2/token" {
+				return nil, fmt.Errorf("inference used the authentication client: %s", req.URL.Path)
+			}
+			body, _ := json.Marshal(map[string]interface{}{"token": "test-token", "api": apiBase})
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(body))}, nil
+		}),
+	}
+	secrets := chatGPTTestSecrets{"copilot/account/test": `{"id":"test","githubToken":"test-oauth"}`}
+	app := &App{copilotManager: copilot.NewManager(secrets, authClient, nil)}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.ResponseHeaderTimeout = 20 * time.Millisecond
+	app.httpClientOnce.Do(func() {
+		app.httpClient = &http.Client{Transport: transport, Timeout: 50 * time.Millisecond}
+	})
+	t.Cleanup(func() {
+		app.httpClient.CloseIdleConnections()
+		if app.inferenceClient != nil {
+			app.inferenceClient.CloseIdleConnections()
+		}
+		if authClient.Timeout != 100*time.Millisecond || app.httpClient.Timeout != 50*time.Millisecond || transport.ResponseHeaderTimeout != 20*time.Millisecond {
+			t.Error("inference changed ordinary HTTP timeouts")
+		}
+	})
+	return app
+}
+
+func TestCopilotWaitsBeyondOrdinaryHTTPTimeouts(t *testing.T) {
+	for _, summary := range []bool{false, true} {
+		t.Run(fmt.Sprintf("summary=%t", summary), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]interface{}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				if _, leaked := body["request_timeout_seconds"]; leaked {
+					t.Error("backend timeout metadata was sent to Copilot")
+				}
+				time.Sleep(80 * time.Millisecond)
+				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+			}))
+			defer server.Close()
+			app := copilotTimeoutTestApp(t, server.URL)
+			request := `{"messages":[{"role":"user","content":"test"}],"request_timeout_seconds":2}`
+			var result string
+			var err error
+			if summary {
+				result, err = app.SummarizeAIContext("m", "test", "", "model", "copilot", "", "", "summary", request, "", "")
+			} else {
+				result, err = app.ChatCompletion("m", "test", "", "model", request, "copilot", "", "", "", "")
+			}
+			if err != nil || !strings.Contains(result, "ok") {
+				t.Fatalf("Copilot inference was cut off by ordinary HTTP timeouts: %q, %v", result, err)
+			}
+		})
+	}
+}
+
+func TestCopilotUsesConfiguredOverallTimeout(t *testing.T) {
+	for _, summary := range []bool{false, true} {
+		for _, streaming := range []bool{false, true} {
+			t.Run(fmt.Sprintf("summary=%t/streaming=%t", summary, streaming), func(t *testing.T) {
+				release := make(chan struct{})
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					if streaming {
+						fmt.Fprint(w, ": thinking\n\n")
+						w.(http.Flusher).Flush()
+					}
+					select {
+					case <-r.Context().Done():
+					case <-release:
+					}
+				}))
+				defer server.Close()
+				defer close(release)
+				app := copilotTimeoutTestApp(t, server.URL)
+				request := `{"messages":[{"role":"user","content":"test"}],"request_timeout_seconds":1}`
+				begin := time.Now()
+				var err error
+				if summary {
+					_, err = app.SummarizeAIContext("m", "test", "", "model", "copilot", "", "", "summary", request, "", "")
+				} else {
+					_, err = app.ChatCompletion("m", "test", "", "model", request, "copilot", "", "", "", "")
+				}
+				if err == nil || (!errors.Is(err, context.DeadlineExceeded) && !strings.Contains(err.Error(), "AI_REQUEST_TIMEOUT")) {
+					t.Fatalf("expected configured Copilot deadline, got %v", err)
+				}
+				if elapsed := time.Since(begin); elapsed < time.Second || elapsed > 5*time.Second {
+					t.Fatalf("request timeout fired after %v, want about 1 second", elapsed)
+				}
+			})
+		}
+	}
+}
 
 func TestAIReasoningParametersReachEachProtocol(t *testing.T) {
 	for _, protocol := range []string{"openai", "responses", "anthropic"} {
@@ -1605,5 +1836,289 @@ func TestSnapshotJSONValueScalarsPassThrough(t *testing.T) {
 		if got := snapshotJSONValue(c); got != c {
 			t.Fatalf("scalar changed: %v -> %v", c, got)
 		}
+	}
+}
+
+func TestCopilotPlatformAvailabilityIsDesktopOnly(t *testing.T) {
+	for _, test := range []struct {
+		platform string
+		want     bool
+	}{
+		{platform: "windows", want: true},
+		{platform: "darwin", want: true},
+		{platform: "linux", want: true},
+		{platform: "android", want: false},
+		{platform: "ios", want: false},
+		{platform: "freebsd", want: false},
+	} {
+		t.Run(test.platform, func(t *testing.T) {
+			if got := copilotPlatformSupported(test.platform); got != test.want {
+				t.Fatalf("copilotPlatformSupported(%q) = %v, want %v", test.platform, got, test.want)
+			}
+		})
+	}
+}
+
+type chatGPTTestSecrets map[string]string
+
+func (s chatGPTTestSecrets) Get(key string) (string, error) {
+	value, ok := s[key]
+	if !ok {
+		return "", credentials.ErrKeychainNotFound
+	}
+	return value, nil
+}
+
+func (s chatGPTTestSecrets) Set(key, value string) error {
+	s[key] = value
+	return nil
+}
+
+func (s chatGPTTestSecrets) Delete(key string) error {
+	delete(s, key)
+	return nil
+}
+
+func TestChatCompletionChatGPTPlanUsesAccountTokenAndRestrictedPayload(t *testing.T) {
+	var sent map[string]interface{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/responses" {
+			t.Errorf("request path = %q", r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer account-access" {
+			t.Errorf("Authorization = %q", got)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", sseContentType)
+		fmt.Fprint(w, "data: {\"type\":\"response.completed\"}\n\n")
+	}))
+	defer server.Close()
+
+	secrets := chatGPTTestSecrets{}
+	accountID, err := siwc.SaveAccount(secrets, siwc.Account{
+		ClientID: "client-id", Subject: "subject", AccessToken: "account-access",
+		RefreshToken: "refresh-token", IDToken: "id-token", TokenType: "Bearer",
+		ExpiresAt: time.Now().Add(time.Hour), Scopes: siwc.RequiredScopes,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := siwc.NewManagerWithEndpoints(secrets, server.Client(), nil, siwc.Endpoints{
+		Responses: server.URL + "/v1/responses",
+	})
+	app := &App{chatGPTManager: manager}
+
+	neutral := map[string]interface{}{
+		"system":      "Act as a careful terminal assistant.",
+		"max_tokens":  4096,
+		"temperature": 0.2,
+		"messages": []interface{}{
+			map[string]interface{}{"role": "user", "content": "inspect this"},
+			map[string]interface{}{"role": "assistant", "content": []interface{}{
+				map[string]interface{}{"type": "tool_use", "id": "call_1", "name": "execute_command", "input": map[string]interface{}{"command": "pwd"}},
+			}},
+			map[string]interface{}{"role": "user", "content": []interface{}{
+				map[string]interface{}{"type": "tool_result", "tool_use_id": "call_1", "content": "C:/repo"},
+			}},
+		},
+		"tools": []interface{}{
+			map[string]interface{}{"name": "execute_command", "description": "Run a local command", "input_schema": map[string]interface{}{"type": "object", "properties": map[string]interface{}{"command": map[string]interface{}{"type": "string"}}}},
+		},
+	}
+	requestJSON, err := json.Marshal(neutral)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.ChatCompletion("m", accountID, "", "gpt-account-model", string(requestJSON), "chatgpt", "test-agent", "", "session", ""); err != nil {
+		t.Fatalf("ChatCompletion() error = %v", err)
+	}
+
+	if sent["model"] != "gpt-account-model" || sent["stream"] != true || sent["store"] != false {
+		t.Fatalf("request model/stream/store = %v/%v/%v", sent["model"], sent["stream"], sent["store"])
+	}
+	if sent["instructions"] != "Act as a careful terminal assistant." {
+		t.Fatalf("instructions = %v", sent["instructions"])
+	}
+	for _, unsupported := range []string{"max_output_tokens", "temperature", "tools", "tool_choice", "previous_response_id"} {
+		if _, ok := sent[unsupported]; ok {
+			t.Errorf("unsupported top-level field %q was sent", unsupported)
+		}
+	}
+	input, ok := sent["input"].([]interface{})
+	if !ok || len(input) != 4 {
+		t.Fatalf("input = %#v, want additional_tools plus three history items", sent["input"])
+	}
+	toolItem, ok := input[0].(map[string]interface{})
+	if !ok || toolItem["type"] != "additional_tools" || toolItem["role"] != "developer" {
+		t.Fatalf("first input item = %#v, want developer additional_tools", input[0])
+	}
+	toolDefs, ok := toolItem["tools"].([]interface{})
+	if !ok || len(toolDefs) != 1 {
+		t.Fatalf("additional_tools.tools = %#v", toolItem["tools"])
+	}
+	if !strings.Contains(fmt.Sprint(input), "function_call_output") || !strings.Contains(fmt.Sprint(input), "function_call") {
+		t.Errorf("tool-call history was not preserved in input: %#v", input)
+	}
+}
+
+func TestSummarizeAIContextChatGPTUsesStatelessStreaming(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/responses" {
+			t.Errorf("request path = %q", r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer account-access" {
+			t.Errorf("Authorization = %q", got)
+		}
+		var body map[string]interface{}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		if body["stream"] != true || body["store"] != false {
+			t.Errorf("stream/store = %v/%v", body["stream"], body["store"])
+		}
+		for _, key := range []string{"tools", "tool_choice", "max_output_tokens", "temperature"} {
+			if _, ok := body[key]; ok {
+				t.Errorf("unsupported summary field %q was sent", key)
+			}
+		}
+		input, ok := body["input"].([]interface{})
+		if !ok || len(input) != 2 {
+			t.Errorf("input = %#v, want two history messages", body["input"])
+		}
+		w.Header().Set("Content-Type", sseContentType)
+		fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Summary preserved.\"}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"response.completed\"}\n\n")
+	}))
+	defer server.Close()
+
+	secrets := chatGPTTestSecrets{}
+	accountID, err := siwc.SaveAccount(secrets, siwc.Account{
+		ClientID: "client-id", Subject: "subject", AccessToken: "account-access",
+		RefreshToken: "refresh-token", IDToken: "id-token", TokenType: "Bearer",
+		ExpiresAt: time.Now().Add(time.Hour), Scopes: siwc.RequiredScopes,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager := siwc.NewManagerWithEndpoints(secrets, server.Client(), nil, siwc.Endpoints{
+		Responses: server.URL + "/v1/responses",
+	})
+	app := &App{chatGPTManager: manager}
+	neutral, err := json.Marshal(map[string]interface{}{
+		"system": "summarize the prior context",
+		"messages": []interface{}{
+			map[string]interface{}{"role": "user", "content": "history"},
+			map[string]interface{}{"role": "user", "content": "summary instruction"},
+		},
+		"tools": []interface{}{
+			map[string]interface{}{"name": "execute_command", "description": "local command", "input_schema": map[string]interface{}{"type": "object"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := app.SummarizeAIContext("m", accountID, "", "gpt-account-model", "chatgpt", "test-agent", "", "request-id", string(neutral), "", "")
+	if err != nil {
+		t.Fatalf("SummarizeAIContext() error = %v", err)
+	}
+	if !strings.Contains(got, "Summary preserved") {
+		t.Fatalf("summary = %q", got)
+	}
+}
+
+// TestChatCompletionConnectivityProbe verifies the settings dialog's
+// connection test (issue #1738): with the probe marker set, ChatCompletion
+// succeeds on the first well-formed stream event without waiting for the
+// stream to complete, reports a leading in-stream error, and never forwards
+// the marker key upstream.
+func TestChatCompletionConnectivityProbe(t *testing.T) {
+	// streamingHandler writes the given SSE lines, flushes, then blocks until
+	// the client disconnects — a probe must return before the handler does.
+	streamingHandler := func(lines ...string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if body, err := io.ReadAll(r.Body); err == nil && strings.Contains(string(body), "_uniterm_connectivity_probe") {
+				t.Errorf("connectivity probe marker leaked to the upstream request body: %s", body)
+			}
+			w.Header().Set("Content-Type", sseContentType)
+			for _, line := range lines {
+				fmt.Fprint(w, line+"\n\n")
+			}
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		}
+	}
+	probeJSON := fmt.Sprintf(`{"model":"m","max_tokens":10,"messages":[{"role":"user","content":"hi"}],"%s":true}`, connectivityProbeMarker)
+
+	for _, tc := range []struct {
+		protocol string
+		lines    []string
+		wantErr  string
+	}{
+		{
+			protocol: "anthropic",
+			lines:    []string{`data: {"type":"message_start","message":{"role":"assistant"}}`},
+		},
+		{
+			protocol: "openai",
+			lines:    []string{`data: {"choices":[{"delta":{"content":""}}]}`},
+		},
+		{
+			protocol: "responses",
+			lines:    []string{`data: {"type":"response.created"}`},
+		},
+		{
+			protocol: "anthropic",
+			lines:    []string{`data: {"type":"error","error":{"message":"boom"}}`},
+			wantErr:  `stream error: boom`,
+		},
+		{
+			protocol: "openai",
+			lines:    []string{`data: {"error":{"message":"boom"}}`},
+			wantErr:  `stream error: boom`,
+		},
+		{
+			protocol: "responses",
+			lines:    []string{`data: {"type":"response.failed","response":{"error":{"message":"boom"}}}`},
+			wantErr:  `boom`,
+		},
+	} {
+		t.Run(tc.protocol+"/"+fmt.Sprint(len(tc.lines))+"/"+tc.wantErr, func(t *testing.T) {
+			srv := httptest.NewServer(streamingHandler(tc.lines...))
+			defer srv.Close()
+			app := &App{}
+			_, err := app.ChatCompletion("m", "k", srv.URL, "m", probeJSON, tc.protocol, "test", "", "", "")
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("probe should succeed on the first stream event, got: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("probe error = %v, want it to contain %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// TestChatCompletionProbeTimesOutOnSilentUpstream verifies the probe still
+// honors the request timeout when the upstream returns 200 but never sends a
+// stream event.
+func TestChatCompletionProbeTimesOutOnSilentUpstream(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", sseContentType)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	app := &App{}
+	probeJSON := fmt.Sprintf(`{"model":"m","max_tokens":10,"messages":[{"role":"user","content":"hi"}],"%s":true,"request_timeout_seconds":1}`, connectivityProbeMarker)
+	_, err := app.ChatCompletion("m", "k", srv.URL, "m", probeJSON, "anthropic", "test", "", "", "")
+	if err == nil {
+		t.Fatal("probe should fail when the upstream never streams an event")
+	}
+	if !strings.Contains(err.Error(), "AI_REQUEST_TIMEOUT") {
+		t.Fatalf("probe error = %v, want AI_REQUEST_TIMEOUT", err)
 	}
 }

@@ -33,39 +33,38 @@ function functionBody(script: string, name: string): string {
   throw new Error(`${name}: unbalanced braces`)
 }
 
-describe('RDPTabContent.vue resolves the stored RDP password', () => {
+describe('RDP credentials are resolved before the handshake', () => {
   const src = readSrc('components/RDPTabContent.vue')
   const script = scriptBody(src)
+  const composable = readSrc('composables/useRdpCredentials.ts')
 
-  it('imports the per-connection secret resolver', () => {
-    expect(script).toMatch(/ResolveConnectionSecret/)
+  it('resolves the stored secret through the backend, not the redacted config', () => {
+    // LoadConnections ships password: '' for saved connections; the plaintext
+    // only exists behind ResolveConnectionSecret.
+    expect(composable).toMatch(/ResolveConnectionSecret/)
+    expect(script).toMatch(/useRdpCredentials/)
   })
 
-  it('prefers the inline (one-shot) password, then resolves by connection id', () => {
-    const body = functionBody(script, 'resolvePassword')
-    const inline = body.indexOf('if (props.config.password) return props.config.password')
-    expect(inline, 'inline credentials from the form/credential dialog must win').toBeGreaterThanOrEqual(0)
-    const resolved = body.indexOf('ResolveConnectionSecret(props.config.id)')
-    expect(resolved).toBeGreaterThan(inline)
-  })
-
-  it('does not read props.config.password directly in startClient', () => {
+  it('never feeds props.config.password straight into the WASM handshake', () => {
     const body = functionBody(script, 'startClient')
-    expect(body, 'redacted config.password must never reach the WASM handshake')
+    expect(body, 'redacted config.password must never reach the handshake')
       .not.toMatch(/props\.config\.password/)
-    expect(body, 'the resolved plaintext feeds the credential builder').toMatch(/\.password\(password\)/)
+    expect(body, 'the resolved plaintext feeds the credential builder').toMatch(/\.password\(effectivePassword\.value\)/)
     // autologon decides on the RESOLVED password: a redacted config used to
     // disable it (empty password) while the server still required NLA.
-    expect(body).toMatch(/Extension\('autologon', !!password\)/)
+    expect(body).toMatch(/autologon', !!effectivePassword\.value/)
   })
 
-  it('resolves the password before the handshake, with a generation guard', () => {
+  it('awaits credentials before the handshake, with a generation guard', () => {
     const body = functionBody(script, 'startClient')
-    const resolveIdx = body.indexOf('await resolvePassword()')
-    expect(resolveIdx, 'startClient must resolve the stored secret').toBeGreaterThanOrEqual(0)
-    const guardIdx = body.indexOf('generation !== clientGeneration', resolveIdx)
-    expect(guardIdx, 'a generation guard must follow the await').toBeGreaterThan(resolveIdx)
-    const wasmIdx = body.indexOf('await loadWasm()')
-    expect(wasmIdx).toBeGreaterThan(resolveIdx)
+    const ensureIdx = body.indexOf('await credentials.ensure(')
+    expect(ensureIdx, 'startClient must resolve the stored secret').toBeGreaterThanOrEqual(0)
+    const guardIdx = body.indexOf('generation !== clientGeneration', ensureIdx)
+    expect(guardIdx, 'a generation guard must follow the await').toBeGreaterThan(ensureIdx)
+  })
+
+  it('logs only the presence of the password, never its value', () => {
+    expect(script).toMatch(/passwordPresent=\$\{!!effectivePassword\.value\}/)
+    expect(script, 'the log line must not interpolate the secret').not.toMatch(/password=\$\{/)
   })
 })

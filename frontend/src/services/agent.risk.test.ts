@@ -3,7 +3,7 @@
 // The rules are shared with the backend: backend/mcp/risk.go carries the same
 // rule block in its header, and backend/mcp/risk_test.go mirrors the cases
 // below. The authoritative cross-language matrix lives in
-// backend/mcp/testdata/risk_cases.json and is executed by BOTH
+// backend/ai/mcp/testdata/risk_cases.json and is executed by BOTH
 // TestClassifySharedFixture (Go) and the "shared fixture" test below — a rule
 // change that is not applied to both sides turns one of them red.
 //
@@ -176,7 +176,7 @@ describe('classifyCommand (RISK RULES v2)', () => {
 // asserted by TestClassifySharedFixture in backend/mcp/risk_test.go.
 describe('classifyCommand (shared fixture with backend/mcp)', () => {
   const here = dirname(fileURLToPath(import.meta.url))
-  const fixturePath = resolve(here, '../../../backend/mcp/testdata/risk_cases.json')
+  const fixturePath = resolve(here, '../../../backend/ai/mcp/testdata/risk_cases.json')
   const fixture: { cmd: string; want: 'read' | 'write' | 'dangerous'; note?: string }[] = JSON.parse(readFileSync(fixturePath, 'utf8'))
 
   it('agrees with the Go classifier on every case', () => {

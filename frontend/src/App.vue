@@ -81,6 +81,7 @@
               :config="getPanelConfig(activeTab.panelId)"
               :session-id="getPanelSessionId(activeTab.panelId)"
             />
+            <!-- Browser tabs do NOT render here: see webBrowserTabs below. -->
             <DBTabContent
               v-else-if="activeTab.type === 'database'"
               :key="activeTab.id"
@@ -139,6 +140,24 @@
             />
           </KeepAlive>
         </template>
+        <!-- Embedded browser tabs live OUTSIDE the KeepAlive switch.
+             Detaching and re-inserting an iframe destroys its browsing
+             context, so KeepAlive caching still reloads the page on every
+             tab switch. Instead every open browser tab stays permanently
+             mounted here and visibility is toggled with v-show — the iframe
+             never moves in the DOM, so the page (and its login session)
+             survives tab switches untouched. -->
+        <div
+          v-for="tab in webBrowserTabs"
+          :key="tab.id"
+          class="browser-tab-slot"
+          v-show="activeTab && activeTab.id === tab.id"
+        >
+          <BrowserTabContent
+            :panel-id="tab.panelId"
+            :config="getPanelConfig(tab.panelId)"
+          />
+        </div>
       </div>
       <!-- Bottom + right docks: the same Sidebar shell as the left dock,
            hosting the views docked there. Tab clicks route inside the shell
@@ -164,9 +183,9 @@
     />
 
     <Menu ref="inputMenuRef" v-model:visible="inputMenuVisible">
-      <MenuItem v-if="!inputMenuReadonly" @click="inputMenuCut">{{ t('input.cut') }}</MenuItem>
-      <MenuItem @click="inputMenuCopy">{{ t('input.copy') }}</MenuItem>
-      <MenuItem v-if="!inputMenuReadonly" @click="inputMenuPaste">{{ t('input.paste') }}</MenuItem>
+      <MenuItem v-if="!inputMenuReadonly" @click="inputMenuCut">{{ t('common.cut') }}</MenuItem>
+      <MenuItem @click="inputMenuCopy">{{ t('common.copy') }}</MenuItem>
+      <MenuItem v-if="!inputMenuReadonly" @click="inputMenuPaste">{{ t('common.paste') }}</MenuItem>
       <MenuItem @click="inputMenuSelectAll">{{ t('input.selectAll') }}</MenuItem>
     </Menu>
 
@@ -217,6 +236,22 @@ import PacketCaptureTabContent from './components/packetcap/PacketCaptureTabCont
 import FirewallTabContent from './components/firewall/FirewallTabContent.vue'
 import HostKeyChangedDialog from './components/HostKeyChangedDialog.vue'
 import LocalServices from './components/localsrv/LocalServices.vue'
+import WorkspaceContent from './components/WorkspaceContent.vue'
+import FileTabContent from './components/FileTabContent.vue'
+import RDPTabContent from './components/RDPTabContent.vue'
+import VNCTabContent from './components/VNCTabContent.vue'
+import BrowserTabContent from './components/BrowserTabContent.vue'
+import SPICETabContent from './components/SPICETabContent.vue'
+import X11DesktopTabContent from './components/X11DesktopTabContent.vue'
+import DBTabContent from './components/DBTabContent.vue'
+import RedisTabContent from './components/RedisTabContent.vue'
+import MongoDBTabContent from './components/MongoDBTabContent.vue'
+import ElasticsearchTabContent from './components/ElasticsearchTabContent.vue'
+import MonitorTabContent from './components/MonitorTabContent.vue'
+import K8sTabContent from './components/K8sTabContent.vue'
+import ContainerTabContent from './components/ContainerTabContent.vue'
+import StartTabContent from './components/StartTabContent.vue'
+import ConnectionForm from './components/ConnectionForm.vue'
 import SidebarPanels from './components/SidebarPanels.vue'
 import SplitterCrossings from './components/SplitterCrossings.vue'
 import SyncConflictDialog from './components/SyncConflictDialog.vue'
@@ -296,23 +331,8 @@ import { createWorkspaceFromSelection } from './composables/createWorkspace'
 const TerminalTabContent = defineAsyncComponent(() => import('./components/TerminalTabContent.vue'))
 const SettingsTabContent = defineAsyncComponent(() => import('./components/SettingsTabContent.vue'))
 const ToolsTabContent = defineAsyncComponent(() => import('./components/ToolsTabContent.vue'))
-const WorkspaceContent = defineAsyncComponent(() => import('./components/WorkspaceContent.vue'))
-const FileTabContent = defineAsyncComponent(() => import('./components/FileTabContent.vue'))
-const RDPTabContent = defineAsyncComponent(() => import('./components/RDPTabContent.vue'))
-const VNCTabContent = defineAsyncComponent(() => import('./components/VNCTabContent.vue'))
-const SPICETabContent = defineAsyncComponent(() => import('./components/SPICETabContent.vue'))
-const X11DesktopTabContent = defineAsyncComponent(() => import('./components/X11DesktopTabContent.vue'))
-const DBTabContent = defineAsyncComponent(() => import('./components/DBTabContent.vue'))
-const RedisTabContent = defineAsyncComponent(() => import('./components/RedisTabContent.vue'))
-const MongoDBTabContent = defineAsyncComponent(() => import('./components/MongoDBTabContent.vue'))
-const ElasticsearchTabContent = defineAsyncComponent(() => import('./components/ElasticsearchTabContent.vue'))
-const MonitorTabContent = defineAsyncComponent(() => import('./components/MonitorTabContent.vue'))
-const K8sTabContent = defineAsyncComponent(() => import('./components/K8sTabContent.vue'))
-const ContainerTabContent = defineAsyncComponent(() => import('./components/ContainerTabContent.vue'))
-const StartTabContent = defineAsyncComponent(() => import('./components/StartTabContent.vue'))
 // Hidden until the user creates/edits a connection (v-model), so it never
 // belongs on the startup path either.
-const ConnectionForm = defineAsyncComponent(() => import('./components/ConnectionForm.vue'))
 
 const bgDataUrl = ref('')
 
@@ -356,6 +376,9 @@ const bgStyle = computed(() => {
 const connectionStore = useConnectionStore()
 const tabStore = useTabStore()
 const activeTab = computed(() => tabStore.activeTab)
+// Open embedded-browser tabs, kept permanently mounted in the tab area
+// (see the browser-tab-slot markup in the template for why).
+const webBrowserTabs = computed(() => tabStore.tabs.filter(t => t.type === 'web'))
 
 /* Tabs whose content draws its own island panels (left tree + right pane,
    or a multi-panel workspace grid): the tab-area frame would be a second
@@ -514,7 +537,7 @@ function resolveCredentialDialog() {
 function onDataDirDone(restart: boolean) {
   if (restart) {
     ElMessageBox.confirm(t('dataDir.restartMsg'), t('dataDir.restartTitle'),
-      { confirmButtonText: t('settings.restartNow'), cancelButtonText: t('conn.cancel'), type: 'warning' })
+      { confirmButtonText: t('settings.restartNow'), cancelButtonText: t('common.cancel'), type: 'warning' })
       .then(() => RelaunchApp()).catch(() => {})
     return
   }
@@ -645,7 +668,16 @@ function onMcpApprovalResolve(approved: boolean, reason: string) {
   mcpApprovalVisible.value = mcpApprovalRequest.value !== null
 }
 
-async function onMcpSessionCreated(payload: { sessionId: string; type: string; name?: string; host?: string; config: ConnectionConfig; background?: boolean }) {
+async function onMcpSessionCreated(payload: {
+  sessionId: string
+  type: string
+  name?: string
+  host?: string
+  config: ConnectionConfig
+  background?: boolean
+  focus?: boolean
+  started?: boolean
+}) {
   const cfg = payload.config
   const panel = panelStore.createPanel(cfg, payload.type as PanelType)
   const title = payload.name || payload.host || payload.type
@@ -660,16 +692,26 @@ async function onMcpSessionCreated(payload: { sessionId: string; type: string; n
     return
   }
 
-  // Foreground MCP sessions use the same sizing flow as ordinary terminals.
-  sessionStore.initSession(payload.sessionId)
-  sessionStore.updateStatus(payload.sessionId, 'connecting')
-  const tab = tabStore.activeTab?.type === 'start'
-    ? tabStore.replaceStartTab(tabStore.activeTab.id, title, panel.id)
-    : tabStore.createTerminalTab(title, panel.id)
+  // Preserve any status or output that arrived before mcp:session-created when
+  // the backend already started the session (silent foreground tabs and TCP).
+  if (payload.started || payload.type === 'tcp') {
+    if (!sessionStore.sessions.has(payload.sessionId)) sessionStore.initSession(payload.sessionId)
+  } else {
+    sessionStore.initSession(payload.sessionId)
+    sessionStore.updateStatus(payload.sessionId, 'connecting')
+  }
+
+  const focus = payload.focus ?? false
+  const tab = focus
+    ? (tabStore.activeTab?.type === 'start'
+        ? tabStore.replaceStartTab(tabStore.activeTab.id, title, panel.id)
+        : tabStore.createTerminalTab(title, panel.id))
+    : tabStore.createTerminalTab(title, panel.id, undefined, { activate: false })
   panelStore.movePanelToTab(panel.id, tab.id)
-  // TCP sessions already connect during CreateSession; other text terminals
-  // wait for measured dimensions before starting their PTY.
-  if (payload.type === 'tcp') return
+  // Silent foreground sessions already started in the backend, and TCP sessions
+  // connect during CreateSession; only focused non-TCP terminals wait for
+  // measured dimensions before starting their PTY.
+  if (payload.started || payload.type === 'tcp') return
   try {
     const size = await waitForTerminalSize(payload.sessionId)
     cfg.initialCols = size.cols
@@ -1168,6 +1210,11 @@ onMounted(async () => {
   window.addEventListener('app:connect-monitor', ((e: CustomEvent) => {
     const d = e.detail; const c = d?.config || d; if (c) { const prev = tabStore.activeTab; openMonitorPanel(c, prev?.type === 'start' ? prev : undefined, d?.sourceTabId) }
   }) as EventListener)
+  // Context-menu "built-in browser" (tunneled quick access): persist=false so
+  // SSH-tunneled ephemeral configs stay out of the connection list.
+  window.addEventListener('app:connect-web', ((e: CustomEvent) => {
+    const d = e.detail; const c = d?.config || d; if (c) onConnectOnly(c)
+  }) as EventListener)
   window.addEventListener('app:connect-rdp', ((e: CustomEvent) => {
     const d = e.detail; const c = d?.config || d; if (c) { const prev = tabStore.activeTab; launchConnection(c, { prevStart: prev?.type === 'start' ? prev : undefined }) }
   }) as EventListener)
@@ -1395,6 +1442,10 @@ const actionHandlers: Record<ShortcutAction, () => void> = {
     const pid = tabStore.getActivePanelId()
     if (pid) window.dispatchEvent(new CustomEvent('terminal:clear-scrollback', { detail: { panelId: pid } }))
   },
+  interrupt: () => {
+    const pid = tabStore.getActivePanelId()
+    if (pid) window.dispatchEvent(new CustomEvent('terminal:interrupt', { detail: { panelId: pid } }))
+  },
   navigatePrev: () => navigatePanel(-1),
   navigateNext: () => navigatePanel(1),
   openSettings: () => openSettings(),
@@ -1547,7 +1598,7 @@ async function closeTab(tabId: string, opts: { skipConfirm?: boolean } = {}) {
               }, () => t('tab.dontShowAgain'))
             ]),
             t('tab.closeConfirmTitle'),
-            { confirmButtonText: t('tab.close'), cancelButtonText: t('conn.cancel'), type: 'warning' }
+            { confirmButtonText: t('common.close'), cancelButtonText: t('common.cancel'), type: 'warning' }
           )
         } catch {
           return
@@ -1711,7 +1762,7 @@ async function closeTabBatch(tabIds: string[]) {
           }, () => t('tab.dontShowAgain'))
         ]),
         t('tab.closeConfirmTitle'),
-        { confirmButtonText: t('tab.close'), cancelButtonText: t('conn.cancel'), type: 'warning' }
+        { confirmButtonText: t('common.close'), cancelButtonText: t('common.cancel'), type: 'warning' }
       )
     } catch {
       return
@@ -2263,6 +2314,16 @@ watch(
   background: var(--bg-base);
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
+}
+
+/* Permanently-mounted embedded-browser tabs (see the template comment at the
+   browser-tab-slot markup): each slot fills the tab area; v-show hides the
+   inactive ones so their iframes are never detached from the DOM. */
+.browser-tab-slot {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 /* Multi-panel workspace: the panels carry their own island borders, so the
    enclosing frame would read as a second ring around them. Border goes away;

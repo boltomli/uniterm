@@ -189,6 +189,13 @@ export const useAIStore = defineStore('ai', () => {
   // sync watcher whenever settings load or change.
   const mode = ref<ExecutionMode>('confirm_write')
   const isRunning = ref(false)
+  const activeRequestId = ref('')
+  const retryStatus = ref<{ retryNumber: number; maxRetries: number; delaySeconds: number } | null>(null)
+  const failedRequest = ref<{ partialOutput: boolean; exhausted: boolean; retry: () => Promise<void> } | null>(null)
+  const stopRevision = ref(0)
+  function clearFailedRequest() {
+    failedRequest.value = null
+  }
   const status = ref<AIAgentStatus>('thinking')
   const contextRevision = ref(0)
   const compactionRequestId = ref('')
@@ -207,6 +214,7 @@ export const useAIStore = defineStore('ai', () => {
   })
 
   function invalidateContextSummary() {
+    clearFailedRequest()
     contextRevision.value++
     const session = sessions.value.find(s => s.id === currentSessionId.value)
     if (session) delete session.contextSummary
@@ -329,6 +337,7 @@ export const useAIStore = defineStore('ai', () => {
   }
 
   function addMessage(msg: AIMessage): AIMessage {
+    if (msg.role === 'user') clearFailedRequest()
     const r = reactive({ createdAt: Date.now(), ...msg }) as AIMessage
     messages.value.push(r)
     if (currentSessionId.value) {
@@ -537,6 +546,7 @@ export const useAIStore = defineStore('ai', () => {
   }
 
   function createSession(name?: string) {
+    clearFailedRequest()
     contextRevision.value++
     contextRecord.value = null
     contextStats.value = null
@@ -567,6 +577,7 @@ export const useAIStore = defineStore('ai', () => {
   function switchSession(sessionId: string) {
     const s = sessions.value.find(s => s.id === sessionId)
     if (!s) return
+    clearFailedRequest()
     contextRevision.value++
     contextRecord.value = null
     contextStats.value = null
@@ -706,6 +717,9 @@ export const useAIStore = defineStore('ai', () => {
   }
 
   function stop() {
+    clearFailedRequest()
+    retryStatus.value = null
+    stopRevision.value++
     stopRequested.value = true
     isRunning.value = false
     clearQueue()
@@ -910,6 +924,7 @@ export const useAIStore = defineStore('ai', () => {
     clearMessages,
     mode,
     isRunning,
+    activeRequestId, retryStatus, failedRequest, clearFailedRequest, stopRevision,
     status,
     thinkingText,
     thinkingExpanded,
@@ -954,6 +969,9 @@ export const useAIStore = defineStore('ai', () => {
     enqueueMessage,
     removeQueuedMessage,
     clearQueue,
-    doSave
+    doSave,
+    // Exposed for tests and for callers that must persist synchronously
+    // (app close / session switch); the debounced path is the normal one.
+    flushSave
   }
 })

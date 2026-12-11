@@ -152,25 +152,39 @@
       @text="onMobileText"
       @special="onMobileSpecial"
     />
+    <CredentialPrompt
+      :visible="credentials.prompt.visible"
+      :title="t('credential.title')"
+      :subtitle="[config?.name, config?.host].filter(Boolean).join(' · ')"
+      :fields="['user', 'password']"
+      :required-fields="['user', 'password']"
+      :initial-user="credentials.prompt.user"
+      :initial-password="credentials.prompt.password"
+      :allow-save="credentials.prompt.allowSave"
+      :busy="credentials.prompt.busy"
+      @resolve="onCredentialResolve"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { lucideSize } from '../utils/lucideSize'
 import { ref, computed, watch, onMounted, onBeforeUnmount, onActivated, onDeactivated, nextTick } from 'vue'
+import { lucideSize } from '../utils/lucideSize'
 import { Loader } from '@lucide/vue'
 import RemoteDesktopToolbar from './RemoteDesktopToolbar.vue'
 import RemoteDesktopKeysMenu from './RemoteDesktopKeysMenu.vue'
 import RemoteMobileControls from './RemoteMobileControls.vue'
+import CredentialPrompt from './CredentialPrompt.vue'
+import type { CredentialResult } from './CredentialPrompt.vue'
 import { useI18n } from '../i18n'
 import type { ConnectionConfig } from '../types/session'
 import { CreateSession, CloseSession, FrontendLog, ClipboardGetFiles, ClipboardReadFileChunkByID,
   ClipboardBeginFileTransfer, ClipboardWriteFileChunk, ClipboardFinishFileTransfer,
-  ClipboardAbortFileTransfer, SetRDPKeyboardCapture, ResolveConnectionSecret } from '../../bindings/github.com/ys-ll/uniterm/app'
+  ClipboardAbortFileTransfer, SetRDPKeyboardCapture } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { backendErrorText, backendErrorTextOf } from '../utils/backendError'
 import { Events } from '@wailsio/runtime'
 import { usePanelStore } from '../stores/panelStore'
-import { writeClipboard, readClipboardText, writeClipboardViaSystem } from '../composables/useClipboardWrite'
+import { writeClipboard, readClipboardText } from '../composables/useClipboardWrite'
 import { useConnectionStore } from '../stores/connectionStore'
 import { RdpClipboardSync, RdpInputQueue } from '../utils/rdpClipboard'
 import { RdpFileTransfer } from '../utils/rdpFileTransfer'
@@ -189,13 +203,11 @@ import { useRemoteDesktopPreferences } from '../composables/useRemoteDesktopPref
 import { queueRemoteKeyboardChange, isRdpPasteKey, REMOTE_KEY_COMBOS, REMOTE_KEY_SCANCODES as KEY_SCANCODES } from '../utils/remoteKeyboard'
 import type { NativeRdpKey } from '../utils/remoteKeyboard'
 import { charToScancode } from '../utils/remoteCharInput'
-import { resolveIdentityCredentials } from '../utils/identityCredentials'
-import { useIdentityStore } from '../stores/identityStore'
+import { useRdpCredentials } from '../composables/useRdpCredentials'
 
 const { t } = useI18n()
 const panelStore = usePanelStore()
 const connectionStore = useConnectionStore()
-const identityStore = useIdentityStore()
 
 const props = defineProps<{
   panelId: string
@@ -203,16 +215,13 @@ const props = defineProps<{
   sessionId: string | null
 }>()
 
-// The RDP protocol runs in the webview's WASM client, which reads the
-// credentials straight off the panel config — the backend's identity
-// materialization never reaches it. Resolve an identity reference here
-// (password-type identities only; user override per #959 semantics).
-// The store may not be loaded yet on a fresh window; refresh it lazily.
-identityStore.load()
-const identityCreds = computed(() =>
-  props.config ? resolveIdentityCredentials(props.config, identityStore.identities) : null
-)
-const effectiveUser = computed(() => identityCreds.value?.user ?? props.config?.user ?? '')
+const credentials = useRdpCredentials(() => props.config)
+const { effectiveUser, effectivePassword } = credentials
+
+async function onCredentialResolve(result: CredentialResult | null) {
+  try { await credentials.resolvePrompt(result) }
+  catch (error) { rdpLog(`credentials save failed: ${backendErrorText(error)}`) }
+}
 
 const status = ref<'connecting' | 'connected' | 'disconnected' | 'error'>('connecting')
 // Graphics/network tier. Seed from the saved connection; the status bar
@@ -419,26 +428,6 @@ function splitDomainUser(username: string, cfg: ConnectionConfig): { username: s
   return { username, domain }
 }
 
-// LoadConnections 脱敏后渲染层不再持有连接密码；IronRDP 的 CredSSP/autologon
-// 握手需要明文，按连接 ID 向后端解析（与 VNCTabContent/SPICETabContent 一致）。
-// "仅保存"后从连接列表发起的连接走的就是这条路径：panel 里的 config.password
-// 是空的，直接用它会拿空密码去 CredSSP，服务器报登录错误。
-async function resolvePassword(): Promise<string> {
-  if (!props.config) return ''
-  // 身份引用（表单里显示的就是它）优先，其次是凭据弹窗内联输入的一次性密码。
-  const identityPassword = resolveIdentityCredentials(props.config, identityStore.identities)?.password
-  if (identityPassword) return identityPassword
-  if (props.config.password) return props.config.password
-  if (!props.config.id) return ''
-  try {
-    const secret = await ResolveConnectionSecret(props.config.id) as { password?: string }
-    return secret.password || ''
-  } catch (e) {
-    rdpLog(`stored RDP password resolve failed: ${describeError(e)}`)
-    return ''
-  }
-}
-
 async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSize) {
   if (started || !props.config || !canvasEl.value) return
   if (clientGeneration === 0) activeSecurityMode = resolveSecurityMode(props.config)
@@ -447,26 +436,34 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
   const sessionID = currentSessionId.value
   const startedAt = performance.now()
   const clientLog = (message: string) => rdpLog(`elapsed=${Math.round(performance.now() - startedAt)}ms ${message}`, generation, sessionID)
-  let stage = 'wasm load'
+  let stage = 'credentials'
   status.value = 'connecting'
   errorMessage.value = ''
   framebufferSize.value = null
 
   clearConnectTimer()
-  connectTimer = setTimeout(() => {
-    if (status.value === 'connecting') {
-      clientLog(`connect timeout: stage=${stage}`)
-      errorMessage.value = t('rdp.timeout')
-      status.value = 'error'
-      teardownClient('connect timeout')
-    }
-  }, CONNECT_TIMEOUT)
-
   try {
-    // Resolve the plaintext BEFORE the handshake: the renderer only holds a
-    // redacted copy for connections opened from the saved list.
-    const password = await resolvePassword()
+    const ready = await credentials.ensure(activeSecurityMode)
     if (generation !== clientGeneration) return
+    if (!ready) {
+      clientLog('credentials canceled')
+      status.value = 'disconnected'
+      teardownClient('credentials canceled')
+      if (currentSessionId.value) {
+        try { await CloseSession(currentSessionId.value) } catch (_) {}
+      }
+      return
+    }
+    // Time spent entering credentials is not part of the network deadline.
+    stage = 'wasm load'
+    connectTimer = setTimeout(() => {
+      if (status.value === 'connecting') {
+        clientLog(`connect timeout: stage=${stage}`)
+        errorMessage.value = t('rdp.timeout')
+        status.value = 'error'
+        teardownClient('connect timeout')
+      }
+    }, CONNECT_TIMEOUT)
     clientLog(`environment: app=${import.meta.env.VITE_VERSION} userAgent=${navigator.userAgent} dpr=${displayPixelRatio.value} screen=${window.screen.width}x${window.screen.height} viewport=${Math.round(viewportSize.value.width)}x${Math.round(viewportSize.value.height)} page=${document.visibilityState}`)
     const mod = await loadWasm()
     if (generation !== clientGeneration) return
@@ -474,14 +471,14 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
     const { username, domain } = splitDomainUser(effectiveUser.value, props.config)
     const userForm = effectiveUser.value.includes('\\') ? 'domain-qualified' : effectiveUser.value.includes('@') ? 'upn' : 'bare'
     const domainSource = props.config.rdpDomain ? 'explicit' : domain ? 'username-prefix' : 'empty'
-    clientLog(`authentication config: securityMode=${activeSecurityMode} authType=${props.config.authType} credentialSource=${identityCreds.value ? 'identity' : 'connection'} userForm=${userForm} userPresent=${!!username} domainSource=${domainSource} domainPresent=${!!domain} passwordPresent=${!!password} adminSession=${!!props.config.rdpAdminSession}`)
+    clientLog(`authentication config: securityMode=${activeSecurityMode} authType=${props.config.authType} credentialSource=${credentials.credentialSource.value} userForm=${userForm} userPresent=${!!username} domainSource=${domainSource} domainPresent=${!!domain} passwordPresent=${!!effectivePassword.value} adminSession=${!!props.config.rdpAdminSession}`)
     const size = desktopSizeOverride ?? resolveDesktopSize()
     lastResizeRequest = desktopSizeOverride ?? null
     lastScaleRequest = null
     scaleSyncAttempts = 0
     displayControlUsable = null
     clearScaleSync()
-    rdpLog(`client start: tier=${activeQuality.value} res=${activeResolution.value} zoom=${zoom.value} size=${size.width}x${size.height} dpi=${localScalePercent()}% credssp=${activeSecurityMode !== 'tls' && activeSecurityMode !== 'unencrypted'} securityMode=${activeSecurityMode} displayControl=${isAdaptive()} gen=${generation}`)
+    rdpLog(`client start: tier=${activeQuality.value} res=${activeResolution.value} zoom=${zoom.value} size=${size.width}x${size.height} dpi=${localScalePercent()}% credssp=${activeSecurityMode !== 'tls' && activeSecurityMode !== 'unencrypted'} securityMode=${activeSecurityMode} gen=${generation}`)
 
     // proxyUrl: ws://127.0.0.1:<port>/<token> on desktop, or the same-origin
     // path /api/web/session-proxy/<token> in server mode — the token doubles
@@ -491,7 +488,7 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
 
     const builder = new mod.SessionBuilder()
       .username(username)
-      .password(password)
+      .password(effectivePassword.value)
       .destination(props.config.host)
       .proxyAddress(wsUrl)
       .authToken(authToken)
@@ -506,7 +503,7 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
     builder.extension(new mod.Extension('enable_standard_rdp_security', activeSecurityMode === 'unencrypted'))
     // Auto-logon with the saved credentials (mstsc saved-creds equivalent) —
     // requires the autologon extension patch in the WASM build.
-    builder.extension(new mod.Extension('autologon', !!password))
+    builder.extension(new mod.Extension('autologon', !!effectivePassword.value))
     // Low-bandwidth tiers negotiate a smaller connection_type and strip
     // server-side graphics features (wallpaper, theming, animations). The
     // selected tier is always sent, including the default `balanced`: the
@@ -517,9 +514,11 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
     }
     sessionQuality.value = activeQuality.value
     sessionResolution.value = activeResolution.value
-    // Servers with Display Control resize in place; older servers use the
-    // reconnect fallback when the canvas does not reach the requested size.
-    if (isAdaptive()) builder.extension(new mod.Extension('display_control', true))
+    // The Display Control channel carries adaptive resizes and the desktop
+    // scale (DPI) sync for every resolution mode; servers without it just
+    // drop the scale-only updates (bounded retries below), and the adaptive
+    // fallback keeps its own probe.
+    builder.extension(new mod.Extension('display_control', true))
     builder.setCursorStyleCallback(onCursorStyle)
     builder.setCursorStyleCallbackContext(null)
     builder.remoteClipboardChangedCallback((data: any) => {
@@ -597,13 +596,6 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
         }
       }),
       writeText: writeClipboard,
-      // The remote text is what the OS clipboard must end up holding; verify it
-      // and fall back to the Go writer when the renderer write landed something
-      // else (the two paths can disagree, and only the system clipboard is what
-      // local applications paste from).
-      readText: readClipboardText,
-      rewriteText: writeClipboardViaSystem,
-      log: message => rdpLog(`clipboard: ${message}`),
     })
     fileTransfer = new RdpFileTransfer({
       invoke: (name, value) => connectedSession.invokeExtension(new mod.Extension(name, value)),
@@ -657,6 +649,7 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
     clearConnectTimer()
     const detail = describeError(e)
     clientLog(`connect failed: stage=${stage} ${detail}`)
+    if (/STATUS_LOGON_FAILURE|STATUS_WRONG_PASSWORD|0xc000006d|0xc000006a/i.test(detail)) credentials.authenticationFailed()
     if (retryWithSecurityFallback(detail)) return
     errorMessage.value = detail
     status.value = 'error'
@@ -684,6 +677,7 @@ function runEnded(reason: string, isError = false) {
 }
 
 function teardownClient(reason: string) {
+  credentials.cancel()
   if (started || session) rdpLog(`client teardown: reason=${reason} status=${status.value}`)
   canvasDiagnostics?.dispose()
   canvasDiagnostics = null
@@ -815,13 +809,7 @@ function onRemoteClipboard(clipboardData: any) {
       if (item.mimeType() === 'text/plain') {
         const value = item.value()
         if (typeof value === 'string') {
-          // A file copy also advertises the file names as text. The file list is
-          // the richer payload: writing the name text here would cancel the
-          // in-flight download and leave the local clipboard with a bare name.
-          if (fileTransfer?.isDownloading()) {
-            rdpLog('clipboard: remote text ignored, remote file copy in progress')
-            break
-          }
+          fileTransfer?.cancelDownload()
           clipboardSync?.receiveText(value).catch(error => rdpLog(`remote clipboard write failed: ${describeError(error)}`))
         }
         break
@@ -1054,7 +1042,6 @@ function onMouseMove(e: MouseEvent) {
   } catch (_) {}
 }
 
-
 // ── Mobile touch / soft keyboard input (issue #1425) ──
 
 function onMobileTap(x: number, y: number) {
@@ -1153,7 +1140,6 @@ function onWheel(e: WheelEvent) {
   if (!pos) return
   e.preventDefault()
   try {
-    const clamp = (v: number) => Math.max(-1000, Math.min(1000, Math.round(v)))
     const tx = new wasmModule.InputTransaction()
     tx.addEvent(wasmModule.DeviceEvent.mouseMove(pos.x, pos.y))
     const rotationUnit = rotationUnitFromEvent(e)
@@ -1161,10 +1147,10 @@ function onWheel(e: WheelEvent) {
     // RDP wire format expects positive values for wheel-up (away from user),
     // so negate to match; same as IronRDP's reference frontend.
     if (e.deltaY !== 0) {
-      tx.addEvent(wasmModule.DeviceEvent.wheelRotations(true, clamp(-e.deltaY), rotationUnit))
+      tx.addEvent(wasmModule.DeviceEvent.wheelRotations(true, Math.max(-1000, Math.min(1000, -Math.round(e.deltaY))), rotationUnit))
     }
     if (e.deltaX !== 0) {
-      tx.addEvent(wasmModule.DeviceEvent.wheelRotations(false, clamp(-e.deltaX), rotationUnit))
+      tx.addEvent(wasmModule.DeviceEvent.wheelRotations(false, Math.max(-1000, Math.min(1000, -Math.round(e.deltaX))), rotationUnit))
     }
     session.applyInputs(tx)
   } catch (_) {}
@@ -1261,6 +1247,9 @@ function stopClipboardPoll() {
 // rdpFixedWidth -2: the desktop follows the tab's size. The Display Control
 // channel asks the server to resize its framebuffer; until it takes effect
 // the bitmap is CSS-scaled. Debounced so drag-resizing fires once at rest.
+// The same channel also carries the desktop scale (DPI) sync, which applies
+// to every resolution mode — fixed and fullscreen get a scale-only update
+// that leaves their negotiated size untouched.
 
 let resizeDebounce: ReturnType<typeof setTimeout> | null = null
 let resizeProbeTimer: ReturnType<typeof setTimeout> | null = null
@@ -1332,9 +1321,10 @@ function scheduleScaleSync(scale: number) {
   scaleSyncTimer = setTimeout(() => {
     scaleSyncTimer = null
     if (!session || status.value !== 'connected' || reconnecting) return
-    if (!isAdaptive() || lastScaleRequest !== scale) return
-    if (displayControlUsable === false) return
-    const target = adaptiveDesktopSize()
+    if (lastScaleRequest !== scale || displayControlUsable === false) return
+    // Adaptive rides the scale on the pending viewport target; fixed and
+    // fullscreen keep the current desktop size so the layout is scale-only.
+    const target = isAdaptive() ? adaptiveDesktopSize() : currentDesktopSize()
     if (!target) return
     try {
       rdpLog(`dpi scale retry: target=${target.width}x${target.height} scale=${scale}% attempt=${scaleSyncAttempts}`)
@@ -1342,6 +1332,32 @@ function scheduleScaleSync(scale: number) {
     } catch (error) { rdpLog(`dpi scale retry failed: ${describeError(error)}`) }
     scheduleScaleSync(scale)
   }, SCALE_SYNC_RETRY_MS)
+}
+
+// Fixed resolutions and fullscreen cannot follow the viewport, but the
+// desktop scale (DPI) still syncs: a Monitor Layout PDU carrying the current
+// size unchanged plus the local scale percent makes the remote render its UI
+// at the same physical size as local apps while the resolution stays put.
+// Like the adaptive scale-only send, the request races the Display Control
+// channel's post-connect readiness and a dropped PDU has no observable
+// feedback, so the retries in scheduleScaleSync cover readiness; once the
+// server has applied the scale the redundant sends are no-ops.
+function requestScaleSync() {
+  if (!session || status.value !== 'connected' || reconnecting) return
+  const size = currentDesktopSize()
+  if (!size) return
+  const scale = localScalePercent()
+  if (lastScaleRequest === scale) return
+  lastScaleRequest = scale
+  scaleSyncAttempts = 0
+  try {
+    rdpLog(`dpi scale update: size=${size.width}x${size.height} scale=${scale}%`)
+    session.resize(size.width, size.height, scale)
+  } catch (e) {
+    rdpLog(`dpi scale update failed: ${describeError(e)}`)
+    return
+  }
+  scheduleScaleSync(scale)
 }
 
 function onPixelRatioChange() {
@@ -1396,7 +1412,11 @@ async function reconnectWithSize(width: number, height: number) {
 
 function requestAdaptiveResize() {
   if (!session || status.value !== 'connected' || reconnecting) return
-  if (!isAdaptive()) return
+  if (!isAdaptive()) {
+    // Fixed/fullscreen: no viewport-driven resize, but the DPI still syncs.
+    requestScaleSync()
+    return
+  }
   // The soft keyboard squeezes the viewport via the IME inset padding; do not
   // resize (or reconnect) the remote desktop for that transient size. The
   // ResizeObserver fires again with the restored size once it closes.
@@ -1603,6 +1623,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   clearConnectTimer()
   teardownClient('component unmounted')
+  credentials.dispose()
   // CloseSession is handled by TabBar/App on tab close; unmount only tears
   // the WASM client down.
 })

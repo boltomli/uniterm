@@ -1,3 +1,11 @@
+// rsa1024min=0 re-enables RSA keys below 1024 bits in crypto/rsa. Old network
+// devices (e.g. switches) ship 768-bit RSA host keys and cannot
+// generate larger ones; without this the SSH handshake dies inside
+// x/crypto/ssh's host-key signature verification, before the host key
+// callback, so no connection-level setting can work around it.
+//
+//go:debug rsa1024min=0
+
 package main
 
 import (
@@ -8,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+
 	"strings"
 	"sync"
 	"time"
@@ -15,11 +24,11 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
-	"github.com/ys-ll/uniterm/backend/filedrop"
 	"github.com/ys-ll/uniterm/backend/log"
 	"github.com/ys-ll/uniterm/backend/packetcap"
 	"github.com/ys-ll/uniterm/backend/session"
 	"github.com/ys-ll/uniterm/backend/store"
+	"github.com/ys-ll/uniterm/backend/webproxy"
 )
 
 var Version = "dev"
@@ -64,6 +73,22 @@ func webview2DataPath() string {
 		return filepath.Join(os.TempDir(), "uniTerm-"+name)
 	}
 	return filepath.Join(local, "uniTerm", name)
+}
+
+// clearWebview2HSTS deletes the WebView2 profile's persisted HSTS entries.
+// A proxied appliance (e.g. a BMC) once served Strict-Transport-Security on
+// the loopback origin; Chromium stored it for 127.0.0.1 and then upgraded
+// every later http://127.0.0.1:<port> navigation to https, which our
+// plain-HTTP proxy listener cannot answer — every embedded-browser tab ended
+// in ERR_SSL_PROTOCOL_ERROR. The proxy no longer forwards the header, but an
+// entry already stored lives on for its max-age (a year), so the stale
+// TransportSecurity file is removed once per startup. Must run BEFORE the
+// WebView2 environment initializes (the file is locked afterwards).
+func clearWebview2HSTS() {
+	p := filepath.Join(webview2DataPath(), "EBWebView", "Default", "Network", "TransportSecurity")
+	if err := os.Remove(p); err == nil {
+		log.Writef("[webproxy] cleared stale WebView2 HSTS state: %s", p)
+	}
 }
 
 // sweepLegacyWebview2Dirs removes per-PID WebView2 Temp dirs
@@ -259,12 +284,22 @@ func main() {
 	}
 	defer log.Close()
 
+	// Prepare the embedded-browser proxy's loopback TLS certificate before the
+	// WebView2 environment is created: its SPKI hash goes into the browser
+	// args below, and only that certificate is exempt from certificate errors
+	// (see backend/webproxy for why https is served on the loopback at all).
+	webproxy.InitTLS()
+
 	// Fixed folder (not per-PID): the single-instance lock guarantees only one
 	// GUI process owns the WebView2 user-data folder; dev and release builds
 	// each get their own folder so they can still run side by side. See
 	// webview2DataPath above.
 	webviewDataPath := webview2DataPath()
 	os.MkdirAll(webviewDataPath, 0700)
+	// Before the WebView2 environment starts: stale HSTS entries for the
+	// loopback origin would keep upgrading navigations to https (see
+	// clearWebview2HSTS).
+	clearWebview2HSTS()
 
 	app := NewApp(webviewDataPath)
 	app.applyLaunchOptions(parseLaunchArgs(os.Args[1:]))
@@ -371,40 +406,23 @@ func main() {
 	// runs after startup) can capture it.
 	var window *application.WebviewWindow
 
-	assetHandler := indexNoCache(resolvedTheme, application.AssetFileServerFS(assets))
-	cleanupFileDrops := func() {}
-	if runtime.GOOS == "windows" && !serverMode {
-		// Each drop gets its own directory, preserving archive entry names.
-		// Keep staged sources for asynchronous transfers/retries until exit.
-		dropRoot, err := os.MkdirTemp("", "uniterm-file-drops-")
-		if err != nil {
-			log.Writef("file drop staging unavailable: %v", err)
-		} else {
-			cleanupFileDrops = func() { _ = os.RemoveAll(dropRoot) }
-			assetHandler = filedrop.Handler(dropRoot, assetHandler)
-		}
-	}
-
 	w3app := application.New(application.Options{
 		Name:   "uniTerm",
 		Server: BuildServerOptions(), // empty unless built with -tags server
 		Assets: application.AssetOptions{
-			Handler: assetHandler,
+			Handler: indexNoCache(resolvedTheme, application.AssetFileServerFS(assets)),
 			// F-09b: production CSP + nosniff on every asset (dev server
 			// untouched — vite serves wails3 dev), and index.html served
 			// with no-store so a rebuilt bundle is not shadowed by a cached
 			// document. CSP wraps the outside so headers land before the
-			// theme-injecting index handler writes the document. assetHandler
+			// theme-injecting index handler writes the document. indexNoCache
 			// already applies the no-cache index wrapper, so the middleware
 			// only adds the production CSP on top.
 			Middleware: func(next http.Handler) http.Handler {
 				return cspMiddleware(next)
 			},
 		},
-		OnShutdown: func() {
-			app.shutdown()
-			cleanupFileDrops()
-		},
+		OnShutdown: app.shutdown,
 		// AppKit's terminate: exits the process without returning from Run().
 		// PostShutdown runs after store cleanup and single-instance lock release.
 		PostShutdown: func() {
@@ -430,6 +448,17 @@ func main() {
 		Windows: application.WindowsOptions{
 			WebviewUserDataPath: webviewDataPath,
 			DisabledFeatures:    windowsDisabledFeatures(),
+			// Accept the embedded-browser proxy's self-signed loopback
+			// certificate only (SPKI pin, not a blanket ignore): appliance
+			// frontends hardcode https://127.0.0.1:<port> API URLs, and the
+			// proxy serves TLS on the same loopback port for exactly that
+			// certificate (backend/webproxy).
+			AdditionalBrowserArgs: func() []string {
+				if spki := webproxy.TLSSPKIBase64(); spki != "" {
+					return []string{"--ignore-certificate-errors-spki-list=" + spki}
+				}
+				return nil
+			}(),
 		},
 		// Fixed program name so the window's X11 WM_CLASS stays "uniterm" —
 		// the StartupWMClass in the .desktop file matches it under X11/XWayland.

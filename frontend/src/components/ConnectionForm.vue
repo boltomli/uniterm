@@ -55,7 +55,7 @@
                 @click="onToggleSqlExpanded"
               >
                 <component :is="sqlTypesExpanded ? ChevronUp : ChevronDown" :size="lucideSize('1.125rem')" />
-                <span>{{ sqlTypesExpanded ? t('conn.fewerDbTypes') : t('conn.moreDbTypes') }}</span>
+                <span>{{ sqlTypesExpanded ? t('conn.fewerDbTypes') : t('common.more') }}</span>
               </button>
             </div>
             <!-- Same key/value structure and styling as the form items below;
@@ -138,10 +138,10 @@
                 <el-input v-model="form.redisMasterName" placeholder="mymaster" />
               </el-form-item>
             </template>
-            <el-form-item :label="form.type === 's3' ? 'Endpoint' : form.type === 'webdav' ? 'URL' : t('conn.host')" required v-if="!isSqliteDb && form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'k8s' && form.type !== 'container' && !isRedisSentinel">
+            <el-form-item :label="form.type === 's3' ? 'Endpoint' : form.type === 'webdav' || form.type === 'web' ? 'URL' : t('conn.host')" :required="form.type !== 'web'" v-if="!isSqliteDb && form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'k8s' && form.type !== 'container' && !isRedisSentinel">
               <div class="host-port-row">
-                <el-input ref="hostInputRef" v-model="form.host" class="host-input" :placeholder="form.type === 's3' ? 'e.g. https://s3.amazonaws.com' : form.type === 'webdav' ? 'https://dav.example.com/dav/' : t('conn.hostPlaceholder')" />
-                <template v-if="form.type !== 's3' && form.type !== 'webdav'">
+                <el-input ref="hostInputRef" v-model="form.host" class="host-input" :class="{ 'host-input-full': form.type === 's3' || form.type === 'webdav' || form.type === 'web' }" :placeholder="form.type === 's3' ? 'e.g. https://s3.amazonaws.com' : form.type === 'webdav' ? 'https://dav.example.com/dav/' : form.type === 'web' ? t('conn.webUrlPlaceholder') : t('conn.hostPlaceholder')" />
+                <template v-if="form.type !== 's3' && form.type !== 'webdav' && form.type !== 'web'">
                   <span class="host-port-sep">:</span>
                   <el-input-number v-model="form.port" :min="0" :max="65535" class="port-input" controls-position="right" :disabled="isSqlNamedInstance" />
                 </template>
@@ -149,6 +149,7 @@
               <!-- SQL Server named instance (DB-25): the port is resolved by
                    SQL Browser — an explicit port would bypass it. -->
               <div v-if="isSqlNamedInstance" class="port-hint">{{ t('db.namedInstancePortHint') }}</div>
+              <div v-if="form.type === 'web'" class="field-hint">{{ t('conn.webUrlHint') }}</div>
             </el-form-item>
             <el-form-item v-if="isSqliteDb" :label="t('db.sqlitePath')" required>
               <div class="host-port-row">
@@ -180,10 +181,10 @@
                 </el-button>
               </div>
             </el-form-item>
-            <el-form-item v-if="(form.authType !== 'identity' || showsIdentityUserField) && form.type !== 'vnc' && form.type !== 'spice' && !(form.type === 'database' && form.dbType === 'rqlite') && !isSqliteDb && form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'tcp' && form.type !== 'k8s' && form.type !== 'container' && !isEsApiKey" :label="form.authType === 'identity' ? t('conn.identityUserOverride') : (form.type === 's3' ? 'Access Key' : t('conn.user'))">
-              <el-input v-model="form.user" :placeholder="form.authType === 'identity' ? t('conn.identityUserOverrideHint') : (form.type === 's3' ? 'Access Key ID' : t('conn.userPlaceholder'))" />
+            <el-form-item v-if="(form.authType !== 'identity' || showsIdentityUserField) && form.type !== 'spice' && !(form.type === 'database' && form.dbType === 'rqlite') && !isSqliteDb && form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'tcp' && form.type !== 'k8s' && form.type !== 'container' && form.type !== 'web' && !isEsApiKey" :label="form.authType === 'identity' ? t('conn.identityUserOverride') : (form.type === 's3' ? 'Access Key' : t('conn.user'))">
+              <el-input v-model="form.user" :placeholder="form.authType === 'identity' ? t('conn.identityUserOverrideHint') : (form.type === 's3' ? 'Access Key ID' : (form.type === 'vnc' ? t('conn.vncUserPlaceholder') : t('conn.userPlaceholder')))" />
             </el-form-item>
-            <el-form-item v-if="form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'tcp' && form.type !== 'k8s' && form.type !== 'container' && form.authType !== 'identity' && ((form.authType === 'password') || form.type === 'vnc' || form.type === 'spice' || form.type === 'database' || form.type === 'telnet' || form.type === 'ftp' || form.type === 'smb' || form.type === 'webdav' || form.type === 's3' || isElasticsearch) && !(form.type === 'database' && form.dbType === 'rqlite') && !isSqliteDb" :label="form.type === 's3' ? 'Secret Key' : (isEsApiKey ? t('conn.esApiKey') : t('conn.password'))">
+            <el-form-item v-if="form.type !== 'local' && form.type !== 'wsl' && form.type !== 'local-file' && form.type !== 'wsl-file' && form.type !== 'serial' && form.type !== 'tcp' && form.type !== 'k8s' && form.type !== 'container' && form.type !== 'web' && form.authType !== 'identity' && ((form.authType === 'password') || form.type === 'vnc' || form.type === 'spice' || form.type === 'database' || form.type === 'telnet' || form.type === 'ftp' || form.type === 'smb' || form.type === 'webdav' || form.type === 's3' || isElasticsearch) && !(form.type === 'database' && form.dbType === 'rqlite') && !isSqliteDb" :label="form.type === 's3' ? 'Secret Key' : (isEsApiKey ? t('conn.esApiKey') : t('conn.password'))">
               <el-input v-model="form.password" type="password" show-password :key="passwordInputKey" :placeholder="form.type === 's3' ? 'Secret Access Key' : (isEsApiKey ? t('conn.esApiKeyPlaceholder') : savedSecretPlaceholder)" />
             </el-form-item>
             <el-form-item v-if="form.authType === 'kerberos' && !isMobilePlatform() && !webServerMode" :label="t('conn.kerberos')">
@@ -456,6 +457,12 @@
                 <div class="field-hint">{{ t('conn.containerLocalHint') }}</div>
               </el-form-item>
             </template>
+            <template v-if="form.type === 'web'">
+              <el-form-item :label="t('conn.webInsecureTls')">
+                <el-switch v-model="form.webInsecureTls" />
+                <span class="field-hint hint-after-switch">{{ t('conn.webInsecureTlsHint') }}</span>
+              </el-form-item>
+            </template>
             <template v-if="form.type === 'x11-desktop'">
               <el-form-item :label="t('conn.x11DesktopDE')" required>
                 <el-select v-model="form.x11DesktopDesktopType">
@@ -498,7 +505,6 @@
                   @click="form.color = opt.key"
                 ><Check v-if="form.color === opt.key" :size="14" /></button>
               </div>
-              <div class="field-hint">{{ t('conn.tabColorHint') }}</div>
             </el-form-item>
             <div v-if="showAdvancedToggle" class="advanced-toggle" @click="showAdvanced = !showAdvanced">
               <el-icon class="advanced-arrow" :class="{ expanded: showAdvanced }"><ChevronRight :size="lucideSize('0.875rem')" /></el-icon>
@@ -859,7 +865,7 @@
       </div>
     </div>
     <template #footer>
-      <el-button @click="visible = false">{{ t('conn.cancel') }}</el-button>
+      <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
       <el-button
         v-if="canTest"
         :loading="testStatus === 'checking'"
@@ -868,10 +874,10 @@
         class="test-status-btn"
         @click="onTest"
       >
-        {{ t('conn.testConnection') }}
+        {{ t('conn.test') }}
       </el-button>
-      <el-button v-if="!isEdit && form.type !== 'container'" @click="onConnectOnly">{{ t('conn.connectOnly') }}</el-button>
-      <el-button @click="onSave">{{ t('conn.saveOnly') }}</el-button>
+      <el-button v-if="!isEdit && form.type !== 'container'" @click="onConnectOnly">{{ t('conn.connect') }}</el-button>
+      <el-button @click="onSave">{{ t('common.save') }}</el-button>
       <el-button type="primary" @click="onConnect">{{ t('conn.saveConnect') }}</el-button>
     </template>
   </el-dialog>
@@ -899,8 +905,8 @@
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="showNewGroupDialog = false">{{ t('conn.cancel') }}</el-button>
-      <el-button type="primary" @click="confirmNewGroup">{{ t('conn.save') }}</el-button>
+      <el-button @click="showNewGroupDialog = false">{{ t('common.cancel') }}</el-button>
+      <el-button type="primary" @click="confirmNewGroup">{{ t('common.save') }}</el-button>
     </template>
   </el-dialog>
 
@@ -1013,6 +1019,9 @@ const allSubTypes = computed((): Record<string, SubTypeInfo[]> => {
     // Serial hardware and a local X server remain desktop-only; in a browser
     // deployment they would touch the worker's hardware/display instead.
     if ((isMobilePlatform() || webServerMode.value) && (info.type === 'serial' || info.type === 'x11-desktop')) continue
+    // Embedded browser tabs need the app's own loopback proxy, which does not
+    // exist in a browser deployment (the backend runs on the server host).
+    if (webServerMode.value && info.type === 'web') continue
     groups[info.category].push({
       type: info.type,
       dbType: info.dbType,
@@ -1421,6 +1430,9 @@ const form = reactive<ConnectionConfig>({
   sshKeepAliveInterval: 0,
   ftpEncryption: 'none',
   ftpSkipVerify: false,
+  // Web connections target appliances with self-signed certificates in the
+  // overwhelmingly common case, so skip-verify defaults to on.
+  webInsecureTls: true,
   vncShared: true,
   desktopPreferences: undefined,
   desktopView: undefined,
@@ -1484,11 +1496,11 @@ const hasFileStartPaths = computed(() =>
 
 // Identity (密钥库) auth extends beyond the SSH family (issues #1389/#1440):
 // every protocol that authenticates with a username+password pair can
-// reference a password-type identity. VNC/SPICE are password-only protocols
-// (no username concept), so they hide the user-override field. SQLite/rqlite
+// reference a password-type identity. VNC can use a username for macOS account
+// login; SPICE hides the user-override field. SQLite/rqlite
 // carry no credentials at all. Key-type identities only make sense for the
 // SSH family — the identity select filters to password entries elsewhere.
-const IDENTITY_USERLESS_TYPES = ['vnc', 'spice']
+const IDENTITY_USERLESS_TYPES = ['spice']
 const IDENTITY_EXTRA_TYPES = ['rdp', 'telnet', 'ftp', 'smb', 'webdav', 's3', 'vnc', 'spice', 'redis', 'mongodb', 'elasticsearch', 'opensearch']
 const supportsIdentityAuth = computed(() => {
   if (isSSHAlgoType.value) return true
@@ -1786,6 +1798,11 @@ watch(() => form.type, (newType) => {
   if (isEdit.value) return
   const port = defaultPortFor(newType)
   if (port !== undefined) form.port = port
+  // Switching to a web connection defaults skip-TLS-verify on (self-signed
+  // appliance certificates); other types don't carry the flag.
+  if (newType === 'web') {
+    form.webInsecureTls = true
+  }
   if (isElasticsearch.value) {
     // ES shares the common `authType` field; default to 'password' unless an API key was already chosen.
     form.authType = form.authType === 'apikey' ? 'apikey' : 'password'
@@ -2232,11 +2249,20 @@ function normalizeForm(): ConnectionConfig {
     normalized.moshPort = ''
     normalized.moshLang = ''
   }
+  // Web (embedded browser) fields only apply to the 'web' type; clear them
+  // when the connection is switched to another type so stale values never
+  // persist (same semantics as the mosh cleanup above). The URL itself lives
+  // in the shared host field and is optional: a connection without one opens
+  // a blank tab with a manual address bar. Egress reuses the shared SSH
+  // tunnel field (tunnelSSHConnId).
+  if (normalized.type !== 'web') {
+    normalized.webInsecureTls = false
+  }
   const redisSentinel = normalized.type === 'redis' && normalized.redisMode === 'sentinel'
   if (redisSentinel) {
     if (!normalized.redisSentinels?.trim()) throw new Error(t('conn.redisSentinelsRequired'))
     if (!normalized.redisMasterName?.trim()) throw new Error(t('conn.redisMasterNameRequired'))
-  } else if (normalized.type !== 'local' && normalized.type !== 'wsl' && normalized.type !== 'local-file' && normalized.type !== 'wsl-file' && normalized.type !== 'serial' && normalized.type !== 'k8s' && normalized.type !== 'container' && !isSqliteDb.value && !normalized.host.trim()) {
+  } else if (normalized.type !== 'local' && normalized.type !== 'wsl' && normalized.type !== 'local-file' && normalized.type !== 'wsl-file' && normalized.type !== 'serial' && normalized.type !== 'k8s' && normalized.type !== 'container' && normalized.type !== 'web' && !isSqliteDb.value && !normalized.host.trim()) {
     throw new Error(t('conn.hostRequired'))
   }
   if (isSqliteDb.value && !normalized.host.trim()) {
@@ -2263,10 +2289,22 @@ function normalizeForm(): ConnectionConfig {
         : normalized.type === 'local-file' ? t('conn.localFiles')
         : normalized.type === 'wsl-file' ? (getShellLabel(normalized.shellPath ?? '') || 'WSL Files')
         : redisSentinel ? (normalized.redisMasterName?.trim() || 'redis')
+        : normalized.type === 'web' ? webNameFromUrl(normalized.host || '') || t('conn.web')
         : normalized.host.trim()
     )
   }
   return normalized
+}
+
+// Fallback display name for a web connection: the URL's hostname (or the
+// whole URL when parsing fails).
+function webNameFromUrl(raw: string): string {
+  try {
+    const u = new URL(raw.includes('://') ? raw : `https://${raw}`)
+    return u.hostname || raw
+  } catch {
+    return raw || 'Web'
+  }
 }
 
 function cloneExpectSteps(steps: PostLoginExpectStep[]): PostLoginExpectStep[] {
@@ -2692,6 +2730,11 @@ function onConnect() {
 
 .host-input {
   width: calc(100% - 9.375rem) !important;
+}
+
+/* No port spinner next to it (s3 / webdav / web): take the full row. */
+.host-input-full {
+  width: 100% !important;
 }
 
 .host-port-sep {

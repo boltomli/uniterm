@@ -17,6 +17,9 @@ import { loadRemoteMCPTools, toAgentToolEntry, callRemoteMCPTool, isRemoteMCPToo
 import { GetSkillFile, ListSkillFiles } from '../../bindings/github.com/ys-ll/uniterm/app'
 import type { AIAttachment, AIMessage } from '../types/ai'
 import { Events } from '@wailsio/runtime'
+import { watch } from 'vue'
+import { normalizeAIRetryCount, normalizeAIRetryInterval } from '../types/settings'
+import { CancelAIRequest } from '../../bindings/github.com/ys-ll/uniterm/app'
 import {
   InputValidationError,
   validateRequiredString,
@@ -989,6 +992,33 @@ function buildSkillIndex(): string {
   return `\n\nAVAILABLE SKILLS (when one matches the task, call the use_skill tool with its name to load its full instructions before acting; do NOT duplicate an existing one with save_skill):\n${lines}`
 }
 
+export async function compactConversation(): Promise<'compacted' | 'noop' | 'failed' | 'busy'> {
+  const store = useAIStore()
+  if (store.isRunning || store.pendingCommand || store.pendingQuestion) return 'busy'
+  store.clearFailedRequest()
+  const generation = ++activeGeneration
+  const sessionId = store.currentSessionId
+  const revision = store.contextRevision
+  const isCurrent = () => generation === activeGeneration && store.currentSessionId === sessionId && store.contextRevision === revision
+  const prior = store.contextSummary
+  store.resetStop()
+  store.isRunning = true
+  store.status = 'compacting'
+  store.contextStats = null
+  try {
+    const configuration = captureChatConfiguration()
+    const remoteTools = await loadRemoteMCPTools()
+    const result = await prepareAgentContext(buildSystemPrompt(), [...AVAILABLE_TOOLS, ...remoteTools.map(toAgentToolEntry)],
+      false, isCurrent, configuration?.model, true)
+    return result.failed ? 'failed' : store.contextSummary !== prior ? 'compacted' : 'noop'
+  } finally {
+    if (generation === activeGeneration) {
+      store.isRunning = false
+      store.status = 'thinking'
+    }
+  }
+}
+
 /**
  * Run one user turn (plus the autonomous tool loop that follows it).
  *
@@ -996,7 +1026,14 @@ function buildSkillIndex(): string {
  * They are validated by the caller (services/attachments.ts) and forwarded to
  * the model unchanged — uniTerm does not interpret them itself.
  */
-export async function runAgent(userInput: string, skillName?: string, skillBody?: string, commandBody?: string, attachments?: AIAttachment[]) {
+export async function runAgent(userInput: string, skillName?: string, skillBody?: string, commandBody?: string, attachments?: AIAttachment[], resume?: {
+  configuration: ReturnType<typeof captureChatConfiguration>
+  system: string
+  messages: Array<Record<string, unknown>>
+  remoteTools: Awaited<ReturnType<typeof loadRemoteMCPTools>>
+  retry: { count: number; intervalSeconds: number }
+  turnCount: number
+}) {
   const store = useAIStore()
 
   if (!hasActiveSession()) {
@@ -1004,8 +1041,14 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
     return
   }
 
+  store.clearFailedRequest()
+  const sessionId = store.currentSessionId
+  const revision = store.contextRevision
+  const stoppedAt = store.stopRevision
   // A menu change applies to the next run, never halfway through a tool loop.
-  const configuration = captureChatConfiguration()
+  const configuration = resume?.configuration || captureChatConfiguration()
+  const preferences = useSettingsStore().settings.ai
+  const retry = resume?.retry || { count: normalizeAIRetryCount(preferences.retryCount), intervalSeconds: normalizeAIRetryInterval(preferences.retryIntervalSeconds) }
 
   // Auto-reject any pending command/question from previous turn
   if (userInput && store.pendingCommand) {
@@ -1092,20 +1135,33 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
 
   // Track whether streaming already delivered text, to skip onChunk duplication
   let streamedText = ''
+  let requestId = ''
 
   // Register stream event listener (fires from Go backend SSE events)
   const cleanupTokenListener = registerTokenListener((data: any) => {
-    if (store.stopRequested) return
+    if (!isCurrent() || store.stopRequested || data?.requestId !== requestId) return
     if (activeAssistantMsg && data.text) {
       if (turnThinkingStart && activeAssistantMsg.thinking && !activeAssistantMsg.thinkingDurationMs) {
         finalizeThinkingDuration(activeAssistantMsg)
       }
       activeAssistantMsg.content += data.text
       streamedText += data.text
+      store.retryStatus = null
       store.status = 'outputting'
     }
   })
   const runGeneration = activeGeneration
+  const isCurrent = () => runGeneration === activeGeneration && store.currentSessionId === sessionId
+    && store.contextRevision === revision && store.stopRevision === stoppedAt
+  const unwatchRun = watch(() => [store.currentSessionId, store.contextRevision, store.stopRevision], () => {
+    if (isCurrent()) return
+    if (requestId) CancelAIRequest(requestId).catch(() => {})
+    if (runGeneration === activeGeneration) {
+      store.clearFailedRequest()
+      store.isRunning = false
+      store.retryStatus = null
+    }
+  }, { flush: 'sync' })
 
   // Reasoning/thinking deltas (ai:thinking). Streamed into the store's live
   // buffer (clickable "Thinking..." box) and appended to the current assistant
@@ -1114,10 +1170,12 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
   // record its total duration.
   let turnThinkingStart = 0
   const unsubThinking = Events.On('ai:thinking', (ev) => {
-    if (store.stopRequested) return
     const data: any = ev.data
-    const text = typeof data === 'string' ? data : (data?.text ?? '')
+    if (!isCurrent() || store.stopRequested || data?.requestId !== requestId) return
+    const text = data.text ?? ''
     if (!text) return
+    store.retryStatus = null
+    store.status = 'thinking'
     if (!turnThinkingStart) {
       turnThinkingStart = Date.now()
       store.thinkingStartedAt = turnThinkingStart
@@ -1139,20 +1197,25 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
   function cleanupStreamListeners() {
     cleanupTokenListener()
     unsubThinking?.()
-    if (runGeneration === activeGeneration) setActiveAssistantMsg(null)
+    unwatchRun()
+    if (store.activeRequestId === requestId) store.activeRequestId = ''
+    if (runGeneration === activeGeneration) {
+      store.retryStatus = null
+      setActiveAssistantMsg(null)
+    }
   }
 
   // External MCP client tools: fetched once per run and merged into the tool
   // set. A failing/external server degrades to an empty list (see mcpTools).
-  const remoteTools = await loadRemoteMCPTools()
+  const remoteTools = resume?.remoteTools || await loadRemoteMCPTools()
   const mergedTools = [...AVAILABLE_TOOLS, ...remoteTools.map(toAgentToolEntry)]
 
-  let turnCount = 0
+  let turnCount = resume ? resume.turnCount - 1 : 0
   let compactionFailed = false
   const maxTurns = useSettingsStore().settings.ai.maxTurns ?? 20
 
   while (maxTurns === 0 || turnCount < maxTurns) {
-    if (runGeneration !== activeGeneration) {
+    if (!isCurrent()) {
       cleanupStreamListeners()
       return
     }
@@ -1172,7 +1235,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
     // Drain queued user messages at the turn boundary. Injected messages become
     // real user turns; reset turnCount so the new instruction regains its full
     // autonomous-turn budget.
-    if (store.queuedMessages.length > 0) {
+    if (!resume && store.queuedMessages.length > 0) {
       // Each drained message is a real user turn, so it starts a new
       // provenance window just like a fresh runAgent call.
       resetObservedOutput()
@@ -1207,28 +1270,49 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
 
     const toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }> = []
 
+    requestId = crypto.randomUUID()
+    store.activeRequestId = requestId
+    streamedText = ''
+    let requestSent = false
+    let failure = { outputObserved: true, retriesExhausted: false }
     const chatOptions: any = {
       configuration,
-      system: buildSystemPrompt(),
+      requestId,
+      sessionId,
+      retry,
+      system: resume?.system || buildSystemPrompt(),
       messages: [],
       tools: mergedTools,
+      onRetry: (status: { retryNumber: number; maxRetries: number; delaySeconds: number }) => {
+        if (!isCurrent()) return
+        store.retryStatus = status
+        store.status = 'retrying'
+      },
+      onRequestError: (status: typeof failure) => { failure = status },
       onChunk: (chunk: string) => {
-        if (store.stopRequested) return
+        if (!isCurrent() || store.stopRequested) return
         if (streamedText) return // already handled by ai:token events
         assistantMsg.content += chunk
       },
       onToolUse: (tu: { id: string; name: string; input: Record<string, unknown> }) => {
-        if (store.stopRequested) return
+        if (!isCurrent() || store.stopRequested) return
         toolUses.push(tu)
       }
     }
     try {
       store.status = 'thinking'
-      const prepared = await prepareAgentContext(chatOptions.system, mergedTools, compactionFailed, () => runGeneration === activeGeneration, configuration?.model)
+      store.retryStatus = null
+      const prepared: Awaited<ReturnType<typeof prepareAgentContext>> = resume ? { messages: resume.messages, failed: false }
+        : await prepareAgentContext(chatOptions.system, mergedTools, compactionFailed, isCurrent, configuration?.model)
+      resume = undefined
       compactionFailed ||= prepared.failed
-      if (store.stopRequested || runGeneration !== activeGeneration) throw new ChatCancelledError()
-      chatOptions.messages = prepared.messages
+      if (!isCurrent() || store.stopRequested) throw new ChatCancelledError()
+      // Freeze the failed call's input, not a new user turn or previously executed tools.
+      chatOptions.messages = JSON.parse(JSON.stringify(prepared.messages))
+      requestSent = true
       await chat(chatOptions)
+      if (!isCurrent()) { cleanupStreamListeners(); return }
+      store.retryStatus = null
       // Preserve raw API message blocks for conversation history
       if (chatOptions._rawApiMsg) {
         assistantMsg._rawApiMsg = chatOptions._rawApiMsg
@@ -1246,11 +1330,12 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       // Save immediately so the complete assistant content and raw API message are persisted
       store.doSave()
     } catch (e: any) {
-      if (runGeneration !== activeGeneration) {
+      if (!isCurrent()) {
         cleanupStreamListeners()
         return
       }
       const errMsg = e.message ?? String(e)
+      const partialText = assistantMsg.content
       // Convert the failed assistant placeholder to a display-only tool message.
       // This keeps the error visible in the UI without polluting the API conversation.
       assistantMsg.role = 'tool'
@@ -1261,8 +1346,21 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       } else {
         assistantMsg.content = `[Error: ${errMsg}]`
       }
+      if (partialText) assistantMsg.content = `${partialText}\n\n${assistantMsg.content}`
       delete assistantMsg._rawApiMsg
       delete assistantMsg.tool_calls
+      if (requestSent && !(e instanceof ChatCancelledError) && !store.stopRequested) {
+        const snapshot = { configuration, system: chatOptions.system, messages: chatOptions.messages, remoteTools, retry, turnCount }
+        const retryRequest = async () => {
+          if (store.failedRequest?.retry !== retryRequest || !isCurrent() || store.isRunning || store.pendingCommand || store.pendingQuestion) return
+          await runAgent('', undefined, undefined, undefined, undefined, snapshot)
+        }
+        store.failedRequest = {
+          partialOutput: failure.outputObserved || !!partialText || !!assistantMsg.thinking,
+          exhausted: failure.retriesExhausted,
+          retry: retryRequest,
+        }
+      }
       store.setDebugInfo(store.conversation, errMsg)
       // The placeholder was saved before the request. Persist the failure
       // immediately too, otherwise the last failed turn stays blank on disk.
@@ -1420,7 +1518,8 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       try {
         store.status = 'executing'
         const panelTitle = validated.panel
-        const result = await executeCommand(command, timeoutMs, headLines, tailLines, () => store.stopRequested, panelTitle)
+        const result = await executeCommand(command, timeoutMs, headLines, tailLines, () => !isCurrent() || store.stopRequested, panelTitle)
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         if (result.cancelled || store.stopRequested) {
           store.addMessage({
             id: `msg-${Date.now()}`,
@@ -1439,6 +1538,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           tool_call_id: tu.id
         })
       } catch (e: any) {
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -1486,6 +1586,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         store.status = 'executing'
         const panelTitle = validated.panel
         const result = await startCommand(command, panelTitle)
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         noteObservedOutput(result.output, command)
         store.addMessage({
           id: `msg-${Date.now()}`,
@@ -1494,6 +1595,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           tool_call_id: tu.id
         })
       } catch (e: any) {
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -1507,6 +1609,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         store.status = 'executing'
         const panelTitle = tu.input.panel as string | undefined
         const result = await captureTerminal(tailLines, panelTitle)
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         noteObservedOutput(result.output)
         store.addMessage({
           id: `msg-${Date.now()}`,
@@ -1515,6 +1618,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           tool_call_id: tu.id
         })
       } catch (e: any) {
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -1531,7 +1635,8 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         const tailLines = nonNegativeLines(tu.input.tail_lines, 300, 'tail_lines')
         store.status = 'executing'
         const panelTitle = tu.input.panel as string | undefined
-        const result = await collectOutput(timeoutMs, headLines, tailLines, () => store.stopRequested, panelTitle)
+        const result = await collectOutput(timeoutMs, headLines, tailLines, () => !isCurrent() || store.stopRequested, panelTitle)
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         if (store.stopRequested) {
           store.addMessage({
             id: `msg-${Date.now()}`,
@@ -1551,6 +1656,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           tool_call_id: tu.id
         })
       } catch (e: any) {
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -1614,6 +1720,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           sendEnter,
           panelTitle
         )
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         noteObservedOutput(result.output)
         store.addMessage({
           id: `msg-${Date.now()}`,
@@ -1622,6 +1729,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           tool_call_id: tu.id
         })
       } catch (e: any) {
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -1637,7 +1745,9 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         // killing the foreground process: after Ctrl+C the shell acknowledgement
         // never prints, so the watcher alone would hold the lock until the TTL.
         await interruptJob(panelTitle)
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         const result = await sendTerminalKey(undefined, 'ctrl_c', true, panelTitle)
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         noteObservedOutput(result.output)
         store.addMessage({
           id: `msg-${Date.now()}`,
@@ -1646,6 +1756,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           tool_call_id: tu.id
         })
       } catch (e: any) {
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -1700,23 +1811,16 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       try {
         store.status = 'executing'
         const skillStore = useSkillStore()
-        const result = await skillStore.saveByAgent(name, description, body)
-        if (result === 'declined') {
-          store.addMessage({
-            id: `msg-${Date.now()}`,
-            role: 'tool',
-            content: `[Skill not saved: the user declined the save of skill "${name}".]`,
-            tool_call_id: tu.id
-          })
-        } else {
-          store.addMessage({
-            id: `msg-${Date.now()}`,
-            role: 'tool',
-            content: `[Skill saved: ${name}] The user can now invoke it with /${name}.`,
-            tool_call_id: tu.id
-          })
-        }
+        await skillStore.saveByAgent(name, description, body)
+        if (!isCurrent()) { cleanupStreamListeners(); return }
+        store.addMessage({
+          id: `msg-${Date.now()}`,
+          role: 'tool',
+          content: `[Skill saved: ${name}] The user can now invoke it with /${name}.`,
+          tool_call_id: tu.id
+        })
       } catch (e: any) {
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -1740,7 +1844,9 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
         if (!meta.enabled) throw new Error(`skill "${name}" is disabled`)
         if (!meta.modelInvocable) throw new Error(`skill "${name}" is not model-invocable; the user must run it manually via /${name}`)
         const body = await skillStore.getBody(name)
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         const files = await ListSkillFiles(name)
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         store.addSkillCard(name, 'auto')
         const manifest = [
           body,
@@ -1755,6 +1861,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           tool_call_id: tu.id
         })
       } catch (e: any) {
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -1774,6 +1881,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       const path = validated.path
       try {
         const content = await GetSkillFile(name, path)
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         noteObservedOutput(content)
         store.addMessage({
           id: `msg-${Date.now()}`,
@@ -1782,6 +1890,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           tool_call_id: tu.id
         })
       } catch (e: any) {
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',
@@ -1825,7 +1934,8 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
       }
 
       try {
-        const result = await callRemoteMCPTool(tu.name, args)
+        const result = await callRemoteMCPTool(tu.name, tu.input as Record<string, unknown>)
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         noteObservedOutput(result)
         store.addMessage({
           id: `msg-${Date.now()}`,
@@ -1834,6 +1944,7 @@ export async function runAgent(userInput: string, skillName?: string, skillBody?
           tool_call_id: tu.id
         })
       } catch (e: any) {
+        if (!isCurrent()) { cleanupStreamListeners(); return }
         store.addMessage({
           id: `msg-${Date.now()}`,
           role: 'tool',

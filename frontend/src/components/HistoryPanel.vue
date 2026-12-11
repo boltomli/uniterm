@@ -28,10 +28,10 @@
           <button class="btn btn-ghost btn-icon btn-sm run" @click.stop="runCommand(entry)" :title="t('quickCommands.run')">
             <Play :size="lucideSize('0.875rem')" />
           </button>
-          <button class="btn btn-ghost btn-icon btn-sm paste" @click.stop="pasteCommand(entry)" :title="t('quickCommands.paste')">
+          <button class="btn btn-ghost btn-icon btn-sm paste" @click.stop="pasteCommand(entry)" :title="t('common.paste')">
             <Clipboard :size="lucideSize('0.875rem')" />
           </button>
-          <button class="btn btn-ghost btn-icon btn-sm" @click.stop="copyCommand(entry)" :title="t('quickCommands.copy')">
+          <button class="btn btn-ghost btn-icon btn-sm" @click.stop="copyCommand(entry)" :title="t('common.copy')">
             <Copy :size="lucideSize('0.875rem')" />
           </button>
         </div>
@@ -43,13 +43,13 @@
     </div>
 
     <!-- Context menu -->
-    <Menu ref="ctxMenuRef" v-model:visible="ctxMenuVisible">
-      <MenuItem :class="{ disabled: selectedIds.size > 1 }" @click="selectedIds.size <= 1 && ctxEntry && runCommand(ctxEntry)">{{ t('quickCommands.run') }}</MenuItem>
-      <MenuItem :class="{ disabled: selectedIds.size > 1 }" @click="selectedIds.size <= 1 && ctxEntry && pasteCommand(ctxEntry)">{{ t('quickCommands.paste') }}</MenuItem>
-      <MenuItem :class="{ disabled: selectedIds.size > 1 }" @click="selectedIds.size <= 1 && ctxEntry && copyCommand(ctxEntry); ctxMenuVisible = false">{{ t('quickCommands.copy') }}</MenuItem>
-      <MenuItem :class="{ disabled: selectedIds.size > 1 }" @click="selectedIds.size <= 1 && ctxEntry && saveAsQuickCommand(ctxEntry)">{{ t('quickCommands.saveAs') }}</MenuItem>
+    <Menu ref="ctxMenuRef" v-model:visible="ctxMenuVisible" v-slot="{ current: ctxEntryRaw }">
+      <MenuItem :class="{ disabled: selectedIds.size > 1 }" @click="selectedIds.size <= 1 && ctxEntryRaw && runCommand(ctxEntryRaw as HistoryEntry)">{{ t('quickCommands.run') }}</MenuItem>
+      <MenuItem :class="{ disabled: selectedIds.size > 1 }" @click="selectedIds.size <= 1 && ctxEntryRaw && pasteCommand(ctxEntryRaw as HistoryEntry)">{{ t('common.paste') }}</MenuItem>
+      <MenuItem :class="{ disabled: selectedIds.size > 1 }" @click="selectedIds.size <= 1 && ctxEntryRaw && copyCommand(ctxEntryRaw as HistoryEntry); ctxMenuVisible = false">{{ t('common.copy') }}</MenuItem>
+      <MenuItem :class="{ disabled: selectedIds.size > 1 }" @click="selectedIds.size <= 1 && ctxEntryRaw && saveAsQuickCommand(ctxEntryRaw as HistoryEntry)">{{ t('quickCommands.saveAs') }}</MenuItem>
       <MenuDivider />
-      <MenuItem class="danger" @click="deleteSelected(); ctxMenuVisible = false">{{ t('sidebar.delete') }}</MenuItem>
+      <MenuItem class="danger" @click="deleteSelected(); ctxMenuVisible = false">{{ t('common.delete') }}</MenuItem>
     </Menu>
 
     <!-- Custom tooltip -->

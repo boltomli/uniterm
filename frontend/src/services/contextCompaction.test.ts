@@ -9,7 +9,7 @@ vi.mock('../../bindings/github.com/ys-ll/uniterm/app', () => ({
 }))
 const preferences = vi.hoisted(() => ({
   autoCompact: true, contextTokenBudget: 32000, summaryModelId: '',
-  models: [] as Array<{ id: string; apiKey: string; baseURL: string; model: string; protocol: string; userAgent?: string; proxyId?: string; sessionHeader?: string }>,
+  models: [] as Array<{ id: string; apiKey: string; baseURL: string; model: string; protocol: string; userAgent?: string; proxyId?: string; sessionHeader?: string; requestTimeoutSeconds?: number }>,
 }))
 vi.mock('../stores/settingsStore', () => ({ useSettingsStore: () => ({ ai: preferences, activeModel: {
   apiKey: 'test', baseURL: 'https://example.invalid/v1', model: 'test', protocol: 'openai',
@@ -38,6 +38,45 @@ describe('incremental context compaction', () => {
     vi.clearAllMocks()
     Object.assign(preferences, { autoCompact: true, contextTokenBudget: 32000, summaryModelId: '', models: [] })
     vi.mocked(SummarizeAIContext).mockResolvedValue('Goal: pending fix. Completed: inspected logs. Next: apply fix.')
+  })
+
+  it('manually compacts below threshold, retains tool pairs and uses the checkpoint with auto compaction off', async () => {
+    const store = useAIStore()
+    store.createSession()
+    preferences.autoCompact = false
+    store.addMessage({ id: 'old', role: 'user', content: 'Earlier goal' })
+    store.addMessage({ id: 'call', role: 'assistant', content: '', _rawApiMsg: { role: 'assistant', content: [{ type: 'tool_use', id: 'tool', name: 'read', input: {} }] } })
+    store.addMessage({ id: 'result', role: 'tool', tool_call_id: 'tool', content: 'Observed result' })
+    const original = JSON.stringify(store.messages)
+    const result = await prepareAgentContext('rules', [], false, () => true, undefined, true)
+    expect(result.failed).toBe(false)
+    expect(store.contextSummary).toMatchObject({ source: 'manual', throughMessageId: 'old' })
+    expect(JSON.stringify(store.messages)).toBe(original)
+    expect(JSON.stringify(result.messages)).toContain('Observed result')
+    expect(JSON.stringify((await prepareAgentContext('rules', [])).messages)).not.toContain('Earlier goal')
+    vi.mocked(SummarizeAIContext).mockClear()
+    await prepareAgentContext('rules', [], false, () => true, undefined, true)
+    expect(SummarizeAIContext).not.toHaveBeenCalled()
+  })
+
+  it.each(['failure', 'cancel', 'stale'])('does not replace the checkpoint after manual %s', async (mode) => {
+    const store = longSession()
+    await prepareAgentContext('rules', [])
+    const prior = store.contextSummary
+    store.addMessage({ id: 'new', role: 'user', content: 'Next question' })
+    const original = JSON.stringify(store.messages)
+    let current = true
+    vi.mocked(SummarizeAIContext).mockImplementation(async () => {
+      if (mode === 'failure') throw new Error('offline')
+      if (mode === 'cancel') store.stop()
+      if (mode === 'stale') current = false
+      return 'New summary'
+    })
+    const pending = prepareAgentContext('rules', [], false, () => current, undefined, true)
+    if (mode === 'failure') expect((await pending).failed).toBe(true)
+    else await expect(pending).rejects.toBeInstanceOf(ChatCancelledError)
+    expect(store.contextSummary).toEqual(prior)
+    expect(JSON.stringify(store.messages)).toBe(original)
   })
 
   it('does not request summaries for short conversations', async () => {
@@ -76,13 +115,14 @@ describe('incremental context compaction', () => {
     longSession()
     preferences.summaryModelId = 'summary'
     preferences.models = [{ id: 'summary', apiKey: 'summary-key', baseURL: 'https://summary.invalid',
-      model: 'small-model', protocol: 'responses', userAgent: 'summary-agent', proxyId: 'summary-proxy' }]
+      model: 'small-model', protocol: 'responses', userAgent: 'summary-agent', proxyId: 'summary-proxy', requestTimeoutSeconds: 1200 }]
     await prepareAgentContext('rules', [], false, () => true, {
       id: 'main', name: 'main', apiKey: 'main-key', baseURL: 'https://main.invalid', model: 'large', protocol: 'openai',
     })
     expect(vi.mocked(SummarizeAIContext).mock.calls[0].slice(0, 7)).toEqual([
       'summary', 'summary-key', 'https://summary.invalid', 'small-model', 'responses', 'summary-agent', 'summary-proxy',
     ])
+    expect(JSON.parse(vi.mocked(SummarizeAIContext).mock.calls[0][8]).request_timeout_seconds).toBe(1200)
   })
 
   it('sends the chat session id in the model session header on summary requests', async () => {
@@ -137,6 +177,7 @@ describe('incremental context compaction', () => {
     // serialized history match the conversation, the instruction is the
     // final user message.
     const summaryRequest = JSON.parse(calls[0][8] as unknown as string)
+    expect(summaryRequest.request_timeout_seconds).toBe(600)
     expect(summaryRequest.system).toBe('rules')
     expect(summaryRequest.messages[summaryRequest.messages.length - 1].content).toContain('handoff')
     expect(summaryRequest.messages[summaryRequest.messages.length - 1].role).toBe('user')

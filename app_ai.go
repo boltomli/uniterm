@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	stdsync "sync"
@@ -25,10 +26,13 @@ import (
 	_ "image/png"  // registered for image.DecodeConfig
 
 	"github.com/mattn/go-ieproxy"
+	"github.com/ys-ll/uniterm/backend/ai/copilot"
+	"github.com/ys-ll/uniterm/backend/ai/mcpclient"
+	"github.com/ys-ll/uniterm/backend/ai/siwc"
 	"github.com/ys-ll/uniterm/backend/log"
-	"github.com/ys-ll/uniterm/backend/mcpclient"
 	"github.com/ys-ll/uniterm/backend/session"
 	"github.com/ys-ll/uniterm/backend/store"
+	"github.com/ys-ll/uniterm/backend/sync"
 )
 
 // llmProxy is the Proxy function for the shared LLM transport. It resolves
@@ -40,6 +44,20 @@ import (
 // via ReloadConf to pick up toggles made while the app is running.
 // ReloadConf is not goroutine-safe, so all access is serialized here.
 const llmProxyRefreshInterval = 30 * time.Second
+
+const (
+	defaultAIRequestTimeoutSeconds = 600
+	maxAIRequestTimeoutSeconds     = 86400
+)
+
+func aiRequestTimeout(body map[string]interface{}) time.Duration {
+	seconds, ok := body["request_timeout_seconds"].(float64)
+	delete(body, "request_timeout_seconds")
+	if !ok || seconds < 1 || seconds > maxAIRequestTimeoutSeconds || seconds != float64(int(seconds)) {
+		seconds = defaultAIRequestTimeoutSeconds
+	}
+	return time.Duration(int(seconds)) * time.Second
+}
 
 var (
 	llmProxyMu      stdsync.Mutex
@@ -60,6 +78,29 @@ func normalizeToolInput(input interface{}) map[string]interface{} {
 	return map[string]interface{}{}
 }
 
+// A stream's malformed/truncated arguments must not become an executable {}.
+func parseAIStreamToolInput(input interface{}) (map[string]interface{}, error) {
+	if input == nil {
+		return map[string]interface{}{}, nil
+	}
+	if object, ok := input.(map[string]interface{}); ok && object != nil {
+		return object, nil
+	}
+	if raw, ok := input.(string); ok {
+		if strings.TrimSpace(raw) == "" {
+			return map[string]interface{}{}, nil
+		}
+		var object map[string]interface{}
+		if err := json.Unmarshal([]byte(raw), &object); err != nil {
+			return nil, fmt.Errorf("decode streamed tool arguments: %w", err)
+		}
+		if object != nil {
+			return object, nil
+		}
+	}
+	return nil, errors.New("streamed tool arguments must be an object")
+}
+
 func llmProxy(req *http.Request) (*url.URL, error) {
 	llmProxyMu.Lock()
 	defer llmProxyMu.Unlock()
@@ -76,8 +117,10 @@ func llmProxy(req *http.Request) (*url.URL, error) {
 // proxy AND the HTTP(S)_PROXY env vars. Separate from the system-proxy pool
 // so both connection caches stay warm independently.
 var (
-	llmDirectOnce   stdsync.Once
-	llmDirectShared *http.Client
+	llmDirectOnce            stdsync.Once
+	llmDirectShared          *http.Client
+	llmDirectInferenceOnce   stdsync.Once
+	llmDirectInferenceShared *http.Client
 )
 
 func llmDirectClient() *http.Client {
@@ -94,11 +137,15 @@ func llmDirectClient() *http.Client {
 	return llmDirectShared
 }
 
-// llmHTTPClient returns the App-wide *http.Client used by every
-// LLM-bound call. F-208: hoisted here so three back-to-back
-// ChatCompletion calls reuse the same TCP+TLS connection instead of
-// paying a fresh handshake each time. FetchModels uses a shorter
-// timeout via a derived client (see FetchModels).
+func llmDirectInferenceClient() *http.Client {
+	llmDirectInferenceOnce.Do(func() {
+		llmDirectInferenceShared = aiSummaryClient(llmDirectClient())
+	})
+	return llmDirectInferenceShared
+}
+
+// llmHTTPClient returns the reusable system-proxy client with the standard
+// response-header deadline. Inference keeps a separate cloned connection pool.
 func (a *App) llmHTTPClient() *http.Client {
 	a.httpClientOnce.Do(func() {
 		tr := &http.Transport{
@@ -253,35 +300,59 @@ func (a *App) ChatCompletion(modelID, apiKey, baseURL, model string, requestJSON
 	if err := validateRequestAttachments(reqBody); err != nil {
 		return "", err
 	}
-	if protocol == "copilot" {
-		return a.chatCompletionCopilot(apiKey, model, reqBody)
-	}
-
-	client, err := a.llmClientFor(proxyID)
+	state, cleanup, err := a.newAIRequest(reqBody)
 	if err != nil {
 		return "", err
 	}
+	defer cleanup()
+	if protocol == "copilot" {
+		return a.chatCompletionCopilot(apiKey, model, reqBody, state)
+	}
 
-	switch protocol {
-	case "openai":
-		return a.chatCompletionOpenAI(apiKey, baseURL, model, reqBody, userAgent, sessionID, sessionHeader, client)
-	case "responses":
-		return a.chatCompletionResponses(apiKey, baseURL, model, reqBody, userAgent, sessionID, sessionHeader, client)
-	case "chatgpt":
+	client, err := a.llmInferenceClientFor(proxyID)
+	if err != nil {
+		return "", err
+	}
+	if proxyID != "" && proxyID != session.ProxyIDSystem {
+		defer client.CloseIdleConnections()
+	}
+
+	// Authentication is not model inference and must never be replayed by retry.
+	if protocol == "chatgpt" {
 		manager, err := a.chatGPTAuthManager()
 		if err != nil {
 			return "", err
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		shared, err := a.llmClientFor(proxyID)
+		if err != nil {
+			return "", err
+		}
+		ctx, cancel := context.WithTimeout(state.ctx, 30*time.Second)
 		defer cancel()
-		accessToken, err := manager.AccountTokenWithClient(ctx, apiKey, client)
+		accessToken, err := manager.AccountTokenWithClient(ctx, apiKey, shared)
 		if err != nil {
 			return "", err
 		}
 		reqBody[chatGPTPlanRequestMarker] = true
-		return a.chatCompletionResponses(accessToken, manager.ResponsesEndpoint(), model, reqBody, userAgent, "", "", client)
+		apiKey, baseURL, protocol = accessToken, manager.ResponsesEndpoint(), "responses"
+		sessionID, sessionHeader = "", ""
 	}
-	return a.chatCompletionAnthropic(apiKey, baseURL, model, reqBody, userAgent, sessionID, sessionHeader, client)
+	return state.run(a, func() (string, error) {
+		// Adapters consume backend metadata and may set stream. Every attempt
+		// starts from the same parameters; no tool/agent work is replayed.
+		body := make(map[string]interface{}, len(reqBody))
+		for key, value := range reqBody {
+			body[key] = value
+		}
+		switch protocol {
+		case "openai":
+			return a.chatCompletionOpenAI(apiKey, baseURL, model, body, userAgent, sessionID, sessionHeader, client, state)
+		case "responses":
+			return a.chatCompletionResponses(apiKey, baseURL, model, body, userAgent, sessionID, sessionHeader, client, state)
+		default:
+			return a.chatCompletionAnthropic(apiKey, baseURL, model, body, userAgent, sessionID, sessionHeader, client, state)
+		}
+	})
 }
 
 // applySessionHeader stamps the model's configured per-session header (issue
@@ -296,6 +367,27 @@ func applySessionHeader(req *http.Request, sessionHeader, sessionID, baseURL str
 	}
 	if sessionID != "" && isOpenCodeGoBaseURL(baseURL) {
 		req.Header.Set("x-opencode-session", sessionID)
+	}
+}
+
+// llmInferenceClientFor returns a client whose context controls the complete
+// model request. Direct and system-proxy clients keep their own connection
+// pools; saved proxy clients retain the existing per-call lifecycle.
+func (a *App) llmInferenceClientFor(proxyID string) (*http.Client, error) {
+	switch proxyID {
+	case "":
+		return llmDirectInferenceClient(), nil
+	case session.ProxyIDSystem:
+		a.inferenceClientOnce.Do(func() {
+			a.inferenceClient = aiSummaryClient(a.llmHTTPClient())
+		})
+		return a.inferenceClient, nil
+	default:
+		shared, err := a.llmClientFor(proxyID)
+		if err != nil {
+			return nil, err
+		}
+		return aiSummaryClient(shared), nil
 	}
 }
 
@@ -349,10 +441,13 @@ func proxyTransportURL(p *session.SocksProxy) (*url.URL, error) {
 }
 
 // chatCompletionAnthropic handles the native Anthropic Messages API with SSE streaming.
-func (a *App) chatCompletionAnthropic(apiKey, baseURL, model string, reqBody map[string]interface{}, userAgent string, sessionID string, sessionHeader string, client *http.Client) (string, error) {
+func (a *App) chatCompletionAnthropic(apiKey, baseURL, model string, reqBody map[string]interface{}, userAgent string, sessionID string, sessionHeader string, client *http.Client, states ...*aiRequestState) (string, error) {
 	// Computed once so a non-200 response can be reported as a readable
 	// attachment error when the request carried images (FR-6).
 	hasImages := requestHasImageAttachment(reqBody)
+	timeout := aiRequestTimeout(reqBody)
+	probe, _ := reqBody[connectivityProbeMarker].(bool)
+	delete(reqBody, connectivityProbeMarker)
 
 	reqBody["stream"] = true
 
@@ -371,16 +466,8 @@ func (a *App) chatCompletionAnthropic(apiKey, baseURL, model string, reqBody map
 		url = base + "/v1/messages"
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Second)
-	defer cancel()
-
-	// F-308: atomic pointer swap so overlapping ChatCompletion calls
-	// don't clobber each other's cancel function.
-	myCancel := cancel
-	a.chatCancel.Store(&myCancel)
-	defer func() {
-		a.chatCancel.CompareAndSwap(&myCancel, nil)
-	}()
+	state, ctx, cleanup := a.aiAttempt(timeout, states)
+	defer cleanup()
 
 	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(modifiedJSON))
 	if err != nil {
@@ -398,7 +485,7 @@ func (a *App) chatCompletionAnthropic(apiKey, baseURL, model string, reqBody map
 	res, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return "", fmt.Errorf("AI_REQUEST_TIMEOUT")
+			return "", aiTimeoutError{}
 		}
 		return "", err
 	}
@@ -428,12 +515,20 @@ func (a *App) chatCompletionAnthropic(apiKey, baseURL, model string, reqBody map
 		}
 		dataStr := line[6:]
 
+		state.observe("anthropic", dataStr)
 		var event map[string]interface{}
 		if err := json.Unmarshal([]byte(dataStr), &event); err != nil {
-			continue
+			return "", fmt.Errorf("decode Anthropic stream: %w", err)
 		}
 
 		eventType, _ := event["type"].(string)
+
+		// Connectivity probe (issue #1738): the first well-formed stream event
+		// proves the upstream accepted the request and is answering. Return
+		// immediately — no completion required, no wasted output tokens.
+		if probe && eventType != "" && eventType != "error" {
+			return "", nil
+		}
 
 		switch eventType {
 		case "message_start":
@@ -445,7 +540,7 @@ func (a *App) chatCompletionAnthropic(apiKey, baseURL, model string, reqBody map
 			currentBlockIndex++
 			if block, ok := event["content_block"].(map[string]interface{}); ok {
 				currentBlock = block
-				a.emit("ai:block_start", map[string]interface{}{
+				state.emit(a, "ai:block_start", map[string]interface{}{
 					"index":         currentBlockIndex,
 					"content_block": snapshotJSONMap(block),
 				})
@@ -463,7 +558,7 @@ func (a *App) chatCompletionAnthropic(apiKey, baseURL, model string, reqBody map
 					}
 					currentBlock["text"] = currentBlock["text"].(string) + text
 				}
-				a.emit("ai:token", map[string]interface{}{
+				state.emit(a, "ai:token", map[string]interface{}{
 					"text":  text,
 					"index": currentBlockIndex,
 				})
@@ -478,7 +573,7 @@ func (a *App) chatCompletionAnthropic(apiKey, baseURL, model string, reqBody map
 				} else {
 					currentBlock["thinking"] = thinking
 				}
-				a.emit("ai:thinking", aiThinkingEvent{
+				state.emit(a, "ai:thinking", aiThinkingEvent{
 					Text:  thinking,
 					Index: currentBlockIndex,
 				})
@@ -507,7 +602,11 @@ func (a *App) chatCompletionAnthropic(apiKey, baseURL, model string, reqBody map
 		case "content_block_stop":
 			if currentBlock != nil {
 				if blockType, _ := currentBlock["type"].(string); blockType == "tool_use" {
-					currentBlock["input"] = normalizeToolInput(currentBlock["input"])
+					input, err := parseAIStreamToolInput(currentBlock["input"])
+					if err != nil {
+						return "", err
+					}
+					currentBlock["input"] = input
 				}
 				contentBlocks = append(contentBlocks, currentBlock)
 				currentBlock = nil
@@ -519,7 +618,7 @@ func (a *App) chatCompletionAnthropic(apiKey, baseURL, model string, reqBody map
 			}
 			if delta, ok := event["delta"].(map[string]interface{}); ok {
 				if stopReason, ok := delta["stop_reason"].(string); ok {
-					a.emit("ai:done", map[string]interface{}{
+					state.emit(a, "ai:done", map[string]interface{}{
 						"message": map[string]interface{}{
 							"role":    messageRole,
 							"content": contentBlocks,
@@ -531,6 +630,9 @@ func (a *App) chatCompletionAnthropic(apiKey, baseURL, model string, reqBody map
 			}
 
 		case "message_stop":
+			if currentBlock != nil {
+				return "", errors.New("Anthropic stream ended before content block completed")
+			}
 			fullMessage := map[string]interface{}{
 				"role":    messageRole,
 				"content": contentBlocks,
@@ -549,19 +651,16 @@ func (a *App) chatCompletionAnthropic(apiKey, baseURL, model string, reqBody map
 	}
 
 	if err := scanner.Err(); err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return "", aiTimeoutError{}
+		}
 		return "", err
 	}
 
-	if len(contentBlocks) > 0 {
-		fullMessage := map[string]interface{}{
-			"role":    messageRole,
-			"content": contentBlocks,
-		}
-		resultJSON, _ := json.Marshal(fullMessage)
-		return string(resultJSON), nil
+	if probe {
+		return "", fmt.Errorf("stream ended without any response events")
 	}
-
-	return "", fmt.Errorf("stream ended without message_stop")
+	return "", fmt.Errorf("stream ended without message_stop: %w", io.ErrUnexpectedEOF)
 }
 
 // marshalAnthropicFinalMessage encodes a final message using a pooled
@@ -753,10 +852,12 @@ func isOpenCodeGoBaseURL(baseURL string) bool {
 // chatCompletionOpenAI converts the Anthropic-format request to OpenAI,
 // calls the OpenAI Chat Completions API with SSE streaming, and converts
 // the response back to Anthropic format so the frontend sees no difference.
-func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[string]interface{}, userAgent string, sessionID string, sessionHeader string, client *http.Client) (string, error) {
+func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[string]interface{}, userAgent string, sessionID string, sessionHeader string, client *http.Client, states ...*aiRequestState) (string, error) {
 	// Computed once so a non-200 response can be reported as a readable
 	// attachment error when the request carried images (FR-6).
 	hasImages := requestHasImageAttachment(reqBody)
+	timeout := aiRequestTimeout(reqBody)
+	probe, _ := reqBody[connectivityProbeMarker].(bool)
 
 	url := strings.TrimRight(baseURL, "/") + "/chat/completions"
 
@@ -813,21 +914,8 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 		return "", fmt.Errorf("marshal openai request: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Second)
-	defer cancel()
-
-	// F-308: register our cancel in the App-level pointer and only
-	// clear it on the way out if no one replaced us. The previous code
-	// stored a single context.CancelFunc under a mutex and unconditionally
-	// nil'd it on defer; when two ChatCompletion calls overlapped, call A's
-	// defer wiped call B's cancel and CancelChatStream became a no-op for B.
-	myCancel := cancel
-	a.chatCancel.Store(&myCancel)
-	defer func() {
-		// CAS the slot back to nil, but only if it still points at our
-		// own cancel — a newer call may have already taken over the slot.
-		a.chatCancel.CompareAndSwap(&myCancel, nil)
-	}()
+	state, ctx, cleanup := a.aiAttempt(timeout, states)
+	defer cleanup()
 
 	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(requestJSON))
 	if err != nil {
@@ -841,7 +929,7 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 	res, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return "", fmt.Errorf("AI_REQUEST_TIMEOUT")
+			return "", aiTimeoutError{}
 		}
 		return "", err
 	}
@@ -901,7 +989,7 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 
 	// Emit message_start at the beginning
 	// F-320: typed payload (frontend reads event.message.role).
-	a.emit("ai:message_start", aiMessageStartEvent{
+	state.emit(a, "ai:message_start", aiMessageStartEvent{
 		Role: "assistant",
 	})
 
@@ -913,25 +1001,19 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 		dataStr := line[6:]
 
 		if strings.TrimSpace(dataStr) == "[DONE]" {
+			if len(activeToolCalls) > 0 {
+				return "", errors.New("OpenAI stream ended before tool calls completed")
+			}
 			// Emit content_block_stop for any open block
 			if currentBlock != nil {
 				flushCurrentTextBlock()
-				a.emit("ai:content_block_stop", aiContentBlockStopEvent{
+				state.emit(a, "ai:content_block_stop", aiContentBlockStopEvent{
 					Index: currentBlockIndex,
 				})
 			}
-			// Close any open tool_use blocks
-			for idx, tc := range activeToolCalls {
-				contentBlocks = append(contentBlocks, tc)
-				a.emit("ai:content_block_stop", aiContentBlockStopEvent{
-					Index: idx,
-				})
-			}
-			activeToolCalls = make(map[int]map[string]interface{})
-
 			// Emit message_delta and message_stop
 			// F-320: typed payload.
-			a.emit("ai:done", aiDoneEvent{
+			state.emit(a, "ai:done", aiDoneEvent{
 				Message: map[string]interface{}{
 					"role":    messageRole,
 					"content": contentBlocks,
@@ -947,9 +1029,25 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 			return string(resultJSON), nil
 		}
 
+		state.observe("openai", dataStr)
 		var ev openaiStreamEvent
 		if err := json.Unmarshal([]byte(dataStr), &ev); err != nil {
-			continue
+			return "", fmt.Errorf("decode OpenAI stream: %w", err)
+		}
+		if len(ev.Error) > 0 && string(ev.Error) != "null" {
+			return "", fmt.Errorf("stream error: %s", upstreamErrorDetail([]byte(dataStr)))
+		}
+		// Connectivity probe (issue #1738): the first well-formed chunk proves
+		// the upstream accepted the request and is answering. A chunk carrying
+		// an error object still counts as a failure.
+		if probe {
+			var raw map[string]interface{}
+			if json.Unmarshal([]byte(dataStr), &raw) == nil && len(raw) > 0 {
+				if _, isErr := raw["error"]; isErr {
+					return "", fmt.Errorf("stream error: %s", upstreamErrorDetail([]byte(dataStr)))
+				}
+				return "", nil
+			}
 		}
 		if len(ev.Choices) == 0 {
 			continue
@@ -965,7 +1063,7 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 				// Close previous block if any
 				if currentBlock != nil {
 					flushCurrentTextBlock()
-					a.emit("ai:content_block_stop", aiContentBlockStopEvent{
+					state.emit(a, "ai:content_block_stop", aiContentBlockStopEvent{
 						Index: currentBlockIndex,
 					})
 				}
@@ -975,13 +1073,13 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 					"thinking": "",
 				}
 				reasoningBuf.Reset()
-				a.emit("ai:block_start", aiBlockStartEvent{
+				state.emit(a, "ai:block_start", aiBlockStartEvent{
 					Index:        currentBlockIndex,
 					ContentBlock: map[string]interface{}{"type": "thinking"},
 				})
 			}
 			reasoningBuf.WriteString(delta.ReasoningContent)
-			a.emit("ai:thinking", aiThinkingEvent{
+			state.emit(a, "ai:thinking", aiThinkingEvent{
 				Text:  delta.ReasoningContent,
 				Index: currentBlockIndex,
 			})
@@ -993,7 +1091,7 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 				// Close previous block if any
 				if currentBlock != nil {
 					flushCurrentTextBlock()
-					a.emit("ai:content_block_stop", aiContentBlockStopEvent{
+					state.emit(a, "ai:content_block_stop", aiContentBlockStopEvent{
 						Index: currentBlockIndex,
 					})
 				}
@@ -1004,7 +1102,7 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 				}
 				currentTextBuf.Reset()
 				// F-320: typed payload.
-				a.emit("ai:block_start", aiBlockStartEvent{
+				state.emit(a, "ai:block_start", aiBlockStartEvent{
 					Index:        currentBlockIndex,
 					ContentBlock: snapshotJSONMap(currentBlock),
 				})
@@ -1012,7 +1110,7 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 			currentTextBuf.WriteString(delta.Content)
 			// F-320: typed struct + dropped unused fields — see
 			// chatCompletionAnthropic for rationale.
-			a.emit("ai:token", aiTokenEvent{
+			state.emit(a, "ai:token", aiTokenEvent{
 				Text:  delta.Content,
 				Index: currentBlockIndex,
 			})
@@ -1029,7 +1127,7 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 				// Close current text block if open
 				if currentBlock != nil {
 					flushCurrentTextBlock()
-					a.emit("ai:content_block_stop", aiContentBlockStopEvent{
+					state.emit(a, "ai:content_block_stop", aiContentBlockStopEvent{
 						Index: currentBlockIndex,
 					})
 				}
@@ -1041,7 +1139,7 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 					"input": map[string]interface{}{},
 				}
 				// F-320: typed payload.
-				a.emit("ai:block_start", aiBlockStartEvent{
+				state.emit(a, "ai:block_start", aiBlockStartEvent{
 					Index: currentBlockIndex,
 					ContentBlock: map[string]interface{}{
 						"type": "tool_use",
@@ -1064,7 +1162,7 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 				}
 				buf.WriteString(args)
 				// F-320: typed payload.
-				a.emit("ai:input_json_delta", aiInputJsonDeltaEvent{
+				state.emit(a, "ai:input_json_delta", aiInputJsonDeltaEvent{
 					PartialJSON: args,
 				})
 			}
@@ -1073,10 +1171,13 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 		// Handle finish_reason on the choice level
 		finishReason := choice.FinishReason
 		if finishReason != "" && finishReason != "null" {
+			if len(activeToolCalls) > 0 && finishReason != "tool_calls" && finishReason != "stop" {
+				return "", errors.New("OpenAI tool call was truncated")
+			}
 			// Close any open text block
 			if currentBlock != nil {
 				flushCurrentTextBlock()
-				a.emit("ai:content_block_stop", aiContentBlockStopEvent{
+				state.emit(a, "ai:content_block_stop", aiContentBlockStopEvent{
 					Index: currentBlockIndex,
 				})
 			}
@@ -1085,9 +1186,13 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 				if buf, ok := toolInputBufs[idx]; ok && buf.Len() > 0 {
 					tc["input"] = buf.String()
 				}
-				tc["input"] = normalizeToolInput(tc["input"])
+				input, err := parseAIStreamToolInput(tc["input"])
+				if err != nil {
+					return "", err
+				}
+				tc["input"] = input
 				contentBlocks = append(contentBlocks, tc)
-				a.emit("ai:content_block_stop", aiContentBlockStopEvent{
+				state.emit(a, "ai:content_block_stop", aiContentBlockStopEvent{
 					Index: idx,
 				})
 			}
@@ -1105,7 +1210,7 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 			}
 
 			// F-320: typed payload.
-			a.emit("ai:done", aiDoneEvent{
+			state.emit(a, "ai:done", aiDoneEvent{
 				Message: map[string]interface{}{
 					"role":    messageRole,
 					"content": contentBlocks,
@@ -1123,25 +1228,26 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 	}
 
 	if err := scanner.Err(); err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return "", aiTimeoutError{}
+		}
 		return "", err
 	}
 
-	if len(contentBlocks) > 0 || len(activeToolCalls) > 0 {
-		for _, tc := range activeToolCalls {
-			contentBlocks = append(contentBlocks, tc)
-		}
-		fullMessage := map[string]interface{}{
-			"role":    messageRole,
-			"content": contentBlocks,
-		}
-		resultJSON, _ := json.Marshal(fullMessage)
-		return string(resultJSON), nil
+	if probe {
+		return "", fmt.Errorf("stream ended without any response events")
 	}
-
-	return "", fmt.Errorf("stream ended without completion")
+	return "", fmt.Errorf("stream ended without completion: %w", io.ErrUnexpectedEOF)
 }
 
 const chatGPTPlanRequestMarker = "_uniterm_chatgpt_plan"
+
+// connectivityProbeMarker is set by the settings dialog's connection test
+// (issue #1738). A probe only verifies that the upstream accepts the request
+// and begins streaming; the stream is abandoned at the first event, so
+// reasoning models whose output would never fit the probe's tiny max_tokens
+// budget (e.g. Kimi For Coding) still pass the test.
+const connectivityProbeMarker = "_uniterm_connectivity_probe"
 
 // buildChatGPTPlanRequestBody creates the restricted plan-inference payload.
 // ChatGPT plan inference requires stateless streaming; unlike the standard
@@ -1290,10 +1396,12 @@ func convertAnthropicMessageToResponses(msg map[string]interface{}) []map[string
 // Responses API, calls /responses with SSE streaming, and converts the response
 // events back to Anthropic-format events so the frontend sees no difference.
 // Stateless: full history is sent as `input` each turn; reasoning items are ignored.
-func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map[string]interface{}, userAgent string, sessionID string, sessionHeader string, client *http.Client) (string, error) {
+func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map[string]interface{}, userAgent string, sessionID string, sessionHeader string, client *http.Client, states ...*aiRequestState) (string, error) {
 	// Computed once so a non-200 response can be reported as a readable
 	// attachment error when the request carried images (FR-6).
 	hasImages := requestHasImageAttachment(reqBody)
+	timeout := aiRequestTimeout(reqBody)
+	probe, _ := reqBody[connectivityProbeMarker].(bool)
 
 	chatGPTPlan, _ := reqBody[chatGPTPlanRequestMarker].(bool)
 	url := strings.TrimRight(baseURL, "/") + "/responses"
@@ -1348,21 +1456,8 @@ func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map
 		return "", fmt.Errorf("marshal responses request: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Second)
-	defer cancel()
-
-	// F-308: register our cancel in the App-level pointer and only
-	// clear it on the way out if no one replaced us. The previous code
-	// stored a single context.CancelFunc under a mutex and unconditionally
-	// nil'd it on defer; when two ChatCompletion calls overlapped, call A's
-	// defer wiped call B's cancel and CancelChatStream became a no-op for B.
-	myCancel := cancel
-	a.chatCancel.Store(&myCancel)
-	defer func() {
-		// CAS the slot back to nil, but only if it still points at our
-		// own cancel — a newer call may have already taken over the slot.
-		a.chatCancel.CompareAndSwap(&myCancel, nil)
-	}()
+	state, ctx, cleanup := a.aiAttempt(timeout, states)
+	defer cleanup()
 
 	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(requestJSON))
 	if err != nil {
@@ -1376,7 +1471,7 @@ func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map
 	res, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return "", fmt.Errorf("AI_REQUEST_TIMEOUT")
+			return "", aiTimeoutError{}
 		}
 		return "", err
 	}
@@ -1412,7 +1507,7 @@ func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
 	// F-320: typed payload.
-	a.emit("ai:message_start", aiMessageStartEvent{
+	state.emit(a, "ai:message_start", aiMessageStartEvent{
 		Role: "assistant",
 	})
 
@@ -1427,12 +1522,9 @@ func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map
 		}
 		// F-320: typed payload with json.RawMessage so the
 		// already-marshaled message bytes pass through untouched.
-		a.emit("ai:done", struct {
-			Message    json.RawMessage `json:"message"`
-			StopReason string          `json:"stop_reason"`
-		}{
-			Message:    json.RawMessage(resultJSON),
-			StopReason: stopReason,
+		state.emit(a, "ai:done", map[string]interface{}{
+			"message":     json.RawMessage(resultJSON),
+			"stop_reason": stopReason,
 		})
 		return string(resultJSON), nil
 	}
@@ -1457,12 +1549,24 @@ func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map
 			continue
 		}
 
+		state.observe("responses", dataStr, eventType)
 		var ev responsesStreamEvent
 		if err := json.Unmarshal([]byte(dataStr), &ev); err != nil {
-			continue
+			return "", fmt.Errorf("decode Responses stream: %w", err)
 		}
 		if ev.Type == "" {
 			ev.Type = eventType
+		}
+
+		// Connectivity probe (issue #1738): the first non-error stream event
+		// proves the upstream accepted the request and is answering.
+		if probe && ev.Type != "" {
+			switch ev.Type {
+			case "error", "response.failed", "response.incomplete", "response.cancelled":
+				// Fall through to the stream-error handling below.
+			default:
+				return "", nil
+			}
 		}
 
 		switch ev.Type {
@@ -1477,7 +1581,7 @@ func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map
 				blockByOutputIdx[ev.OutputIndex] = block
 				idxByOutputIdx[ev.OutputIndex] = nextBlockIndex
 				// F-320: typed payload.
-				a.emit("ai:block_start", aiBlockStartEvent{
+				state.emit(a, "ai:block_start", aiBlockStartEvent{
 					Index:        nextBlockIndex,
 					ContentBlock: snapshotJSONMap(block),
 				})
@@ -1488,7 +1592,7 @@ func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map
 				block := map[string]interface{}{"type": "thinking", "thinking": ""}
 				blockByOutputIdx[ev.OutputIndex] = block
 				idxByOutputIdx[ev.OutputIndex] = nextBlockIndex
-				a.emit("ai:block_start", aiBlockStartEvent{
+				state.emit(a, "ai:block_start", aiBlockStartEvent{
 					Index:        nextBlockIndex,
 					ContentBlock: map[string]interface{}{"type": "thinking"},
 				})
@@ -1503,7 +1607,7 @@ func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map
 				blockByOutputIdx[ev.OutputIndex] = block
 				idxByOutputIdx[ev.OutputIndex] = nextBlockIndex
 				// F-320: typed payload.
-				a.emit("ai:block_start", aiBlockStartEvent{
+				state.emit(a, "ai:block_start", aiBlockStartEvent{
 					Index: nextBlockIndex,
 					ContentBlock: map[string]interface{}{
 						"type": "tool_use",
@@ -1532,7 +1636,7 @@ func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map
 			buf.WriteString(ev.Delta)
 			// F-320: typed struct + dropped unused fields — see
 			// chatCompletionAnthropic for rationale.
-			a.emit("ai:token", aiTokenEvent{
+			state.emit(a, "ai:token", aiTokenEvent{
 				Text:  ev.Delta,
 				Index: idxByOutputIdx[ev.OutputIndex],
 			})
@@ -1548,7 +1652,7 @@ func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map
 				reasoningBufs[ev.OutputIndex] = buf
 			}
 			buf.WriteString(ev.Delta)
-			a.emit("ai:thinking", aiThinkingEvent{
+			state.emit(a, "ai:thinking", aiThinkingEvent{
 				Text:  ev.Delta,
 				Index: idxByOutputIdx[ev.OutputIndex],
 			})
@@ -1568,7 +1672,7 @@ func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map
 			}
 			buf.WriteString(ev.Delta)
 			// F-320: typed payload.
-			a.emit("ai:input_json_delta", aiInputJsonDeltaEvent{
+			state.emit(a, "ai:input_json_delta", aiInputJsonDeltaEvent{
 				PartialJSON: ev.Delta,
 			})
 
@@ -1601,7 +1705,7 @@ func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map
 			}
 			contentBlocks = append(contentBlocks, block)
 			// F-320: typed payload.
-			a.emit("ai:content_block_stop", aiContentBlockStopEvent{
+			state.emit(a, "ai:content_block_stop", aiContentBlockStopEvent{
 				Index: idxByOutputIdx[ev.OutputIndex],
 			})
 			delete(blockByOutputIdx, ev.OutputIndex)
@@ -1622,19 +1726,23 @@ func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map
 	}
 
 	if err := scanner.Err(); err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return "", aiTimeoutError{}
+		}
 		return "", err
 	}
 
 	// Completed output items do not imply a completed response. In particular,
 	// never dispatch a tool call from a stream that disconnected before its
 	// terminal event.
-	return "", responsesStreamError([]byte(`{"message":"stream ended without response.completed"}`), "stream_ended", requestID)
+	if probe {
+		return "", fmt.Errorf("stream ended without any response events")
+	}
+	return "", fmt.Errorf("%v: %w", responsesStreamError([]byte(`{"message":"stream ended without response.completed"}`), "stream_ended", requestID), io.ErrUnexpectedEOF)
 }
 
-// Non-streaming generation may not send headers until the entire answer is
-// ready. The streaming client's 30s header timeout must not override the
-// summary's request deadline. Clone its transport to retain proxy/TLS settings
-// without mutating the shared chat client or its connection pool.
+// Clone the transport so model generation can wait for headers up to its
+// context deadline without changing the shared 30s client used by other calls.
 func aiSummaryClient(shared *http.Client) *http.Client {
 	client := *shared
 	client.Timeout = 0 // The request context owns the full generation deadline.
@@ -1660,8 +1768,6 @@ func aiSummaryClient(shared *http.Client) *http.Client {
 // message. Sharing the serialization (same system, tools and message blocks)
 // lets providers with prefix caching serve the summary request from the
 // conversation's cached prefix instead of re-reading the whole history.
-
-const aiCompactionTimeout = 300 * time.Second
 
 // Whole-request guard, not a transcript cap: the body now carries the same
 // messages (images included) a chat request carries.
@@ -1701,7 +1807,8 @@ func (a *App) SummarizeAIContext(modelID, apiKey, baseURL, model, protocol, user
 	if err := json.Unmarshal([]byte(requestJSON), &neutral); err != nil {
 		return "", fmt.Errorf("AI_COMPACTION_INVALID_INPUT")
 	}
-	ctx, cancel := copilotCallContext(a.ctx, aiCompactionTimeout)
+	timeout := aiRequestTimeout(neutral)
+	ctx, cancel := copilotCallContext(a.ctx, timeout)
 	defer cancel()
 	if _, loaded := a.compactionCancels.LoadOrStore(requestID, cancel); loaded {
 		return "", fmt.Errorf("AI_COMPACTION_DUPLICATE_REQUEST")
@@ -1710,19 +1817,24 @@ func (a *App) SummarizeAIContext(modelID, apiKey, baseURL, model, protocol, user
 	if protocol == "copilot" {
 		return a.summarizeCopilot(ctx, apiKey, model, neutral)
 	}
-	shared, err := a.llmClientFor(proxyID)
+	client, err := a.llmInferenceClientFor(proxyID)
 	if err != nil {
 		return "", err
 	}
-	client := aiSummaryClient(shared)
-	defer client.CloseIdleConnections()
+	if proxyID != "" && proxyID != session.ProxyIDSystem {
+		defer client.CloseIdleConnections()
+	}
 
 	if protocol == "chatgpt" {
 		manager, err := a.chatGPTAuthManager()
 		if err != nil {
 			return "", err
 		}
-		accessToken, err := manager.AccountTokenWithClient(ctx, apiKey, client)
+		shared, err := a.llmClientFor(proxyID)
+		if err != nil {
+			return "", err
+		}
+		accessToken, err := manager.AccountTokenWithClient(ctx, apiKey, shared)
 		if err != nil {
 			return "", err
 		}
@@ -1819,6 +1931,9 @@ func (a *App) summarizeChatGPTPlan(ctx context.Context, client *http.Client, acc
 		}
 	}
 	if err := scanner.Err(); err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return "", aiTimeoutError{}
+		}
 		return "", err
 	}
 	if !completed {
@@ -2491,20 +2606,24 @@ func (a *App) SaveSkill(name, description, body string) error {
 // the same JSON shape (lowercase keys) so the frontend contract is
 // unchanged.
 type aiTokenEvent struct {
-	Text  string `json:"text"`
-	Index int    `json:"index"`
+	RequestID string `json:"requestId,omitempty"`
+	Text      string `json:"text"`
+	Index     int    `json:"index"`
 }
 
 type aiBlockStartEvent struct {
+	RequestID    string                 `json:"requestId,omitempty"`
 	Index        int                    `json:"index"`
 	ContentBlock map[string]interface{} `json:"content_block"`
 }
 
 type aiContentBlockStopEvent struct {
-	Index int `json:"index"`
+	RequestID string `json:"requestId,omitempty"`
+	Index     int    `json:"index"`
 }
 
 type aiInputJsonDeltaEvent struct {
+	RequestID   string `json:"requestId,omitempty"`
 	PartialJSON string `json:"partial_json"`
 }
 
@@ -2513,15 +2632,18 @@ type aiInputJsonDeltaEvent struct {
 // summary deltas). The frontend appends these to the current assistant
 // message's thinking buffer and renders them in the collapsible thinking box.
 type aiThinkingEvent struct {
-	Text  string `json:"text"`
-	Index int    `json:"index"`
+	RequestID string `json:"requestId,omitempty"`
+	Text      string `json:"text"`
+	Index     int    `json:"index"`
 }
 
 type aiMessageStartEvent struct {
-	Role string `json:"role"`
+	RequestID string `json:"requestId,omitempty"`
+	Role      string `json:"role"`
 }
 
 type aiDoneEvent struct {
+	RequestID  string                 `json:"requestId,omitempty"`
 	Message    map[string]interface{} `json:"message"`
 	Usage      map[string]interface{} `json:"usage,omitempty"`
 	StopReason string                 `json:"stop_reason"`
@@ -2560,6 +2682,7 @@ type openaiStreamChoice struct {
 
 type openaiStreamEvent struct {
 	Choices []openaiStreamChoice `json:"choices"`
+	Error   json.RawMessage      `json:"error"`
 }
 
 // F-306: typed SSE shapes for OpenAI Responses events. The wrapper
@@ -2854,7 +2977,7 @@ func upstreamError(status int, body []byte, hasImages bool) error {
 			return fmt.Errorf("%w: %s", errAttachmentTooLargePixels, detail)
 		}
 	}
-	return fmt.Errorf("HTTP %d: %s", status, string(body))
+	return &aiHTTPError{status: status, err: fmt.Errorf("HTTP %d: %s", status, string(body))}
 }
 
 // upstreamErrorDetail extracts the human-readable message from an OpenAI- or
@@ -3187,4 +3310,214 @@ func snapshotJSONValue(v any) any {
 	default:
 		return v
 	}
+}
+
+// chatGPTAuthManager is desktop-only: ChatGPT subscription credentials belong
+// to the local OS keychain and must never be exposed through the remote server.
+func (a *App) chatGPTAuthManager() (*siwc.Manager, error) {
+	if serverMode {
+		return nil, errors.New("Sign in with ChatGPT is only available in the desktop app")
+	}
+	if a.chatGPTManager != nil {
+		return a.chatGPTManager, nil
+	}
+	a.chatGPTOnce.Do(func() {
+		if a.app == nil || a.app.Browser == nil {
+			a.chatGPTManagerErr = errors.New("ChatGPT sign-in is unavailable before the desktop app starts")
+			return
+		}
+		a.chatGPTManager = siwc.NewManager(sync.NewKeychain(), a.llmHTTPClient(), func(target string) error {
+			return a.app.Browser.OpenURL(target)
+		})
+	})
+	if a.chatGPTManagerErr != nil {
+		return nil, a.chatGPTManagerErr
+	}
+	if a.chatGPTManager == nil {
+		return nil, errors.New("ChatGPT sign-in is unavailable")
+	}
+	return a.chatGPTManager, nil
+}
+
+// GetChatGPTAccounts returns non-secret account summaries for Settings.
+func (a *App) GetChatGPTAccounts() ([]siwc.AccountSummary, error) {
+	manager, err := a.chatGPTAuthManager()
+	if err != nil {
+		return nil, err
+	}
+	return manager.Accounts()
+}
+
+// SignInWithChatGPT opens the system browser for the official local OAuth flow.
+// Pass an existing account ID to reconnect that registration; leave it empty to
+// add another ChatGPT account.
+func (a *App) SignInWithChatGPT(existingAccountID string) (siwc.AccountSummary, error) {
+	manager, err := a.chatGPTAuthManager()
+	if err != nil {
+		return siwc.AccountSummary{}, err
+	}
+	return manager.SignIn(a.ctx, existingAccountID)
+}
+
+// DisconnectChatGPTAccount revokes the refresh token and removes local secrets.
+func (a *App) DisconnectChatGPTAccount(accountID string) error {
+	manager, err := a.chatGPTAuthManager()
+	if err != nil {
+		return err
+	}
+	return manager.Disconnect(a.ctx, accountID)
+}
+
+// copilotAuthManager is desktop-only. Copilot credentials live in the OS
+// keychain; uniTerm exposes only safe account metadata.
+func (a *App) copilotAuthManager() (*copilot.Manager, error) {
+	if serverMode {
+		return nil, errors.New("GitHub Copilot sign-in is only available in the desktop app")
+	}
+	if !copilotPlatformSupported(runtime.GOOS) {
+		return nil, errors.New("GitHub Copilot sign-in is supported on Windows, macOS, and Linux desktop apps only")
+	}
+	if a.copilotManager != nil {
+		return a.copilotManager, nil
+	}
+	a.copilotOnce.Do(func() {
+		if a.app == nil || a.app.Browser == nil {
+			a.copilotManagerErr = errors.New("GitHub Copilot sign-in is unavailable before the desktop app starts")
+			return
+		}
+		a.copilotManager = copilot.NewManager(sync.NewKeychain(), a.llmHTTPClient(), func(target string) error {
+			return a.app.Browser.OpenURL(target)
+		})
+	})
+	if a.copilotManagerErr != nil {
+		return nil, a.copilotManagerErr
+	}
+	if a.copilotManager == nil {
+		return nil, errors.New("GitHub Copilot sign-in is unavailable")
+	}
+	return a.copilotManager, nil
+}
+
+func copilotPlatformSupported(platform string) bool {
+	switch platform {
+	case "windows", "darwin", "linux":
+		return true
+	default:
+		return false
+	}
+}
+
+func copilotCallContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	return context.WithTimeout(parent, timeout)
+}
+
+// GetCopilotAccounts returns GitHub account metadata without credential values.
+func (a *App) GetCopilotAccounts() ([]copilot.AccountSummary, error) {
+	manager, err := a.copilotAuthManager()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := copilotCallContext(a.ctx, 30*time.Second)
+	defer cancel()
+	return manager.Accounts(ctx)
+}
+
+// BeginCopilotSignIn opens GitHub's device authorization page and returns a
+// short-lived one-time code for the UI to display.
+func (a *App) BeginCopilotSignIn() (copilot.LoginChallenge, error) {
+	manager, err := a.copilotAuthManager()
+	if err != nil {
+		return copilot.LoginChallenge{}, err
+	}
+	ctx, cancel := copilotCallContext(a.ctx, 30*time.Second)
+	defer cancel()
+	return manager.BeginSignIn(ctx)
+}
+
+// CompleteCopilotSignIn polls GitHub until the user authorizes the one-time
+// device code, then stores the resulting credentials in the OS keychain.
+func (a *App) CompleteCopilotSignIn(flowID string) ([]copilot.AccountSummary, error) {
+	manager, err := a.copilotAuthManager()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := copilotCallContext(a.ctx, 15*time.Minute)
+	defer cancel()
+	return manager.CompleteSignIn(ctx, flowID)
+}
+
+// DisconnectCopilotAccount removes the selected account from the local
+// keychain without returning or persisting token material.
+func (a *App) DisconnectCopilotAccount(accountID string) error {
+	manager, err := a.copilotAuthManager()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := copilotCallContext(a.ctx, 30*time.Second)
+	defer cancel()
+	return manager.DisconnectAccount(ctx, accountID)
+}
+
+// chatCompletionCopilot translates uniTerm's Anthropic-shaped model request to
+// the Copilot gateway's OpenAI-compatible endpoint and returns an
+// Anthropic-shaped response for the existing frontend/tool runner.
+func (a *App) chatCompletionCopilot(accountID, model string, request map[string]interface{}, state *aiRequestState) (string, error) {
+	manager, err := a.copilotAuthManager()
+	if err != nil {
+		return "", err
+	}
+	messages, ok := request["messages"].([]interface{})
+	if !ok {
+		return "", errors.New("invalid Copilot request: messages must be an array")
+	}
+	tools, _ := request["tools"].([]interface{})
+	system, _ := request["system"].(string)
+	client, err := a.llmInferenceClientFor(session.ProxyIDSystem)
+	if err != nil {
+		return "", err
+	}
+	// Authentication and model discovery are not inference attempts.
+	authCtx, cancelAuth := context.WithTimeout(state.ctx, 30*time.Second)
+	prepared, err := manager.PrepareCompletion(authCtx, accountID, model, system, messages, tools)
+	cancelAuth()
+	if err != nil {
+		return "", err
+	}
+	return state.run(a, func() (string, error) {
+		ctx, cancel := context.WithTimeout(state.ctx, state.timeout)
+		defer cancel()
+		response, err := prepared.Complete(ctx, func(text string) {
+			state.emit(a, "ai:token", aiTokenEvent{Text: text, Index: 0})
+		}, client, func(payload string) { state.observe("openai", payload) })
+		if ctx.Err() == context.DeadlineExceeded {
+			return "", aiTimeoutError{}
+		}
+		return response, err
+	})
+}
+
+// summarizeCopilot reuses the conversation adapter without exposing tools to the
+// summary turn, so compaction cannot execute a local tool.
+func (a *App) summarizeCopilot(ctx context.Context, accountID, model string, request map[string]interface{}) (string, error) {
+	manager, err := a.copilotAuthManager()
+	if err != nil {
+		return "", err
+	}
+	messages, ok := request["messages"].([]interface{})
+	if !ok {
+		return "", errors.New("invalid Copilot summary request: messages must be an array")
+	}
+	system, _ := request["system"].(string)
+	client, err := a.llmInferenceClientFor(session.ProxyIDSystem)
+	if err != nil {
+		return "", err
+	}
+	response, err := manager.Complete(ctx, accountID, model, system, messages, nil, nil, client)
+	if err != nil {
+		return "", err
+	}
+	return copilot.ExtractTextResponse(response)
 }

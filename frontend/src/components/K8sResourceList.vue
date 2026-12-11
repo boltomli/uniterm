@@ -42,7 +42,7 @@
           <button class="btn btn-ghost btn-icon btn-sm" :title="t('k8s.actionEdit')" @click.stop="emit('open-yaml', row)">
             <Pencil :size="lucideSize('0.875rem')" />
           </button>
-          <button class="btn btn-ghost btn-icon btn-sm danger" :title="t('k8s.actionDelete')" @click.stop="onDeleteCr(row)">
+          <button class="btn btn-ghost btn-icon btn-sm danger" :title="t('common.delete')" @click.stop="onDeleteCr(row)">
             <Trash2 :size="lucideSize('0.875rem')" />
           </button>
         </template>
@@ -343,7 +343,7 @@ const actionMeta: Record<string, { icon: (row: any) => any; title: (row: any) =>
     run: (row) => onCommand('cordon', row),
   },
   drain:    { icon: () => CirclePower,     title: () => t('k8s.actionDrain'),    run: (row) => onCommand('drain', row) },
-  delete:   { icon: () => Trash2,          title: () => t('k8s.actionDelete'), danger: true, run: (row) => onCommand('delete', row) },
+  delete:   { icon: () => Trash2,          title: () => t('common.delete'), danger: true, run: (row) => onCommand('delete', row) },
 }
 
 const actionColWidth = computed(() => {
@@ -407,7 +407,7 @@ async function onCommand(cmd: string, row: any) {
     } else if (cmd === 'cordon') {
       const unschedulable = !row.spec?.unschedulable
       await ElMessageBox.confirm(t(unschedulable ? 'k8s.cordonConfirm' : 'k8s.uncordonConfirm', { name: row.metadata?.name }), t('k8s.confirmTitle'), { type: 'warning', confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel') })
-      await cordonNode(props.connId, row.metadata?.name, unschedulable); ElMessage.success(t('k8s.done')); emit('changed')
+      await cordonNode(props.connId, row.metadata?.name, unschedulable); ElMessage.success(t('common.done')); emit('changed')
     } else if (cmd === 'drain') {
       await ElMessageBox.confirm(t('k8s.drainConfirm', { name: row.metadata?.name }), t('k8s.confirmTitle'), { type: 'warning', confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel') })
       const r = await drainNode(props.connId, row.metadata?.name); ElMessage.success(t('k8s.drained', { evicted: r.evicted, skipped: r.skipped }) + (r.errors.length ? t('k8s.drainErrors', { count: r.errors.length }) : ''))

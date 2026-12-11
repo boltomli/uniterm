@@ -46,7 +46,7 @@
         <button
           v-if="activeView"
           class="panel-more-btn"
-          :title="t('sidebar.more')"
+          :title="t('common.more')"
           @click.stop="toggleMoreMenu($event)"
         >
           <el-icon><MoreHorizontal :size="lucideSize('0.875rem')" /></el-icon>
@@ -136,7 +136,7 @@
           </MenuSubmenu>
           <MenuItem iconic @click="hideActivePanel">{{ t('sidebar.hidePanel') }}</MenuItem>
         </Menu>
-        <button class="icon-btn" @click="emit('collapse')" :title="t('sidebar.collapse')">
+        <button class="icon-btn" @click="emit('collapse')" :title="t('common.collapse')">
           <el-icon><X :size="lucideSize('0.875rem')" /></el-icon>
         </button>
       </div>
@@ -201,7 +201,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { Check, MoreHorizontal, X, Network, FolderTree, Activity, ArrowRightLeft, Zap, Clock, Palette, Send, NotebookPen, Sparkles } from '@lucide/vue'
+import { Check, MoreHorizontal, X, Network, FolderTree, Activity, ArrowRightLeft, Zap, Clock, Palette, Send, NotebookPen, Sparkles, SquareTerminal } from '@lucide/vue'
 import { useI18n } from '../i18n'
 import { useUiLayoutStore, DOCK_MIN_SIZE, type PanelLocation, type SidebarView } from '../stores/uiLayoutStore'
 import { useSettingsStore } from '../stores/settingsStore'
@@ -281,6 +281,7 @@ const PANEL_VIEW_ICONS: Record<string, any> = {
   commandSend: Send,
   notes: NotebookPen,
   ai: Sparkles,
+  tmux: SquareTerminal,
 }
 
 // This dock's tabs: visible views effectively docked here, in persisted
@@ -716,9 +717,14 @@ defineExpose({
   cursor: col-resize;
 }
 
-/* Hover or crossing-grip hint: accent bar filling the 4px gutter */
-.resize-handle:hover::after,
-.resize-handle.hint::after {
+/* Hover or crossing-grip hint: accent bar filling the 4px gutter. The bar
+   is always in the DOM but transparent: both hover and the grip-driven
+   hint fade it in after a short delay (VS Code-style) so sweeping the
+   pointer across the gutter lights nothing; unhover fades out immediately.
+   The hint path is safe to delay because SplitterCrossings applies its
+   hint classes with a minimal diff — no per-frame class churn to restart
+   the transition. */
+.resize-handle::after {
   content: '';
   position: absolute;
   top: 0;
@@ -727,6 +733,13 @@ defineExpose({
   right: 0;
   background: var(--accent);
   box-shadow: 0 0 0.375rem var(--accent-glow);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.resize-handle:hover::after,
+.resize-handle.hint::after {
+  opacity: 1;
+  transition-delay: 0.2s;
 }
 
 /* ── Tab strip (shared look; per-dock padding/label tweaks below) ── */

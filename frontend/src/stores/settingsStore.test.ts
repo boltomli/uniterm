@@ -1,204 +1,47 @@
-// Regression tests for security.md「前端核心」:
-//   correctness — a failed LoadSettings left `settings` holding DEFAULT_SETTINGS
-//     (loaded=true anyway), so any subsequent mutator or the deep ai watcher
-//     wrote the defaults over the user's real settings.json.
-//   correctness — store:settings:changed re-merged legacy settings.json over
-//     the live settings.value.ai, dragging stale models back.
-//   correctness — DEFAULT_SETTINGS was shallow-copied ({ ...DEFAULT_SETTINGS }),
-//     so mutating the store mutated the defaults themselves ("reset" stopped
-//     resetting); aiConfigStore shared the default model objects too.
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { Events } from '@wailsio/runtime'
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { setActivePinia, createPinia } from 'pinia'
+const { eventsHandlers } = vi.hoisted(() => ({ eventsHandlers: {} as Record<string, (ev: { data: unknown }) => void> }))
 
-const { mockLoadSettings, mockSaveSettings, mockLoadAIModels, mockSaveAIModels, handlers } = vi.hoisted(() => {
-  const handlers: Record<string, (ev: { data: unknown }) => void> = {}
-  return {
-    mockLoadSettings: vi.fn(),
-    mockSaveSettings: vi.fn().mockResolvedValue(undefined),
-    mockLoadAIModels: vi.fn().mockResolvedValue(undefined),
-    mockSaveAIModels: vi.fn().mockResolvedValue(undefined),
-    handlers,
-  }
+vi.hoisted(() => {
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: false, addEventListener: () => {} }) })
+  vi.stubGlobal('document', { createElement: () => ({}), documentElement: { dataset: {}, style: {} } })
+  vi.stubGlobal('localStorage', { setItem: () => {} })
+  vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }))
 })
-
 vi.mock('@wailsio/runtime', () => ({
   Events: {
-    On: vi.fn((name: string, handler: (ev: { data: unknown }) => void) => {
-      handlers[name] = handler
-      return () => { delete handlers[name] }
+    On: vi.fn((name: string, cb: (ev: { data: unknown }) => void) => {
+      eventsHandlers[name] = cb
+      return () => { delete eventsHandlers[name] }
     }),
-    Off: vi.fn(),
   },
 }))
-
 vi.mock('../i18n', () => ({ setLocale: vi.fn() }))
-
 vi.mock('../../bindings/github.com/ys-ll/uniterm/app', () => ({
-  LoadSettings: mockLoadSettings,
-  SaveSettings: mockSaveSettings,
-  LoadLocalState: vi.fn().mockResolvedValue({}),
-  SaveLocalState: vi.fn().mockResolvedValue(undefined),
-  GetAvailableShells: vi.fn().mockResolvedValue([]),
-  SetDefaultSessionLogDir: vi.fn().mockResolvedValue(undefined),
-  LoadAIModels: mockLoadAIModels,
-  SaveAIModels: mockSaveAIModels,
+  LoadSettings: vi.fn(), SaveSettings: vi.fn(), LoadLocalState: vi.fn(), SaveLocalState: vi.fn(),
+  LoadAIModels: vi.fn(), SaveAIModels: vi.fn(), GetAvailableShells: vi.fn(), SetDefaultSessionLogDir: vi.fn(),
 }))
-
+import { LoadSettings, SaveSettings, LoadLocalState, SaveLocalState, LoadAIModels, SaveAIModels, GetAvailableShells, SetDefaultSessionLogDir } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { useSettingsStore } from './settingsStore'
-import { useAIConfigStore } from './aiConfigStore'
 import { useLocalStateStore } from './localStateStore'
-import { LoadLocalState, SaveLocalState, LoadSettings, SaveSettings, LoadAIModels, SaveAIModels, GetAvailableShells, SetDefaultSessionLogDir } from '../../bindings/github.com/ys-ll/uniterm/app'
-import { DEFAULT_SETTINGS } from '../types/settings'
-import { nextTick } from 'vue'
+import { useAIConfigStore } from './aiConfigStore'
 
-function stubBrowserGlobals() {
-  vi.stubGlobal('window', {
-    matchMedia: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
-  })
-  vi.stubGlobal('document', { documentElement: { style: {}, dataset: {} } })
-  vi.stubGlobal('localStorage', { setItem: vi.fn(), getItem: vi.fn(() => null) })
-}
-
-describe('failed settings load never writes defaults (security.md FE-Medium)', () => {
-  beforeEach(() => {
-    setActivePinia(createPinia())
-    vi.clearAllMocks()
-    stubBrowserGlobals()
-  })
-
-  it('blocks every mutator after LoadSettings fails', async () => {
-    mockLoadSettings.mockRejectedValue(new Error('corrupt json'))
-    const store = useSettingsStore()
-    await store.init()
-
-    // Explicit mutators must not persist the default blob over settings.json.
-    store.updateTheme('light')
-    store.updateTerminal({ fontSize: 20 })
-    store.addModel({
-      id: 'x', name: 'X', apiKey: '', baseURL: 'https://api.openai.com/v1',
-      model: 'gpt-4o', protocol: 'anthropic',
-    })
-    // Direct deep mutation through the ai deep-watcher must not persist either.
-    store.settings.ai.maxTurns = 99
-
-    // Explicit mutators call save() unawaited; the deep watcher flushes on
-    // nextTick. Await both signals rather than a guessed delay.
-    await Promise.resolve()
-    await nextTick()
-    expect(mockSaveSettings).not.toHaveBeenCalled()
-  })
-
-  it('saves normally when LoadSettings succeeds', async () => {
-    mockLoadSettings.mockResolvedValue({ ...DEFAULT_SETTINGS, theme: 'dark' })
-    const store = useSettingsStore()
-    await store.init()
-
-    store.updateTheme('light')
-    await nextTick()
-    expect(mockSaveSettings).toHaveBeenCalledTimes(1)
-  })
-
-  it('keeps DEFAULT_SETTINGS pristine when a failed load is followed by mutations', async () => {
-    mockLoadSettings.mockRejectedValue(new Error('corrupt json'))
-    const store = useSettingsStore()
-    await store.init()
-
-    store.settings.terminal.fontSize = 99
-    store.settings.ai.models.push({
-      id: 'leak', name: 'Leak', apiKey: '', baseURL: 'x', model: 'm', protocol: 'anthropic',
-    })
-    store.settings.ai.maxTurns = 77
-
-    expect(DEFAULT_SETTINGS.terminal.fontSize).toBe(14)
-    expect(DEFAULT_SETTINGS.ai.models).toHaveLength(1)
-    expect(DEFAULT_SETTINGS.ai.maxTurns).toBe(20)
-  })
+const models = ['a', 'b'].map(id => ({ id, name: id, model: id, baseURL: 'https://example.com', apiKey: '', protocol: 'responses' }))
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.clearAllMocks()
+  vi.mocked(LoadSettings).mockResolvedValue({ ai: { maxTurns: 20, models: models.map(model => ({ ...model })), activeModelId: 'b' } } as any)
+  vi.mocked(LoadLocalState).mockResolvedValue({ sidebarVisible: false } as any)
+  vi.mocked(LoadAIModels).mockResolvedValue({ models: models.map(model => ({ ...model })), maxTurns: 20 } as any)
+  vi.mocked(SaveLocalState).mockResolvedValue(undefined)
+  vi.mocked(SaveSettings).mockResolvedValue(undefined)
+  vi.mocked(GetAvailableShells).mockResolvedValue([])
+  vi.mocked(SetDefaultSessionLogDir).mockResolvedValue(undefined)
 })
-
-describe('store:settings:changed keeps the live ai slice (security.md FE-Medium)', () => {
-  beforeEach(() => {
-    setActivePinia(createPinia())
-    vi.clearAllMocks()
-    stubBrowserGlobals()
-  })
-
-  it('does not let a legacy settings.json pull stale models back over settings.value.ai', async () => {
-    mockLoadSettings.mockResolvedValue({ ...DEFAULT_SETTINGS })
-    const store = useSettingsStore()
-    await store.init()
-
-    const liveModels = [
-      { id: 'fresh', name: 'Fresh', apiKey: 'k', baseURL: 'https://api.openai.com/v1', model: 'gpt-4o', protocol: 'anthropic' as const },
-    ]
-    store.settings.ai.models = liveModels
-
-    handlers['store:settings:changed']?.({
-      data: {
-        ...DEFAULT_SETTINGS,
-        ai: {
-          maxTurns: 5,
-          models: [{ id: 'stale', name: 'Stale', apiKey: '', baseURL: '', model: 'old', protocol: 'anthropic' }],
-        },
-      },
-    })
-
-    expect(store.settings.ai.models.map(m => m.id)).toEqual(['fresh'])
-    expect(store.settings.ai.maxTurns).toBe(20)
-    // Non-ai fields still come from the sync payload.
-    expect(store.settings.theme).toBe(DEFAULT_SETTINGS.theme)
-  })
-})
-
-describe('DEFAULT_SETTINGS is cloned, never shared (security.md FE-Medium)', () => {
-  beforeEach(() => {
-    setActivePinia(createPinia())
-    vi.clearAllMocks()
-    stubBrowserGlobals()
-  })
-
-  it('does not share model objects with DEFAULT_SETTINGS via aiConfigStore', async () => {
-    mockLoadAIModels.mockResolvedValue(undefined)
-    const cfg = useAIConfigStore()
-    await cfg.load()
-
-    expect(cfg.models[0]).not.toBe(DEFAULT_SETTINGS.ai.models[0])
-    cfg.models[0].name = 'Mutated'
-    cfg.models.push({
-      id: 'extra', name: 'Extra', apiKey: '', baseURL: '', model: '', protocol: 'anthropic',
-    })
-
-    expect(DEFAULT_SETTINGS.ai.models).toHaveLength(1)
-    expect(DEFAULT_SETTINGS.ai.models[0].name).toBe('Default')
-  })
-
-  it('does not share the terminal object between the store and DEFAULT_SETTINGS', async () => {
-    mockLoadSettings.mockRejectedValue(new Error('corrupt json'))
-    const store = useSettingsStore()
-    await store.init()
-
-    expect(store.settings.terminal).not.toBe(DEFAULT_SETTINGS.terminal)
-    store.settings.terminal.fontSize = 99
-    expect(DEFAULT_SETTINGS.terminal.fontSize).toBe(14)
-  })
-})
-
-// ── active AI model migration (main) ──
-const MIGRATION_MODELS = ['a', 'b'].map(id => ({ id, name: id, model: id, baseURL: 'https://example.com', apiKey: '', protocol: 'responses' }))
 
 describe('active AI model migration', () => {
-  beforeEach(() => {
-    setActivePinia(createPinia())
-    vi.clearAllMocks()
-    vi.mocked(LoadSettings).mockResolvedValue({ ai: { maxTurns: 20, models: MIGRATION_MODELS, activeModelId: 'b' } } as any)
-    vi.mocked(LoadLocalState).mockResolvedValue({ sidebarVisible: false } as any)
-    vi.mocked(LoadAIModels).mockResolvedValue({ models: MIGRATION_MODELS, maxTurns: 20 } as any)
-    vi.mocked(SaveLocalState).mockResolvedValue(undefined)
-    vi.mocked(SaveSettings).mockResolvedValue(undefined)
-    vi.mocked(GetAvailableShells).mockResolvedValue([])
-    vi.mocked(SetDefaultSessionLogDir).mockResolvedValue(undefined)
-  })
   it('saves the old choice locally before removing it from settings', async () => {
     const store = useSettingsStore()
     await store.init()
@@ -235,6 +78,73 @@ describe('active AI model migration', () => {
   })
 })
 
+describe('AI retry preferences', () => {
+  it('defaults legacy settings to five retries and a two-second interval', async () => {
+    const store = useSettingsStore()
+    await store.init()
+    expect(store.ai).toMatchObject({ retryCount: 5, retryIntervalSeconds: 2 })
+    expect(useAIConfigStore()).toMatchObject({ retryCount: 5, retryIntervalSeconds: 2 })
+  })
+
+  it.each([[0, 0], [3, 15], [10, 3600]])('round-trips retries %i / interval %i through both stores', async (retryCount, retryIntervalSeconds) => {
+    const store = useSettingsStore()
+    await store.init()
+    const preferences = { retryCount, retryIntervalSeconds }
+    Object.assign(store.settings.ai, preferences)
+    await store.save()
+    const savedAI = JSON.parse(JSON.stringify(vi.mocked(SaveAIModels).mock.calls.slice(-1)[0][0]))
+    const savedSettings = JSON.parse(JSON.stringify(vi.mocked(SaveSettings).mock.calls.slice(-1)[0][0]))
+    expect(savedAI).toMatchObject(preferences)
+    expect(savedSettings.ai).toMatchObject(preferences)
+    vi.mocked(LoadAIModels).mockResolvedValue(savedAI)
+    vi.mocked(LoadSettings).mockResolvedValue(savedSettings)
+    setActivePinia(createPinia())
+    const restarted = useSettingsStore()
+    await restarted.init()
+    expect(restarted.ai).toMatchObject(preferences)
+    await restarted.reload()
+    expect(restarted.ai).toMatchObject(preferences)
+  })
+
+  it.each([
+    [undefined, undefined], [null, null], [-1, -1], [11, 3601], [1.5, 0.5], [NaN, Infinity],
+  ])('normalizes invalid or missing retries %s / interval %s on load and save', async (retryCount, retryIntervalSeconds) => {
+    vi.mocked(LoadAIModels).mockResolvedValue({ models, retryCount, retryIntervalSeconds } as any)
+    const store = useSettingsStore()
+    await store.init()
+    expect(store.ai).toMatchObject({ retryCount: 5, retryIntervalSeconds: 2 })
+    Object.assign(store.settings.ai, { retryCount, retryIntervalSeconds })
+    await store.save()
+    expect(vi.mocked(SaveSettings).mock.calls.slice(-1)[0][0].ai).toMatchObject({ retryCount: 5, retryIntervalSeconds: 2 })
+    expect(vi.mocked(SaveAIModels).mock.calls.slice(-1)[0][0]).toMatchObject({ retryCount: 5, retryIntervalSeconds: 2 })
+    const config = useAIConfigStore()
+    Object.assign(config, { retryCount, retryIntervalSeconds })
+    await config.save()
+    expect(vi.mocked(SaveAIModels).mock.calls.slice(-1)[0][0]).toMatchObject({ retryCount: 5, retryIntervalSeconds: 2 })
+  })
+
+  it.each([
+    [{ retryCount: 0, retryIntervalSeconds: 0 }, { retryCount: 0, retryIntervalSeconds: 0 }],
+    [{ retryCount: 7, retryIntervalSeconds: 20 }, { retryCount: 7, retryIntervalSeconds: 20 }],
+    [{}, { retryCount: 5, retryIntervalSeconds: 2 }],
+    [{ retryCount: 99, retryIntervalSeconds: -1 }, { retryCount: 5, retryIntervalSeconds: 2 }],
+  ])('preserves and normalizes retries received through both sync events: %j', async (preferences, expected) => {
+    const store = useSettingsStore()
+    await store.init()
+    vi.mocked(SaveSettings).mockClear()
+    vi.mocked(SaveAIModels).mockClear()
+    const settingsListener = vi.mocked(Events.On).mock.calls.find(call => call[0] === 'store:settings:changed')![1]
+    settingsListener({ data: { ai: { models, ...preferences } } } as any)
+    expect(store.ai).toMatchObject(expected)
+    const aiListener = vi.mocked(Events.On).mock.calls.find(call => call[0] === 'store:ai:changed')![1]
+    aiListener({ data: { models, ...preferences } } as any)
+    expect(store.ai).toMatchObject(expected)
+    expect(useAIConfigStore()).toMatchObject(expected)
+    expect(SaveSettings).not.toHaveBeenCalled()
+    expect(SaveAIModels).not.toHaveBeenCalled()
+  })
+})
+
 describe('AI context preferences', () => {
   it('defaults legacy configurations to automatic 96K compaction with the current model', async () => {
     const store = useSettingsStore()
@@ -246,14 +156,17 @@ describe('AI context preferences', () => {
     const store = useSettingsStore()
     await store.init()
     Object.assign(store.settings.ai, { autoCompact: false, contextTokenBudget: 512000, summaryModelId: 'a' })
+    store.settings.ai.models[0].requestTimeoutSeconds = 1200
     await store.save()
     const saved = JSON.parse(JSON.stringify(vi.mocked(SaveAIModels).mock.calls.slice(-1)[0][0]))
     expect(saved).toMatchObject({ autoCompact: false, contextTokenBudget: 512000, summaryModelId: 'a' })
+    expect(saved.models[0].requestTimeoutSeconds).toBe(1200)
     vi.mocked(LoadAIModels).mockResolvedValue(saved)
     setActivePinia(createPinia())
     const restarted = useSettingsStore()
     await restarted.init()
     expect(restarted.ai).toMatchObject({ autoCompact: false, contextTokenBudget: 512000, summaryModelId: 'a' })
+    expect(restarted.ai.models[0].requestTimeoutSeconds).toBe(1200)
   })
 
   it('resets the summary model selection when the selected model is removed', async () => {
@@ -265,16 +178,119 @@ describe('AI context preferences', () => {
   })
 
   it('applies context preferences received through cloud sync', async () => {
-    const models = ['a', 'b'].map(id => ({ id, name: id, model: id, baseURL: 'https://example.com', apiKey: '', protocol: 'responses' }))
-    // This describe shares the file's mocks with the tests above: start from a
-    // fresh pinia and drop the earlier stores' Events.On registrations, so the
-    // lookup below finds THIS store's handler instead of a disposed one.
-    setActivePinia(createPinia())
-    vi.mocked(Events.On).mockClear()
     const store = useSettingsStore()
     await store.init()
     const listener = vi.mocked(Events.On).mock.calls.find(call => call[0] === 'store:ai:changed')![1]
     listener({ data: { models, maxTurns: 20, autoCompact: false, contextTokenBudget: 1000000, summaryModelId: 'b' } } as any)
     expect(store.ai).toMatchObject({ autoCompact: false, contextTokenBudget: 1000000, summaryModelId: 'b' })
+  })
+})
+
+// ── sec/high-fixes security suites ──
+import { nextTick } from 'vue'
+import { DEFAULT_SETTINGS } from '../types/settings'
+describe('failed settings load never writes defaults (security.md FE-Medium)', () => {
+  it('blocks every mutator after LoadSettings fails', async () => {
+    vi.mocked(LoadSettings).mockRejectedValue(new Error('corrupt json'))
+    const store = useSettingsStore()
+    await store.init()
+
+    // Explicit mutators must not persist the default blob over settings.json.
+    store.updateTheme('light')
+    store.updateTerminal({ fontSize: 20 })
+    store.addModel({
+      id: 'x', name: 'X', apiKey: '', baseURL: 'https://api.openai.com/v1',
+      model: 'gpt-4o', protocol: 'anthropic',
+    })
+    // Direct deep mutation through the ai deep-watcher must not persist either.
+    store.settings.ai.maxTurns = 99
+
+    // Explicit mutators call save() unawaited; the deep watcher flushes on
+    // nextTick. Await both signals rather than a guessed delay.
+    await Promise.resolve()
+    await nextTick()
+    expect(vi.mocked(SaveSettings)).not.toHaveBeenCalled()
+  })
+
+  it('saves normally when LoadSettings succeeds', async () => {
+    vi.mocked(LoadSettings).mockResolvedValue({ ...DEFAULT_SETTINGS, theme: 'dark' })
+    const store = useSettingsStore()
+    await store.init()
+
+    store.updateTheme('light')
+    await nextTick()
+    expect(vi.mocked(SaveSettings)).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps DEFAULT_SETTINGS pristine when a failed load is followed by mutations', async () => {
+    vi.mocked(LoadSettings).mockRejectedValue(new Error('corrupt json'))
+    const store = useSettingsStore()
+    await store.init()
+
+    store.settings.terminal.fontSize = 99
+    store.settings.ai.models.push({
+      id: 'leak', name: 'Leak', apiKey: '', baseURL: 'x', model: 'm', protocol: 'anthropic',
+    })
+    store.settings.ai.maxTurns = 77
+
+    expect(DEFAULT_SETTINGS.terminal.fontSize).toBe(14)
+    expect(DEFAULT_SETTINGS.ai.models).toHaveLength(1)
+    expect(DEFAULT_SETTINGS.ai.maxTurns).toBe(20)
+  })
+})
+
+describe('store:settings:changed keeps the live ai slice (security.md FE-Medium)', () => {
+  it('does not let a legacy settings.json pull stale models back over settings.value.ai', async () => {
+    vi.mocked(LoadSettings).mockResolvedValue({ ...DEFAULT_SETTINGS })
+    const store = useSettingsStore()
+    await store.init()
+
+    const liveModels = [
+      { id: 'fresh', name: 'Fresh', apiKey: 'k', baseURL: 'https://api.openai.com/v1', model: 'gpt-4o', protocol: 'anthropic' as const },
+    ]
+    store.settings.ai.models = liveModels
+
+    eventsHandlers['store:settings:changed']?.({
+      data: {
+        ...DEFAULT_SETTINGS,
+        ai: {
+          maxTurns: 5,
+          models: [{ id: 'stale', name: 'Stale', apiKey: '', baseURL: '', model: 'old', protocol: 'anthropic' }],
+        },
+      },
+    })
+
+    expect(store.settings.ai.models.map(m => m.id)).toEqual(['fresh'])
+    // Scalar preferences still follow the payload.
+    expect(store.settings.ai.maxTurns).toBe(5)
+    // Non-ai fields still come from the sync payload.
+    expect(store.settings.theme).toBe(DEFAULT_SETTINGS.theme)
+  })
+})
+
+describe('DEFAULT_SETTINGS is cloned, never shared (security.md FE-Medium)', () => {
+  it('does not share model objects with DEFAULT_SETTINGS via aiConfigStore', async () => {
+    vi.mocked(LoadAIModels).mockResolvedValue(undefined)
+    const cfg = useAIConfigStore()
+    await cfg.load()
+
+    expect(cfg.models[0]).not.toBe(DEFAULT_SETTINGS.ai.models[0])
+    cfg.models[0].name = 'Mutated'
+    cfg.models.push({
+      id: 'extra', name: 'Extra', apiKey: '', baseURL: '', model: '', protocol: 'anthropic',
+    })
+
+    expect(DEFAULT_SETTINGS.ai.models).toHaveLength(1)
+    expect(DEFAULT_SETTINGS.ai.models[0].name).toBe('Default')
+  })
+
+  it('does not share the terminal object between the store and DEFAULT_SETTINGS', async () => {
+    vi.mocked(LoadSettings).mockRejectedValue(new Error('corrupt json'))
+    const store = useSettingsStore()
+    await store.init()
+
+    expect(store.settings.terminal).not.toBe(DEFAULT_SETTINGS.terminal)
+    store.settings.terminal.fontSize = 99
+    expect(DEFAULT_SETTINGS.terminal.fontSize).toBe(14)
   })
 })

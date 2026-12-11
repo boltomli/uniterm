@@ -69,7 +69,7 @@
       <button class="search-btn" @click="onSearchNext" :title="t('terminal.searchNext')">
         <ChevronDown :size="lucideSize('0.875rem')" />
       </button>
-      <button class="search-btn" @click="closeSearch" :title="t('ai.close')">
+      <button class="search-btn" @click="closeSearch" :title="t('common.close')">
         <el-icon><X :size="lucideSize('0.75rem')" /></el-icon>
       </button>
     </div>
@@ -90,7 +90,12 @@
         <div v-if="msgIndex === contextRecordIndex" class="ai-context-notice" :class="{ 'ai-context-record-failed': aiStore.contextRecord?.failed }" role="status">{{ aiStore.contextRecord?.text }}</div>
       </template>
       <div v-if="aiStore.contextRecord && contextRecordIndex < 0" class="ai-context-notice" :class="{ 'ai-context-record-failed': aiStore.contextRecord.failed }" role="status">{{ aiStore.contextRecord.text }}</div>
-      <div v-if="aiStore.isRunning || aiStore.pendingCommand || aiStore.pendingQuestion" class="ai-thinking">
+      <div v-if="aiStore.failedRequest && !busy" class="ai-context-notice" role="status">
+        <span>{{ t(aiStore.failedRequest.exhausted ? 'ai.retriesExhausted' : 'ai.requestFailed') }}</span>
+        <button class="ai-action-btn" @click="onRetryFailed">{{ t('ai.retryRequest') }}</button>
+        <button class="ai-action-btn" @click="aiStore.clearFailedRequest()">{{ t('ai.stop') }}</button>
+      </div>
+      <div v-if="aiStore.isRunning || aiStore.pendingCommand || aiStore.pendingQuestion" class="ai-thinking" role="status" aria-live="polite">
         <div class="thinking-row" :class="{ clickable: thinkingToggleVisible }" :title="thinkingToggleVisible ? t('ai.thinkingToggleHint') : undefined" @click="thinkingToggleVisible && toggleThinking()">
           <div class="thinking-text">{{ statusText }}</div>
           <span v-if="liveThinkingElapsed" class="thinking-panel-time">{{ liveThinkingElapsed }}</span>
@@ -115,7 +120,7 @@
 
     <!-- AI messages context menu -->
     <Menu ref="aiMenuRef" v-model:visible="aiMenuVisible">
-      <MenuItem @click="aiCopySelection">{{ t('terminal.copy') }}</MenuItem>
+      <MenuItem @click="aiCopySelection">{{ t('common.copy') }}</MenuItem>
       <MenuItem @click="aiAskSelection">{{ t('terminal.askAI') }}</MenuItem>
     </Menu>
 
@@ -124,7 +129,7 @@
     <Menu ref="msgCtxMenuRef" v-model:visible="msgCtxMenuVisible">
       <template v-if="msgCtxId">
         <template v-if="msgCtxHasSelection">
-          <MenuItem @click="aiCopySelection">{{ t('terminal.copy') }}</MenuItem>
+          <MenuItem @click="aiCopySelection">{{ t('common.copy') }}</MenuItem>
           <MenuItem @click="aiAskSelection">{{ t('terminal.askAI') }}</MenuItem>
           <MenuDivider />
         </template>
@@ -358,8 +363,8 @@ import { useCommandStore } from '../stores/commandStore'
 import { useTabStore } from '../stores/tabStore'
 import { usePanelStore } from '../stores/panelStore'
 import { useI18n } from '../i18n'
-import { runAgent, approveTool, rejectTool, continueAgent, answerQuestion, dismissQuestion } from '../services/agent'
-import { CancelChatStream, CancelAICompaction, SaveFileDialogFiltered, WriteFileBase64, ReadLocalAttachmentFile, ClipboardGetFiles, ClipboardReadFileChunkByID } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { runAgent, compactConversation, approveTool, rejectTool, continueAgent, answerQuestion, dismissQuestion } from '../services/agent'
+import { CancelAIRequest, CancelAICompaction, SaveFileDialogFiltered, WriteFileBase64, ReadLocalAttachmentFile, ClipboardGetFiles, ClipboardReadFileChunkByID } from '../../bindings/github.com/ys-ll/uniterm/app'
 import type { AIAttachment, AIReasoningPreference, AIReasoningEffort } from '../types/ai'
 import { isExecutionMode } from '../types/ai'
 import { REASONING_EFFORTS, normalizeReasoning } from '../services/aiReasoning'
@@ -526,6 +531,25 @@ function createHashTagSpan(panelTitle: string): HTMLSpanElement {
 const inputText = ref('')
 const hasSkillTag = ref(false)
 const hasCommandTag = ref(false)
+
+// Reuse saved user text across retained sessions, including after a fresh restart.
+const inputHistory = computed(() => aiStore.sessions.flatMap(session => session.messages
+  .filter(message => message.role === 'user' && message.content.trim())
+  .map(message => ({ text: message.content, time: message.createdAt || session.createdAt })).reverse())
+  .sort((a, b) => b.time - a.time)
+  .map(message => message.text))
+let inputHistoryIndex = -1
+let recalledInput: string | null = null
+
+function resetInputHistory() {
+  inputHistoryIndex = -1
+  recalledInput = null
+}
+
+// If history shifts underneath the cursor, preserve the recalled text as a draft.
+watch(inputHistory, history => {
+  if (inputHistoryIndex >= 0 && history[inputHistoryIndex] !== recalledInput) resetInputHistory()
+}, { flush: 'sync' })
 
 // --- Attachments -----------------------------------------------------------
 // Images and text files queued for the next user turn. Validated on the way in
@@ -888,16 +912,22 @@ function syncInputText() {
   inputText.value = getEditableText()
   hasSkillTag.value = extractSkillFromInput() !== null
   hasCommandTag.value = extractCommandFromInput() !== null
+  if (inputText.value !== recalledInput || hasSkillTag.value || hasCommandTag.value) resetInputHistory()
 }
 
 function onEditableInput() {
+  resetInputHistory()
   syncInputText(); refreshHashDropdown(); refreshSkillDropdown()
 }
 
 // MutationObserver as backup — catches changes that don't fire 'input' event
 onMounted(() => {
   if (editableRef.value) {
-    editableObserver = new MutationObserver(() => { syncInputText(); refreshHashDropdown(); refreshSkillDropdown() })
+    editableObserver = new MutationObserver(() => {
+      syncInputText()
+      // Recalled / or # text must not open a menu and steal the next history key.
+      if (inputHistoryIndex < 0) { refreshHashDropdown(); refreshSkillDropdown() }
+    })
     editableObserver.observe(editableRef.value, { childList: true, subtree: true, characterData: true })
   }
 })
@@ -996,6 +1026,12 @@ watch(() => [searchText.value, visibleMessages.value.length], () => {
 const statusText = computed(() => {
   if (aiStore.pendingCommand) return t('ai.confirming')
   if (aiStore.pendingQuestion) return t('ai.awaitingAnswer')
+  if (aiStore.retryStatus) {
+    const status = aiStore.retryStatus
+    return t(status.delaySeconds > 0 ? 'ai.retryWaiting' : 'ai.retryAttempt', {
+      seconds: status.delaySeconds, current: status.retryNumber, total: status.maxRetries,
+    })
+  }
   const key = `ai.${aiStore.status}` as any
   return t(key) || t('ai.thinking')
 })
@@ -1377,13 +1413,14 @@ const hashMatchingPanels = computed(() => {
 // `/` 补全的查询串可能带参数（如 `review 修复 bug`）：首段是名字用于匹配。
 const skillNameToken = computed(() => skillQuery.value.trimStart().split(/\s+/)[0] || '')
 
-type SlashItem = { kind: 'skill' | 'command'; name: string; description: string; argumentHint?: string }
+type SlashItem = { kind: 'skill' | 'command' | 'builtin'; name: string; description: string; argumentHint?: string }
 
 const skillMatchingItems = computed<SlashItem[]>(() => {
   const q = skillNameToken.value.toLowerCase()
   const commands: SlashItem[] = commandStore.enabledCommands.map(c => ({ kind: 'command', name: c.name, description: c.description, argumentHint: c.argumentHint }))
   const skills: SlashItem[] = skillStore.enabledSkills.map(s => ({ kind: 'skill', name: s.name, description: s.description }))
-  let list = [...commands, ...skills]
+  let list: SlashItem[] = [{ kind: 'builtin', name: 'compact', description: t('ai.compactDescription') },
+    ...commands.filter(c => c.name !== 'compact'), ...skills.filter(s => s.name !== 'compact')]
   if (q) list = list.filter(i => i.name.toLowerCase().includes(q) || i.description.toLowerCase().includes(q))
   return list.slice(0, 8)
 })
@@ -1851,6 +1888,8 @@ function onSessionCommand(sessionId: string) {
 }
 
 watch(() => aiStore.currentSessionId, () => {
+  if (inputHistoryIndex >= 0) clearInput()
+  resetInputHistory()
   isAtBottom.value = true
   scrollToBottom()
 })
@@ -1867,6 +1906,9 @@ const sendTooltip = computed(() =>
   `${t('ai.send')} (${settingsStore.settings.ai.sendKey === 'ctrl-enter' ? (isMac ? '⌘+Enter' : 'Ctrl+Enter') : 'Enter'})`)
 
 function onKeydown(e: KeyboardEvent) {
+  // IME candidate navigation/confirmation must precede menus and history too.
+  if (e.isComposing || e.keyCode === 229) return
+
   // Hash dropdown navigation
   if (hashDropdownVisible.value) {
     if (e.key === 'Escape') {
@@ -1931,9 +1973,27 @@ function onKeydown(e: KeyboardEvent) {
     return
   }
 
-  // IME composition: the Enter that confirms a candidate (or any key while
-  // composing) must never send — keydown carries keyCode 229 on some IMEs.
-  if (e.isComposing || e.keyCode === 229) return
+  if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const el = editableRef.value
+    if (el && (inputHistoryIndex >= 0 || (!getEditableText().trim() && !extractSkillFromInput() && !extractCommandFromInput()))) {
+      const history = inputHistory.value
+      if (!history.length || (e.key === 'ArrowDown' && inputHistoryIndex < 0)) return
+      e.preventDefault()
+      inputHistoryIndex = e.key === 'ArrowUp' ? Math.min(inputHistoryIndex + 1, history.length - 1) : inputHistoryIndex - 1
+      recalledInput = inputHistoryIndex < 0 ? '' : history[inputHistoryIndex]
+      el.textContent = recalledInput
+      syncInputText()
+      hashDropdownVisible.value = false
+      skillDropdownVisible.value = false
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      range.collapse(false)
+      const selection = window.getSelection()
+      selection?.removeAllRanges()
+      selection?.addRange(range)
+      return
+    }
+  }
 
   if (settingsStore.settings.ai.sendKey === 'ctrl-enter') {
     // Ctrl/Cmd+Enter sends; Enter falls through to the editor's newline.
@@ -2004,6 +2064,7 @@ function insertTextAtCursor(text: string) {
 }
 
 function clearInput() {
+  resetInputHistory()
   const el = editableRef.value
   if (el) el.innerHTML = ''
   syncInputText(); refreshHashDropdown()
@@ -2018,6 +2079,22 @@ async function onSend() {
   const cmd = extractCommandFromInput()
   // F5: 显式调用 skill —— 输入框里挂了 skill tag 则注入其 L2 正文
   const skillName = extractSkillFromInput()
+  if (text === '/compact' || cmd?.name === 'compact') {
+    if (busy.value || pending.length || skillName || (cmd && cmd.args.trim())) {
+      ElMessage.info(t('ai.compactUnavailable'))
+      return
+    }
+    const originalInput = editableRef.value?.innerHTML
+    try {
+      const outcome = await compactConversation()
+      if (outcome === 'busy') { ElMessage.info(t('ai.compactUnavailable')); return }
+      if (outcome === 'noop') ElMessage.info(t('ai.compactNoop'))
+      if ((outcome === 'compacted' || outcome === 'noop') && editableRef.value?.innerHTML === originalInput) clearInput()
+    } catch (error) {
+      if (!aiStore.stopRequested) ElMessage.error(error instanceof Error ? error.message : String(error))
+    }
+    return
+  }
   if (!text && !skillName && !cmd && pending.length === 0) return
   let skillBody = ''
   if (skillName) {
@@ -2060,7 +2137,20 @@ async function onSend() {
   clearAttachments()
   scrollToBottom()
   if (cmd) aiStore.addCommandCard(cmd.name, cmd.args)
-  await runAgent(cmd ? '' : final, skillName ?? undefined, skillBody, cmd ? final : undefined, pending)
+  await runAgent(cmd ? '' : final, skillName || undefined, skillBody, cmd ? final : undefined, pending)
+  scrollToBottom()
+}
+
+async function onRetryFailed() {
+  const failed = aiStore.failedRequest
+  if (!failed || busy.value) return
+  if (failed.partialOutput) {
+    try {
+      await ElMessageBox.confirm(t('ai.retryPartialWarning'), t('ai.retryRequest'), { type: 'warning' })
+    } catch { return }
+  }
+  if (aiStore.failedRequest !== failed || busy.value) return
+  await failed.retry()
   scrollToBottom()
 }
 
@@ -2082,7 +2172,7 @@ function onStop() {
     aiStore.clearQueue()
     return
   }
-  CancelChatStream().catch(() => { /* ignore */ })
+  if (aiStore.activeRequestId) CancelAIRequest(aiStore.activeRequestId).catch(() => { /* ignore */ })
   if (aiStore.compactionRequestId) CancelAICompaction(aiStore.compactionRequestId).catch(() => { /* ignore */ })
   aiStore.stop()
 }
@@ -2503,7 +2593,7 @@ defineExpose({ focusInput })
   max-width: 100%;
   padding: 0.25rem 0.375rem;
   background: var(--bg-tertiary, rgba(127, 127, 127, 0.12));
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
 }
 .attachment-thumb {

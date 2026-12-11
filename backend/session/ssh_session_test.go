@@ -313,7 +313,7 @@ func TestKeyboardInteractiveChallengeDenialFeedback(t *testing.T) {
 	cb := s.keyboardInteractiveChallenge(ConnectionConfig{AuthType: "password", Password: "saved"}, &autoAnswered)
 
 	// First challenge: the saved password is auto-submitted silently.
-	answers, err := cb("", "", []string{"Password1: "}, []bool{false})
+	answers, err := cb("", "", []string{"Password: "}, []bool{false})
 	if err != nil {
 		t.Fatalf("auto-answer challenge failed: %v", err)
 	}
@@ -327,7 +327,7 @@ func TestKeyboardInteractiveChallengeDenialFeedback(t *testing.T) {
 	// Second challenge: the saved password was rejected — the denial line
 	// precedes the new prompt, and the typed answer is collected.
 	go func() { s.authAnswerCh <- []byte("typed\r\n") }()
-	answers, err = cb("", "", []string{"Password2: "}, []bool{false})
+	answers, err = cb("", "", []string{"Password: "}, []bool{false})
 	if err != nil {
 		t.Fatalf("interactive challenge failed: %v", err)
 	}
@@ -337,12 +337,12 @@ func TestKeyboardInteractiveChallengeDenialFeedback(t *testing.T) {
 	if !strings.Contains(string(out), "Permission denied, please try again.") {
 		t.Fatalf("re-challenge must print the denial line, got %q", out)
 	}
-	if !strings.Contains(string(out), "Password2: ") {
+	if !strings.Contains(string(out), "Password: ") {
 		t.Fatalf("re-challenge must print the prompt, got %q", out)
 	}
 
-	// A challenge in the same callback invocation is one rejection round: no
-	// denial line between the questions of a single multi-prompt challenge.
+	// Advancing to a different round, even one with multiple prompts,
+	// does not indicate the previous answer was rejected.
 	out = nil
 	s.authAnswerCh <- []byte("a\r\n")
 	s.authAnswerCh <- []byte("b\r\n")
@@ -353,8 +353,43 @@ func TestKeyboardInteractiveChallengeDenialFeedback(t *testing.T) {
 	if len(answers) != 2 || answers[0] != "a" || answers[1] != "b" {
 		t.Fatalf("multi-prompt answers = %v, want [a b]", answers)
 	}
-	if strings.Count(string(out), "Permission denied") != 1 {
-		t.Fatalf("multi-prompt challenge must print the denial once, got %q", out)
+	if strings.Contains(string(out), "Permission denied") {
+		t.Fatalf("multi-prompt challenge must not print a denial, got %q", out)
+	}
+}
+
+func TestKeyboardInteractiveChallengeMFA(t *testing.T) {
+	s := NewSSHSession("mfa-test")
+	var out strings.Builder
+	s.SetOnDataCallback(func(d []byte) { out.Write(d) })
+	s.authAnswerCh = make(chan []byte, 1)
+	var autoAnswered int32
+	cb := s.keyboardInteractiveChallenge(ConnectionConfig{}, &autoAnswered)
+
+	// RFC 4256 allows instructions in a challenge that has no questions.
+	answers, err := cb("Login", "Choose your verification method", nil, nil)
+	if err != nil || len(answers) != 0 || out.String() != "\r\nLogin\r\nChoose your verification method" {
+		t.Fatalf("informational challenge: answers=%v err=%v output=%q", answers, err, out.String())
+	}
+	out.Reset()
+
+	s.authAnswerCh <- []byte("1\r")
+	answers, err = cb("", "Please Select MFA Option", []string{"\n1. sms\r\n2. email\nOption> "}, []bool{true})
+	if err != nil || len(answers) != 1 || answers[0] != "1" {
+		t.Fatalf("MFA selection: answers=%v err=%v", answers, err)
+	}
+	if !strings.Contains(out.String(), "Please Select MFA Option\r\n\r\n1. sms\r\n2. email\r\nOption> ") {
+		t.Fatalf("MFA menu must be shown with terminal line endings, got %q", out.String())
+	}
+	out.Reset()
+
+	s.authAnswerCh <- []byte("123456\r")
+	answers, err = cb("", "Please Enter MFA Code.", []string{"[SMS Code]: "}, []bool{false})
+	if err != nil || len(answers) != 1 || answers[0] != "123456" {
+		t.Fatalf("MFA code: answers=%v err=%v", answers, err)
+	}
+	if out.String() != "\r\nPlease Enter MFA Code.\r\n[SMS Code]:  \r\n" {
+		t.Fatalf("verification round should display the prompt without a denial or echo, got %q", out.String())
 	}
 }
 

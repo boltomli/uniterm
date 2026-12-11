@@ -10,7 +10,7 @@
 
     <div v-else class="monitor-body">
       <!-- System info -->
-      <div v-if="sec('basic')" class="card">
+      <div v-if="sec('basic')" class="card" :class="{ 'is-refreshing': awaitingSystem }">
         <div class="sys-row">
           <span class="sys-label">{{ t('companion.host') }}</span>
           <span class="sys-value" :title="hostText">{{ hostText }}</span>
@@ -27,10 +27,11 @@
           <span class="sys-label">{{ t('companion.uptime') }}</span>
           <span class="sys-value">{{ uptimeText }}</span>
         </div>
+        <div v-if="awaitingSystem" class="card-loading"><span class="card-spinner" /></div>
       </div>
 
       <!-- CPU -->
-      <div v-if="sec('cpu')" class="card">
+      <div v-if="sec('cpu')" class="card" :class="{ 'is-refreshing': awaitingPerf }">
         <div class="mem-row">
           <div class="mem-head">
             <span>{{ t('monitor.cpu') }}</span>
@@ -60,10 +61,11 @@
             <span class="detail-val">{{ fmtPct(c.usage) }}</span>
           </div>
         </div>
+        <div v-if="awaitingPerf" class="card-loading"><span class="card-spinner" /></div>
       </div>
 
       <!-- Memory -->
-      <div v-if="sec('memory')" class="card">
+      <div v-if="sec('memory')" class="card" :class="{ 'is-refreshing': awaitingPerf }">
         <div class="mem-row">
           <div class="mem-head">
             <span>{{ t('companion.physMem') }}</span>
@@ -78,10 +80,11 @@
           </div>
           <div class="mem-bar"><div class="mem-fill swap" :style="{ width: Math.min(swap.usage, 100) + '%' }" /></div>
         </div>
+        <div v-if="awaitingPerf" class="card-loading"><span class="card-spinner" /></div>
       </div>
 
       <!-- Network -->
-      <div v-if="sec('network')" class="card">
+      <div v-if="sec('network')" class="card" :class="{ 'is-refreshing': awaitingPerf }">
         <div v-if="sec('network')" class="net-stats">
           <div class="net-stat">
             <span class="net-label">{{ t('companion.netTxRate') }}</span>
@@ -104,10 +107,11 @@
             <span class="detail-sub tx">↑{{ formatBytes(n.tx) }}/s</span>
           </div>
         </div>
+        <div v-if="awaitingPerf" class="card-loading"><span class="card-spinner" /></div>
       </div>
 
       <!-- Disk -->
-      <div v-if="sec('disk')" class="card">
+      <div v-if="sec('disk')" class="card" :class="{ 'is-refreshing': awaitingPerf }">
         <div class="mem-row">
           <div class="mem-head">
             <span>{{ t('monitor.disk') }}</span>
@@ -128,10 +132,11 @@
             <span class="detail-val">{{ d.used }} / {{ d.total }}</span>
           </div>
         </div>
+        <div v-if="awaitingPerf" class="card-loading"><span class="card-spinner" /></div>
       </div>
 
       <!-- Host clock -->
-      <div v-if="sec('clock')" class="card">
+      <div v-if="sec('clock')" class="card" :class="{ 'is-refreshing': awaitingSystem }">
         <div class="sys-row">
           <span class="sys-label">{{ t('monitor.timezone') }}</span>
           <span class="sys-value" :title="systemInfo?.timezone || '-'">{{ systemInfo?.timezone || '-' }}</span>
@@ -144,6 +149,7 @@
           <span class="sys-label">{{ t('monitor.skew') }}</span>
           <span class="sys-value">{{ clockSkewText }}</span>
         </div>
+        <div v-if="awaitingSystem" class="card-loading"><span class="card-spinner" /></div>
       </div>
 
     </div>
@@ -176,6 +182,14 @@ const panelStore = usePanelStore()
 const connecting = ref(false)
 const connectError = ref('')
 const systemInfo = ref<Record<string, any> | null>(null)
+
+// Card refreshing flags, keyed by the payload type that feeds each card
+// (basic/clock ← 'system'; cpu/memory/network/disk ← 'performance'). Raised
+// only when a session with no cached snapshot is targeted, so its cards veil
+// until that session's own payload lands. A restored cache shows immediately
+// instead — veiling it made every tab switch look like a fresh load.
+const awaitingSystem = ref(false)
+const awaitingPerf = ref(false)
 
 const cpu = ref({ usage: 0, total: 0, user: 0, system: 0, iowait: 0, cores: 0, processes: 0, load1: '-', load5: '-', load15: '-' })
 const mem = ref({ total: 0, used: 0, free: 0, usage: 0 })
@@ -362,11 +376,13 @@ function bindListeners() {
       if (payload.type === 'system') {
         systemInfo.value = payload.system
         hostClockAt.value = Date.now()
+        awaitingSystem.value = false
         // First payload proves the session is up — (re)try the disk snapshot.
         loadDisks()
         return
       }
       if (payload.type === 'performance') {
+        awaitingPerf.value = false
         if (payload.cpu) {
           cpu.value = {
             usage: payload.cpu.usage || 0,
@@ -443,16 +459,25 @@ function restoreCache(): boolean {
 
 watch(sessionId, (sid) => {
   // Re-entering an already-visited tab: restore its cached values instead of
-  // resetting, so switching back shows the previous content instantly.
+  // resetting, so switching back shows the previous content instantly. The
+  // loading veil stays OFF in that case — the cache is the intended display
+  // and live payloads overwrite it as soon as they land (perf within one
+  // poll tick; system at most 30s). Veiling cached values made every switch
+  // look like a fresh load.
   if (restoreCache()) {
+    awaitingSystem.value = false
+    awaitingPerf.value = false
     if (sid) {
       bindListeners()
       SetMonitorActiveTab(sid, 'overview').catch(() => {})
     }
     return
   }
-  // No cache for this panel yet → clear any stale info from the previously
-  // viewed panel until the new one reports in.
+  // Fresh (never-visited) session: nothing to show yet, so both card groups
+  // keep their loading veil until this session's own payloads arrive
+  // (cleared in the session:data handler above).
+  awaitingSystem.value = true
+  awaitingPerf.value = true
   systemInfo.value = null
   cpus.value = []
   nets.value = []
@@ -614,6 +639,7 @@ onUnmounted(() => {
 }
 
 .card {
+  position: relative;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -621,6 +647,32 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 0.625rem;
+}
+
+/* Refreshing veil: after a session switch the card's values are the previous
+   visit's cache, so an opaque overlay hides them behind a spinner until the
+   new session's payload lands. Layout is unchanged (overlay, not replace),
+   so the sidebar does not jump when the fresh data arrives. */
+.card-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-surface);
+  border-radius: inherit;
+}
+.card-spinner {
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid var(--border-subtle);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: monitor-card-spin 0.8s linear infinite;
+}
+@keyframes monitor-card-spin {
+  to { transform: rotate(360deg); }
 }
 
 .sys-row {
@@ -732,6 +784,8 @@ onUnmounted(() => {
   max-height: 10.625rem;
   overflow: auto;
   padding-top: 0.375rem;
+  /* Keep the right-aligned values clear of the (overlay) scrollbar. */
+  padding-right: 0.5rem;
   border-top: 1px solid var(--border-subtle);
 }
 .detail-row {

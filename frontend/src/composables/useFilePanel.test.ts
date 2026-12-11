@@ -50,17 +50,6 @@ vi.mock('../services/message', () => ({
   msg: { error: vi.fn(), success: vi.fn(), info: vi.fn(), warning: vi.fn(), copyable: vi.fn() },
 }))
 
-// The drop routing decision lives in services/desktopFileDrop; stub it so the
-// tests can drive "real file drop" vs "virtual drop" without a real webview.
-const { needsStagingMock, stageDropMock } = vi.hoisted(() => ({
-  needsStagingMock: vi.fn(() => false),
-  stageDropMock: vi.fn(),
-}))
-vi.mock('../services/desktopFileDrop', () => ({
-  needsContentStaging: needsStagingMock,
-  stageWindowsFileDrop: stageDropMock,
-}))
-
 // The stores need pinia + window.matchMedia; the composable only reads
 // state/bookmark helpers from them at call time.
 vi.mock('../stores/settingsStore', () => ({
@@ -144,46 +133,6 @@ describe('createSendToOther (toLocal)', () => {
     // to the chosen folder under its own name.
     expect(ops.get).toHaveBeenCalledTimes(1)
     expect(ops.get).toHaveBeenCalledWith('s1', '/remote/ok.txt', '/local/dl/ok.txt', false)
-  })
-})
-
-describe('useFilePanel().uploadDrop', () => {
-  function makePanel(ops = makeOps()) {
-    const opts: FilePanelOptions = {
-      sid: () => 's1',
-      cwd: ref('/remote'),
-      files: ref<FileItem[]>([]),
-      refresh: vi.fn(),
-      ops,
-      conflicts: useConflictDialog(),
-      dialogs: useFileDialogs(),
-      transferTasks: () => [],
-      bookmarkMode: 'remote',
-    }
-    return { panel: useFilePanel(opts), ops }
-  }
-
-  const drop = { dataTransfer: { types: ['Files'] } } as unknown as DragEvent
-
-  // A real OS drop must stay on the Wails native route (upload by absolute
-  // path). Streaming the File content used to upload 0-byte files because the
-  // FormData body is only read after the drop event returned.
-  it('leaves a real file drop to the native path pipe', () => {
-    const { panel, ops } = makePanel()
-
-    expect(panel.uploadDrop(drop)).toBe(false)
-    expect(stageDropMock).not.toHaveBeenCalled()
-    expect(ops.put).not.toHaveBeenCalled()
-  })
-
-  it('uploads the staged copy when the drop has no native path', async () => {
-    needsStagingMock.mockReturnValueOnce(true)
-    stageDropMock.mockResolvedValueOnce(['C:\\tmp\\drop-1\\a.txt'])
-    const { panel, ops } = makePanel()
-
-    expect(panel.uploadDrop(drop)).toBe(true)
-    await vi.waitFor(() => expect(ops.put).toHaveBeenCalledTimes(1))
-    expect(ops.put).toHaveBeenCalledWith('s1', 'C:\\tmp\\drop-1\\a.txt', '/remote/a.txt', false)
   })
 })
 

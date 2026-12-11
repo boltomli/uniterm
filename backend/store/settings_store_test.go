@@ -47,6 +47,25 @@ func TestMCPConcurrencySettingRoundTrip(t *testing.T) {
 	}
 }
 
+func TestMCPFocusNewTabSettingRoundTrip(t *testing.T) {
+	if DefaultMCPSettings().FocusNewTab {
+		t.Fatal("focusNewTab must default to false")
+	}
+	s := NewLocalStateStore(t.TempDir())
+	for _, focus := range []bool{true, false} {
+		if err := s.Save(LocalState{MCP: &MCPSettings{ExecMode: "foreground", FocusNewTab: focus}}); err != nil {
+			t.Fatal(err)
+		}
+		state, err := s.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state.MCP == nil || state.MCP.FocusNewTab != focus {
+			t.Fatalf("focusNewTab=%v did not round-trip: %+v", focus, state.MCP)
+		}
+	}
+}
+
 // Smoke test for F-108 + F-109: Save/Load round-trip via the public API.
 func TestSettingsStore_SaveLoadRoundTrip(t *testing.T) {
 	dir := t.TempDir()
@@ -288,6 +307,8 @@ func TestSettingsStoreSyncRoundTrip(t *testing.T) {
 	seed := defaultSettings()
 	seed.Theme = "light"
 	seed.Language = "zh-CN"
+	seed.AI.RetryCount = intPtr(0)
+	seed.AI.RetryIntervalSeconds = intPtr(3600)
 	seed.AI.Models = []AIModelConfig{
 		{ID: "m1", Name: "model", APIKey: "sk-set"},
 		{ID: "m2", Name: "ChatGPT plan", Protocol: "chatgpt", ChatGPTAccountID: "account-ref"},
@@ -310,6 +331,9 @@ func TestSettingsStoreSyncRoundTrip(t *testing.T) {
 	got, err := b.Load()
 	if err != nil {
 		t.Fatalf("Load: %v", err)
+	}
+	if got.AI.RetryCount == nil || *got.AI.RetryCount != 0 || got.AI.RetryIntervalSeconds == nil || *got.AI.RetryIntervalSeconds != 3600 {
+		t.Fatalf("retry settings lost: %+v", got.AI)
 	}
 	if got.Theme != "light" || got.Language != "zh-CN" {
 		t.Fatalf("settings lost: %+v", got)

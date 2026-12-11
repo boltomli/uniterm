@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/text/encoding"
@@ -104,6 +105,13 @@ type SSHSession struct {
 	// applied). MCP file tools use its protocol and concurrency preferences
 	// when opening companion channels on this session's authenticated client.
 	connConfig ConnectionConfig
+
+	// pwPrompt watches shell output for sudo/su/doas password prompts and
+	// offers (never auto-sends) the connection password. See password_prompt.go.
+	pwPrompt *passwordPromptWatcher
+	// passwordTypedAtLogin marks that config.Password came from the
+	// interactive login prompt rather than the saved connection.
+	passwordTypedAtLogin bool
 }
 
 // ConnectionConfig returns the materialized config this session connected
@@ -170,33 +178,49 @@ func NewSSHSession(id string) *SSHSession {
 	return s
 }
 
-// keyboardInteractiveChallenge builds the keyboard-interactive callback used
-// during the SSH handshake. Saved password-only challenges are auto-answered
-// once (see isSavedPasswordChallenge); every other challenge is prompted in
-// the terminal and read from authAnswerCh. When the server re-challenges —
-// meaning the previous answer was rejected — a denial line precedes the new
-// prompt (matching the OpenSSH client) so the user is not left staring at a
-// silent re-prompt while the server's auth-fail delay runs (issue #949).
+// sshChallengeText renders server-supplied authentication text as plain
+// terminal text, with each menu line starting at the first column.
+func sshChallengeText(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, text)
+	return strings.ReplaceAll(text, "\n", "\r\n")
+}
+
+// keyboardInteractiveChallenge displays the server's title, instructions and
+// prompts. A repeated password prompt with no server explanation keeps the
+// retry feedback from #949; a new challenge is not an authentication failure.
 func (s *SSHSession) keyboardInteractiveChallenge(config ConnectionConfig, autoAnswered *int32) ssh.KeyboardInteractiveChallenge {
-	challenged := false
-	return func(user, instruction string, questions []string, echos []bool) ([]string, error) {
-		defer func() { challenged = true }()
+	var previousPasswordPrompt string
+	return func(name, instruction string, questions []string, echos []bool) ([]string, error) {
 		if len(questions) != len(echos) {
 			return nil, fmt.Errorf("invalid SSH authentication challenge")
 		}
-		if !config.TOTPEnabled && isSavedPasswordChallenge(config, questions, echos) && atomic.CompareAndSwapInt32(autoAnswered, 0, 1) {
-			answers := make([]string, len(questions))
-			for i := range questions {
-				answers[i] = config.Password
-			}
-			return answers, nil
+		var passwordPrompt string
+		if len(questions) == 1 && !echos[0] && isPasswordPrompt(questions[0]) {
+			passwordPrompt = questions[0]
 		}
-		answers := make([]string, len(questions))
-		if challenged {
+		retryingPassword := passwordPrompt != "" && passwordPrompt == previousPasswordPrompt
+		previousPasswordPrompt = passwordPrompt
+
+		for _, text := range []string{name, instruction} {
+			if text = sshChallengeText(text); strings.TrimSpace(text) != "" {
+				s.emitData([]byte("\r\n" + text))
+			}
+		}
+		if !config.TOTPEnabled && isSavedPasswordChallenge(config, questions, echos) && atomic.CompareAndSwapInt32(autoAnswered, 0, 1) {
+			return []string{config.Password}, nil
+		}
+		if retryingPassword && strings.TrimSpace(instruction) == "" {
 			s.emitData([]byte("\r\nPermission denied, please try again."))
 		}
+		answers := make([]string, len(questions))
 		for i, q := range questions {
-			s.emitData([]byte("\r\n" + q + " "))
+			s.emitData([]byte("\r\n" + sshChallengeText(q) + " "))
 			// Collected as raw bytes: converting each byte with string(b)
 			// decodes it as a rune, so every byte ≥0x80 became a 2-byte
 			// sequence and non-ASCII passwords/OTPs reached the server
@@ -366,6 +390,7 @@ func (s *SSHSession) Connect(config ConnectionConfig) error {
 		}
 		s.emitData([]byte("\r\n"))
 		config.Password = string(answer)
+		s.passwordTypedAtLogin = len(answer) > 0
 	}
 
 	// Auto-answer keyboard-interactive challenges with the saved password on
@@ -548,6 +573,7 @@ func (s *SSHSession) attach(client *ssh.Client, config ConnectionConfig) error {
 	s.stdin = stdinPipe
 	s.stdout = stdoutPipe
 	s.stderr = stderrPipe
+	s.pwPrompt = s.buildPasswordPromptWatcher(config)
 	s.mu.Unlock()
 	s.setStatus(StatusConnected)
 
@@ -663,7 +689,9 @@ func (s *SSHSession) readLoop() {
 				s.baseSession.SetZmodemMode(true)
 				s.emitBinary(data)
 			} else {
-				s.emitData(s.decodeOutput(cleaned))
+				decoded := s.decodeOutput(cleaned)
+				s.feedPasswordPrompt(decoded)
+				s.emitData(decoded)
 			}
 			s.outputRouteMu.Unlock()
 		}
@@ -861,6 +889,10 @@ func (s *SSHSession) Disconnect() error {
 	s.quitOnce.Do(func() {
 		s.SetZmodemMode(false)
 		close(s.quit)
+		s.mu.RLock()
+		pw := s.pwPrompt
+		s.mu.RUnlock()
+		pw.Close()
 		if s.x11Forwarder != nil {
 			s.x11Forwarder.stop()
 			s.x11Forwarder = nil

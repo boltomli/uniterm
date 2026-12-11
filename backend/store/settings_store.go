@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/ys-ll/uniterm/backend/commandlimit"
+	"github.com/ys-ll/uniterm/backend/utils"
 )
 
 const settingsFileName = "settings.json"
@@ -48,6 +48,10 @@ type TerminalSettings struct {
 	// load; the frontend defaults to `true` when nil, preserving the existing
 	// behaviour (issue #671 lets users disable it for scroll-sensitive mice).
 	CtrlWheelZoom *bool `json:"ctrlWheelZoom,omitempty"`
+	// PasswordPromptOffer shows the "fill password" offer when an SSH shell
+	// prints a sudo/su/doas password prompt. Pointer + omitempty so older
+	// settings.json files still load; the frontend defaults to true when nil.
+	PasswordPromptOffer *bool `json:"passwordPromptOffer,omitempty"`
 	// SessionLogDir overrides the default directory used for session
 	// output logs (issue #227). Empty means: use the OS-appropriate
 	// default under ~/Documents/uniTerm/logs.
@@ -178,14 +182,17 @@ type AIModelConfig struct {
 	// BaseURL carries with the current chat session's ID as the value —
 	// for gateways that do prompt caching / sticky routing per session
 	// (issue #1170). Empty = no such header.
-	SessionHeader string `json:"sessionHeader,omitempty"`
+	SessionHeader         string `json:"sessionHeader,omitempty"`
+	RequestTimeoutSeconds int    `json:"requestTimeoutSeconds,omitempty"`
 }
 
 type AISettings struct {
-	MaxTurns           *int   `json:"maxTurns"`
-	AutoCompact        *bool  `json:"autoCompact,omitempty"`
-	ContextTokenBudget int    `json:"contextTokenBudget,omitempty"`
-	SummaryModelID     string `json:"summaryModelId,omitempty"`
+	RetryCount           *int   `json:"retryCount,omitempty"`
+	RetryIntervalSeconds *int   `json:"retryIntervalSeconds,omitempty"`
+	MaxTurns             *int   `json:"maxTurns"`
+	AutoCompact          *bool  `json:"autoCompact,omitempty"`
+	ContextTokenBudget   int    `json:"contextTokenBudget,omitempty"`
+	SummaryModelID       string `json:"summaryModelId,omitempty"`
 	// UserMessageStyle controls how user messages render in the AI panel:
 	// "" (plain, default) keeps the shared left-aligned full-width layout,
 	// "bubble" right-aligns a content-sized chat bubble (issue #1478).
@@ -238,6 +245,10 @@ type MCPSettings struct {
 	// (mcpExecMode in app_mcp.go). Takes effect on the next MCP server start
 	// (StartMCP runs after every SaveLocalState).
 	ExecMode string `json:"execMode,omitempty"`
+	// FocusNewTab controls whether foreground MCP sessions switch focus to the
+	// newly opened terminal tab. Defaults to false so MCP connect calls open
+	// silently in the tab bar without interrupting the user's active tab.
+	FocusNewTab bool `json:"focusNewTab,omitempty"`
 	// MaxConcurrentCommands applies independently to the global background command
 	// and foreground job budgets. 0 uses the default; valid limits are 1–64.
 	MaxConcurrentCommands int `json:"maxConcurrentCommands,omitempty"`
@@ -249,7 +260,8 @@ func DefaultMCPSettings() MCPSettings {
 		Enabled:               false,
 		Policy:                "confirm_write",
 		ExecMode:              "background",
-		MaxConcurrentCommands: commandlimit.Default,
+		FocusNewTab:           false,
+		MaxConcurrentCommands: utils.CommandLimitDefault,
 	}
 }
 
@@ -326,11 +338,6 @@ type AppSettings struct {
 	// "full" (each connection shows a subtitle line) or "compact"
 	// (single-line rows). Empty means the frontend falls back to "full".
 	ConnectionsDisplayMode string `json:"connectionsDisplayMode,omitempty"`
-	// ConnectionsSortAlpha sorts the connections panel A–Z instead of
-	// keeping the drag & drop order saved in connections.json. Pointer +
-	// omitempty so settings.json written by older builds (which lack this
-	// field) still loads; nil means "manual order" (the frontend default).
-	ConnectionsSortAlpha *bool `json:"connectionsSortAlpha,omitempty"`
 	// Display style of the quick-commands panel ("list"/"buttons"); the
 	// frontend owns the fallback when empty.
 	QuickCommandsDisplayMode string `json:"quickCommandsDisplayMode,omitempty"`
@@ -424,6 +431,8 @@ func (s *SettingsStore) save(settings AppSettings, force bool) error {
 	copy(models, settings.AI.Models)
 
 	settings.AI.Models = models
+	settings.AI.RetryCount = normalizeAIRetryValue(settings.AI.RetryCount, defaultAIRetryCount, 10)
+	settings.AI.RetryIntervalSeconds = normalizeAIRetryValue(settings.AI.RetryIntervalSeconds, defaultAIRetryInterval, 3600)
 	// Shared Save envelope (filestore.go): hash-skip, encrypt, atomic write.
 	skip := s.lastSavedHash
 	if force {
@@ -455,6 +464,14 @@ func (s *SettingsStore) Load() (AppSettings, error) {
 		return AppSettings{}, err
 	}
 	needsSave := res.Plaintext > 0 // legacy plaintext — re-save will encrypt
+	if retryCount := normalizeAIRetryValue(settings.AI.RetryCount, defaultAIRetryCount, 10); settings.AI.RetryCount != retryCount {
+		settings.AI.RetryCount = retryCount
+		needsSave = true
+	}
+	if interval := normalizeAIRetryValue(settings.AI.RetryIntervalSeconds, defaultAIRetryInterval, 3600); settings.AI.RetryIntervalSeconds != interval {
+		settings.AI.RetryIntervalSeconds = interval
+		needsSave = true
+	}
 	// Default autoCheckUpdate to true if not present
 	if settings.AutoCheckUpdate == nil {
 		settings.AutoCheckUpdate = boolPtr(true)
@@ -541,7 +558,18 @@ func defaultUiFontSize() int {
 	return 12
 }
 
-const defaultMaxTurns = 20
+const (
+	defaultMaxTurns        = 20
+	defaultAIRetryCount    = 5
+	defaultAIRetryInterval = 2
+)
+
+func normalizeAIRetryValue(value *int, fallback, maximum int) *int {
+	if value == nil || *value < 0 || *value > maximum {
+		return intPtr(fallback)
+	}
+	return value
+}
 
 // defaultExecutionMode is the AI panel's confirmation policy for fresh and
 // legacy settings.json files; keep it aligned with DefaultMCPSettings().Policy
@@ -563,7 +591,9 @@ func validExecutionMode(m string) bool {
 // with AIConfigStore so the settings and ai.json defaults can never drift.
 func defaultAISettings() AISettings {
 	return AISettings{
-		MaxTurns: intPtr(defaultMaxTurns),
+		RetryCount:           intPtr(defaultAIRetryCount),
+		RetryIntervalSeconds: intPtr(defaultAIRetryInterval),
+		MaxTurns:             intPtr(defaultMaxTurns),
 		Models: []AIModelConfig{
 			{
 				ID:       "model-default",
@@ -581,7 +611,8 @@ func defaultAISettings() AISettings {
 // defaultAIConfig mirrors defaultAISettings for the standalone ai.json file.
 func defaultAIConfig() AIStoreData {
 	ai := defaultAISettings()
-	return AIStoreData{MaxTurns: ai.MaxTurns, Models: ai.Models}
+	return AIStoreData{MaxTurns: ai.MaxTurns, Models: ai.Models,
+		RetryCount: ai.RetryCount, RetryIntervalSeconds: ai.RetryIntervalSeconds}
 }
 
 func defaultKeyboard() map[string]KeyBinding {

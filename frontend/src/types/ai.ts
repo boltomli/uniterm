@@ -7,7 +7,7 @@ export function isExecutionMode(v: unknown): v is ExecutionMode {
   return typeof v === 'string' && (EXECUTION_MODES as readonly string[]).includes(v)
 }
 
-export type AIAgentStatus = 'thinking' | 'outputting' | 'executing' | 'confirming' | 'compacting'
+export type AIAgentStatus = 'thinking' | 'outputting' | 'executing' | 'confirming' | 'compacting' | 'retrying'
 
 export type AIReasoningEffort = 'default' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
@@ -95,6 +95,7 @@ export interface AISession {
 }
 
 export interface AIContextSummary {
+  source?: 'manual'
   version: 1
   content: string
   throughMessageId: string

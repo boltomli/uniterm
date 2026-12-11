@@ -26,7 +26,7 @@
       </button>
       <!-- View group: refresh + hidden-files visibility. -->
       <span v-if="flatToolbar" class="toolbar-divider" />
-      <button class="filter-icon-btn" @click="emit('refresh')" :title="t('sftp.refresh')">
+      <button class="filter-icon-btn" @click="emit('refresh')" :title="t('common.refresh')">
         <el-icon><RefreshCw :size="lucideSize('0.875rem')" /></el-icon>
       </button>
       <button
@@ -55,7 +55,7 @@
       <button v-if="flatToolbar && supportsSymlink" class="filter-icon-btn" @click="doSymlink" :title="t('sftp.newLink')">
         <el-icon><Link :size="lucideSize('0.875rem')" /></el-icon>
       </button>
-      <button v-if="!flatToolbar" class="filter-icon-btn" @click.stop="moreMenuRef?.toggle($event.currentTarget as HTMLElement)" :title="t('sftp.more')">
+      <button v-if="!flatToolbar" class="filter-icon-btn" @click.stop="moreMenuRef?.toggle($event.currentTarget as HTMLElement)" :title="t('common.more')">
         <el-icon><MoreHorizontal :size="lucideSize('0.875rem')" /></el-icon>
       </button>
     </div>
@@ -72,16 +72,16 @@
       @grant-dir="emit('grantDir')"
     />
     <div v-if="clipboardCount" class="clipboard-bar">
-      <span class="clipboard-info">{{ clipboardMode === 'cut' ? t('sftp.cut') : t('sftp.copy') }} ({{ clipboardCount }})</span>
-      <el-button type="primary" @click="emit('paste')">{{ t('sftp.paste') }}</el-button>
-      <el-button @click="emit('clearClipboard')">{{ t('sftp.dialog.cancel') }}</el-button>
+      <span class="clipboard-info">{{ clipboardMode === 'cut' ? t('common.cut') : t('common.copy') }} ({{ clipboardCount }})</span>
+      <el-button type="primary" @click="emit('paste')">{{ t('common.paste') }}</el-button>
+      <el-button @click="emit('clearClipboard')">{{ t('common.cancel') }}</el-button>
     </div>
     <div class="table-wrapper" @contextmenu.prevent="onEmptyAreaContextMenu" @mousedown="onTableMouseDown">
       <div v-if="loading || pasteLoading" class="loading-overlay">
         <div class="loading-content">
           <div class="loading-spinner"></div>
           <span class="loading-text">{{ pasteLoading ? t('sftp.pasting') : t('sftp.loading') }}</span>
-          <el-button @click="pasteLoading ? emit('cancelPaste') : emit('cancelLoad')">{{ t('sftp.cancel') }}</el-button>
+          <el-button @click="pasteLoading ? emit('cancelPaste') : emit('cancelLoad')">{{ t('common.cancel') }}</el-button>
         </div>
       </div>
       <el-table
@@ -170,9 +170,9 @@
             <MenuItem v-if="supportsSymlink" @click="doSymlink">{{ t('sftp.newLink') }}</MenuItem>
           </MenuSubmenu>
           <MenuDivider />
-          <MenuItem @click="doCopyToClipboard">{{ t('sftp.copy') }}</MenuItem>
-          <MenuItem @click="doCutToClipboard">{{ t('sftp.cut') }}</MenuItem>
-          <MenuItem :class="{ disabled: !clipboardCount }" @click="clipboardCount && doPaste()">{{ t('sftp.paste') }}</MenuItem>
+          <MenuItem @click="doCopyToClipboard">{{ t('common.copy') }}</MenuItem>
+          <MenuItem @click="doCutToClipboard">{{ t('common.cut') }}</MenuItem>
+          <MenuItem :class="{ disabled: !clipboardCount }" @click="clipboardCount && doPaste()">{{ t('common.paste') }}</MenuItem>
           <MenuItem @click="doSelectAll">{{ t('sftp.selectAll') }}</MenuItem>
           <MenuDivider />
           <MenuSubmenu v-if="mode === 'remote' || props.showSendToOther !== false" :label="t('terminal.transfer')">
@@ -186,10 +186,10 @@
           </MenuSubmenu>
           <MenuDivider />
           <MenuItem @click="doRename">{{ t('sftp.rename') }}</MenuItem>
-          <MenuItem @click="doDelete">{{ t('sftp.delete') }}</MenuItem>
+          <MenuItem @click="doDelete">{{ t('common.delete') }}</MenuItem>
           <MenuItem v-if="mode === 'remote'" @click="doChmod">{{ t('sftp.changePermission') }}</MenuItem>
           <MenuDivider />
-          <MenuItem shortcut="F5" @click="doRefresh">{{ t('sftp.refresh') }}</MenuItem>
+          <MenuItem shortcut="F5" @click="doRefresh">{{ t('common.refresh') }}</MenuItem>
         </template>
         <template v-else-if="menuType === 'dir'">
           <MenuSubmenu :label="t('sftp.newMenu')">
@@ -198,9 +198,9 @@
             <MenuItem v-if="supportsSymlink" @click="doSymlink">{{ t('sftp.newLink') }}</MenuItem>
           </MenuSubmenu>
           <MenuDivider />
-          <MenuItem @click="doCopyToClipboard">{{ t('sftp.copy') }}</MenuItem>
-          <MenuItem @click="doCutToClipboard">{{ t('sftp.cut') }}</MenuItem>
-          <MenuItem :class="{ disabled: !clipboardCount }" @click="clipboardCount && doPaste()">{{ t('sftp.paste') }}</MenuItem>
+          <MenuItem @click="doCopyToClipboard">{{ t('common.copy') }}</MenuItem>
+          <MenuItem @click="doCutToClipboard">{{ t('common.cut') }}</MenuItem>
+          <MenuItem :class="{ disabled: !clipboardCount }" @click="clipboardCount && doPaste()">{{ t('common.paste') }}</MenuItem>
           <MenuItem @click="doSelectAll">{{ t('sftp.selectAll') }}</MenuItem>
           <MenuDivider />
           <MenuSubmenu v-if="mode === 'remote' || props.showSendToOther !== false" :label="t('terminal.transfer')">
@@ -214,15 +214,15 @@
           </MenuSubmenu>
           <MenuDivider />
           <MenuItem @click="doRename">{{ t('sftp.rename') }}</MenuItem>
-          <MenuItem @click="doDelete">{{ t('sftp.delete') }}</MenuItem>
+          <MenuItem @click="doDelete">{{ t('common.delete') }}</MenuItem>
           <MenuItem v-if="mode === 'remote'" @click="doChmod">{{ t('sftp.changePermission') }}</MenuItem>
           <MenuDivider />
-          <MenuItem shortcut="F5" @click="doRefresh">{{ t('sftp.refresh') }}</MenuItem>
+          <MenuItem shortcut="F5" @click="doRefresh">{{ t('common.refresh') }}</MenuItem>
         </template>
         <template v-else-if="menuType === 'batch'">
-          <MenuItem @click="doCopyToClipboard">{{ t('sftp.copy') }}</MenuItem>
-          <MenuItem @click="doCutToClipboard">{{ t('sftp.cut') }}</MenuItem>
-          <MenuItem :class="{ disabled: !clipboardCount }" @click="clipboardCount && doPaste()">{{ t('sftp.paste') }}</MenuItem>
+          <MenuItem @click="doCopyToClipboard">{{ t('common.copy') }}</MenuItem>
+          <MenuItem @click="doCutToClipboard">{{ t('common.cut') }}</MenuItem>
+          <MenuItem :class="{ disabled: !clipboardCount }" @click="clipboardCount && doPaste()">{{ t('common.paste') }}</MenuItem>
           <MenuItem @click="doSelectAll">{{ t('sftp.selectAll') }}</MenuItem>
           <MenuDivider />
           <MenuSubmenu v-if="mode === 'remote' || props.showSendToOther !== false" :label="t('terminal.transfer')">
@@ -237,10 +237,10 @@
           <MenuDivider />
           <MenuItem v-if="mode === 'remote'" class="disabled">{{ t('sftp.renameDisabled') }}</MenuItem>
           <MenuItem v-if="mode === 'local'" @click="doRename">{{ t('sftp.rename') }}</MenuItem>
-          <MenuItem @click="doDelete">{{ t('sftp.delete') }}</MenuItem>
+          <MenuItem @click="doDelete">{{ t('common.delete') }}</MenuItem>
           <MenuItem v-if="mode === 'remote'" class="disabled">{{ t('sftp.chmodDisabled') }}</MenuItem>
           <MenuDivider />
-          <MenuItem shortcut="F5" @click="doRefresh">{{ t('sftp.refresh') }}</MenuItem>
+          <MenuItem shortcut="F5" @click="doRefresh">{{ t('common.refresh') }}</MenuItem>
         </template>
         <template v-else-if="menuType === 'empty'">
           <MenuSubmenu :label="t('sftp.newMenu')">
@@ -249,11 +249,11 @@
             <MenuItem v-if="supportsSymlink" @click="doSymlink">{{ t('sftp.newLink') }}</MenuItem>
           </MenuSubmenu>
           <MenuDivider />
-          <MenuItem :class="{ disabled: !clipboardCount }" @click="clipboardCount && doPaste()">{{ t('sftp.paste') }}</MenuItem>
+          <MenuItem :class="{ disabled: !clipboardCount }" @click="clipboardCount && doPaste()">{{ t('common.paste') }}</MenuItem>
           <MenuItem @click="doSelectAll">{{ t('sftp.selectAll') }}</MenuItem>
           <MenuItem v-if="mode === 'remote'" @click="doUpload">{{ t('sftp.upload') }}</MenuItem>
           <MenuDivider />
-          <MenuItem shortcut="F5" @click="doRefresh">{{ t('sftp.refresh') }}</MenuItem>
+          <MenuItem shortcut="F5" @click="doRefresh">{{ t('common.refresh') }}</MenuItem>
         </template>
     </Menu>
 
@@ -1035,6 +1035,20 @@ let bandDownOnRow = false
 let bandAdditive = false
 let bandJustEnded = false
 let bandPrevUserSelect: string | null = null
+// Sweep work is coalesced into one rAF frame: raw mousemove events arrive at
+// the mouse's polling rate (up to 1kHz), and each sweep used to re-render the
+// whole table (see applyBandSelection), which visibly stutters on large
+// folders.
+let bandFrame = 0
+let bandLatest: { x: number; y: number } | null = null
+// Name → item lookup built once per gesture; a per-move find() over the full
+// listing was O(rows × items).
+let bandItemByName = new Map<string, FileItem>()
+// Last swept-selection name set; when a frame sweeps the same rows as the
+// previous one the reactive reassignment is skipped entirely — reassigning
+// selectedItems re-renders every row (isSelected is a linear scan per row),
+// so an unchanged sweep must not touch it.
+let bandPrevNames: Set<string> | null = null
 
 onBeforeUnmount(() => {
   // Never leak the document-level listeners if the component unmounts
@@ -1066,40 +1080,36 @@ function onTableMouseDown(e: MouseEvent) {
   const wrap = scrollWrapEl
   if (!wrap) return
 
+  // Band selection draws its own overlay — the mousedown default action is not
+  // needed. Keep it alive and the sweep can start a text selection that
+  // promotes into a native OLE drag, which on WebView2 131.x kills the
+  // renderer (see main.ts native-drag guard). All early returns above leave
+  // the default action untouched: name-cell row drag, sort and inputs keep it.
+  e.preventDefault()
+
   const wrapper = e.currentTarget as HTMLElement
   bandStart = { x: e.clientX, y: e.clientY }
   bandWrapper = wrapper
   bandBaseSelection = selectedItems.value
   bandDownOnRow = !!t.closest('tr')
   bandRows = Array.from(wrapper.querySelectorAll<HTMLElement>('.el-table__body tr'))
+  bandItemByName = new Map(visibleFiles.value.map(f => [f.name, f]))
+  bandPrevNames = null
 
   const onMove = (ev: MouseEvent) => {
     if (!bandStart || !bandWrapper) return
-    const dx = ev.clientX - bandStart.x
-    const dy = ev.clientY - bandStart.y
-    if (!bandRect.value && Math.abs(dx) < BAND_THRESHOLD && Math.abs(dy) < BAND_THRESHOLD) return
-    if (bandPrevUserSelect === null) {
-      // Suppress native text selection while the band sweeps the rows.
-      bandPrevUserSelect = document.body.style.userSelect
-      document.body.style.userSelect = 'none'
-    }
-    // The overlay is anchored to .table-wrapper (its positioning context) and
-    // nothing scrolls under the band during a drag, so viewport-relative
-    // coordinates measured against the wrapper are used for both the overlay
-    // and the row intersection test.
-    const baseRect = bandWrapper.getBoundingClientRect()
-    const x0 = Math.min(bandStart.x, ev.clientX)
-    const y0 = Math.min(bandStart.y, ev.clientY)
-    bandRect.value = {
-      x: x0 - baseRect.left,
-      y: y0 - baseRect.top,
-      w: Math.abs(dx),
-      h: Math.abs(dy),
-    }
-    applyBandSelection()
+    bandLatest = { x: ev.clientX, y: ev.clientY }
+    if (!bandFrame) bandFrame = requestAnimationFrame(sweepFrame)
   }
 
   const onUp = () => {
+    // Flush the last pointer position so the final selection reflects it even
+    // when the last mousemove is still pending in a rAF.
+    if (bandFrame) {
+      cancelAnimationFrame(bandFrame)
+      bandFrame = 0
+      sweepFrame()
+    }
     bandCleanup?.()
     bandCleanup = null
     const wasBand = !!bandRect.value
@@ -1107,6 +1117,8 @@ function onTableMouseDown(e: MouseEvent) {
     bandStart = null
     bandWrapper = null
     bandRows = []
+    bandItemByName = new Map()
+    bandPrevNames = null
     bandJustEnded = wasBand
     if (!wasBand && !bandDownOnRow && !bandAdditive) {
       // Plain click on empty space clears the selection; on a row the normal
@@ -1127,10 +1139,36 @@ function onTableMouseDown(e: MouseEvent) {
   document.addEventListener('mouseup', onUp)
 }
 
-function applyBandSelection() {
+function sweepFrame() {
+  bandFrame = 0
+  if (!bandStart || !bandWrapper || !bandLatest) return
+  const dx = bandLatest.x - bandStart.x
+  const dy = bandLatest.y - bandStart.y
+  if (!bandRect.value && Math.abs(dx) < BAND_THRESHOLD && Math.abs(dy) < BAND_THRESHOLD) return
+  if (bandPrevUserSelect === null) {
+    // Suppress native text selection while the band sweeps the rows.
+    bandPrevUserSelect = document.body.style.userSelect
+    document.body.style.userSelect = 'none'
+  }
+  // The overlay is anchored to .table-wrapper (its positioning context) and
+  // nothing scrolls under the band during a drag, so viewport-relative
+  // coordinates measured against the wrapper are used for both the overlay
+  // and the row intersection test.
+  const baseRect = bandWrapper.getBoundingClientRect()
+  const x0 = Math.min(bandStart.x, bandLatest.x)
+  const y0 = Math.min(bandStart.y, bandLatest.y)
+  bandRect.value = {
+    x: x0 - baseRect.left,
+    y: y0 - baseRect.top,
+    w: Math.abs(dx),
+    h: Math.abs(dy),
+  }
+  applyBandSelection(baseRect)
+}
+
+function applyBandSelection(baseRect: DOMRect) {
   const r = bandRect.value
   if (!bandWrapper || !r) return
-  const baseRect = bandWrapper.getBoundingClientRect()
   const sel: FileItem[] = []
   const selNames = new Set<string>()
   bandRows.forEach(rowEl => {
@@ -1142,7 +1180,7 @@ function applyBandSelection() {
     const name = rowEl.querySelector('.file-name')?.textContent?.trim()
     if (!name || name === '..') return // '..' is navigation, never selectable
     if (selNames.has(name)) return
-    const item = visibleFiles.value.find(f => f.name === name)
+    const item = bandItemByName.get(name)
     if (item) {
       selNames.add(name)
       sel.push(item)
@@ -1150,6 +1188,13 @@ function applyBandSelection() {
   })
   // Windows Explorer semantics: a plain band REPLACES the selection; a
   // Ctrl/Cmd band adds the swept rows to whatever was already selected.
+  // bandAdditive's base is fixed for the whole gesture, so comparing selNames
+  // alone decides whether the result changed.
+  const unchanged = bandPrevNames !== null
+    && bandPrevNames.size === selNames.size
+    && [...selNames].every(n => bandPrevNames!.has(n))
+  if (unchanged) return
+  bandPrevNames = selNames
   selectedItems.value = bandAdditive
     ? [...bandBaseSelection.filter(b => !selNames.has(b.name)), ...sel]
     : sel

@@ -93,7 +93,7 @@
 
           <Menu ref="ctxMenuRef" v-model:visible="ctxMenuVisible" v-slot="{ current }">
             <template v-if="typeof current === 'string'">
-              <MenuItem @click="onCtxClose(current)">{{ t('tab.close') }}</MenuItem>
+              <MenuItem @click="onCtxClose(current)">{{ t('common.close') }}</MenuItem>
               <MenuItem :class="{ disabled: !canCloseOthersOf() }" @click="onCtxCloseOthers(current)">{{ t('tab.closeOther') }}</MenuItem>
               <MenuItem :class="{ disabled: !canCloseLeftOf(current) }" @click="onCtxCloseLeft(current)">{{ t('tab.closeLeft') }}</MenuItem>
               <MenuItem :class="{ disabled: !canCloseRightOf(current) }" @click="onCtxCloseRight(current)">{{ t('tab.closeRight') }}</MenuItem>

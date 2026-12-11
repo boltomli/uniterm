@@ -30,7 +30,6 @@ require (
 	github.com/kevinburke/ssh_config v1.6.0
 	github.com/klauspost/compress v1.20.5
 	github.com/mattn/go-ieproxy v0.0.12
-	github.com/microsoft/copilot-sdk/go/v2 v2.0.7
 	github.com/microsoft/go-mssqldb v1.12.0
 	github.com/minio/selfupdate v0.6.0
 	github.com/modelcontextprotocol/go-sdk v1.9.0
@@ -157,9 +156,9 @@ replace github.com/unixshells/mosh-go v0.5.2 => github.com/ys-ll/mosh-go v0.0.0-
 
 replace github.com/rhnvrm/simples3 => github.com/ys-ll/simples3 v0.0.0-20260930081831-3357c14e91bd
 
-replace golang.org/x/crypto => github.com/ys-ll/crypto v0.57.1-0.20260922023551-18e0be45963e
+replace golang.org/x/crypto => github.com/ys-ll/crypto v0.59.0-uniterm.1
 
-replace github.com/wailsapp/wails/v3 => github.com/ys-ll/wails/v3 v3.0.0-20261127094635-c6a5d9bc0565
+replace github.com/wailsapp/wails/v3 => github.com/ys-ll/wails/v3 v3.0.0-20261206115539-acaf3ebf459e
 
 replace github.com/refraction-networking/utls => github.com/ys-ll/utls v1.8.3-0.20261118030304-dc4119e680f1
 
@@ -167,4 +166,3 @@ replace github.com/refraction-networking/utls => github.com/ys-ll/utls v1.8.3-0.
 // unmodified fork); upstream sync is manual.
 replace gitee.com/GBase8s/go-gbase8s => github.com/ys-ll/go-gbase8s v1.0.2
 
-tool github.com/microsoft/copilot-sdk/go/v2/cmd/bundler
