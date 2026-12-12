@@ -196,6 +196,47 @@ func TestClassifySharedFixture(t *testing.T) {
 	}
 }
 
+// TestClassifyApprovalBypassRegressions 回归 2026-12-12 审查的高等级审批绕过：
+// X-98db05c1d6（转义引号吞段）、X-1a2393a77a（赋值 head 早返回）、
+// F-4cd891f614（粘连短写选项）、F-24dba3d6b2（进程替换未提取）、
+// F-0cc4b7894e（CR 不是分隔符）。
+func TestClassifyApprovalBypassRegressions(t *testing.T) {
+	dangerous := []string{
+		`echo \" ; rm -rf /tmp/x`,
+		`echo \' ; rm -rf /tmp/x`,
+		`A=$(rm${IFS}-rf${IFS}~)`,
+		`cat <(rm -rf /tmp/x)`,
+		"ls\rrm -rf ~",
+	}
+	for _, cmd := range dangerous {
+		if got := classifyCommand(cmd); got != RiskDangerous {
+			t.Errorf("classifyCommand(%q) = %v, want dangerous", cmd, got)
+		}
+	}
+	atLeastWrite := []string{
+		`A=$(ls)`,
+		`ls >(tee /tmp/out)`,
+		`sort -o/tmp/out /etc/hosts`,
+		`date -s20200101`,
+		`history -w`,
+		`rg --pre 'rm -rf /tmp/x' pattern`,
+		`go env -w GOFLAGS=-mod=mod`,
+		`npm audit --fix`,
+	}
+	for _, cmd := range atLeastWrite {
+		if got := classifyCommand(cmd); got < RiskWrite {
+			t.Errorf("classifyCommand(%q) = %v, want at least write", cmd, got)
+		}
+	}
+	// A lone assignment still runs nothing, and the safe forms stay quiet.
+	stillRead := []string{"FOO=1", "sort -k 2 file.txt", "git log --oneline", "date +%Y-%m-%d", "go list ./..."}
+	for _, cmd := range stillRead {
+		if got := classifyCommand(cmd); got != RiskRead {
+			t.Errorf("classifyCommand(%q) = %v, want read", cmd, got)
+		}
+	}
+}
+
 // TestClassifyAppendixA 过一遍审查文档附录 A 的绕过矩阵：wrapper 选项与
 // 解释器 payload 必须 ≥ dangerous，只读命令的写选项必须 ≥ write。
 func TestClassifyAppendixA(t *testing.T) {

@@ -12,8 +12,10 @@ import (
 //
 //  0. 空命令/缺失命令 → dangerous（默认关闭）。
 //  1. 整行包含 ":|:" 或 "|:&"（小写）→ dangerous（fork bomb，先于分割判断）。
-//  2. 整行按 `;`、换行、`|`、`&` 分割为若干段；重定向内部的 `&` 不是分隔符
-//     （`2>&1`、`>&2`、`&>file` 不切割）。
+//  2. 整行按 `;`、换行、回车（CR）、`|`、`&` 分割为若干段；重定向内部的 `&`
+//     不是分隔符（`2>&1`、`>&2`、`&>file` 不切割）。反斜杠转义下一个字节
+//     （`\"`、`\'` 不开启/结束引号段），单引号内的反斜杠是字面量。
+//     CR 也算分隔符：PTY 的 ICRNL 会把命令行里的 CR 变成第二个换行。
 //  3. 每段（匹配时小写；head 逐 token 归一）：
 //     a. 剥 wrapper（始终保留 ≥1 个 token，绝不越界）：环境变量赋值（token 含
 //     `=`）、sudo/doas/nohup/time/nice/env/command/exec。wrapper 识别走
@@ -29,8 +31,10 @@ import (
 //     - 隐藏执行体 —— 解释器 `-c/-e/--eval`（sh/bash/zsh/dash/ash/ksh/csh/
 //     tsh/fish/cmd/powershell/pwsh/python/node/perl/ruby）、`eval …`、
 //     `xargs …` —— payload 无法静态判断，**一律 dangerous**；
-//     - `$( … )`、反引号、`find -exec/-execdir <cmd>` —— 递归按本规则分类，
-//     结果至少 write；内层 dangerous 直接判 dangerous。
+//     - `$( … )`、`<( … )`、`>( … )`、反引号、`find -exec/-execdir <cmd>` ——
+//     递归按本规则分类，结果至少 write；内层 dangerous 直接判 dangerous。
+//     嵌套判定**先于**赋值段判定：`A=$(rm -rf ~)` 必须先看到 `$( … )` 里的
+//     命令，不能因为 head 长得像赋值就判 read。
 //     d. dangerous：`rm` 带递归+强制（-rf/-fr 或 -r 与 -f 分写）、mkfs*、
 //     `dd of=/dev/*`、shutdown/reboot/halt/poweroff/init/fdisk/parted/wipefs/
 //     shred、`find -delete`、重定向目标位于 /etc /boot /sys /dev /proc/sys
@@ -43,6 +47,7 @@ import (
 //     status…），且没有其它 write 信号 → read；只读命令带写选项/写参数
 //     （F-02：sort -o/--output、date -s/--set、find -fprint/-fprint0/-fprintf/
 //     -fls/-ok/-okdir、git --output、hostname 带参数）→ 至少 write；
+//     带短选项写选项时**粘连写法也算**（`sort -oFILE`、`date -s20200101`）；
 //     交互式分页器（less/more/man/top）已移出只读表（可执行子命令）；
 //     **其它任何命令默认至少 write**。
 //  4. 整行 `curl|wget|fetch … | sh|bash|zsh|sudo sh|sudo bash` → dangerous
@@ -57,6 +62,7 @@ func classifyCommand(cmd string) RiskClass {
 		// Default closed: a missing/empty command is never assumed harmless.
 		return RiskDangerous
 	}
+	cmd = normalizeObfuscation(cmd)
 	low := strings.ToLower(cmd)
 	// Fork bombs are line-level patterns (":(){ :|:& };:"): pipe-splitting
 	// shreds them, so check before segmentation.
@@ -75,15 +81,42 @@ func classifyCommand(cmd string) RiskClass {
 	return overall
 }
 
-// splitSegments cuts a command line on ;, newlines, | and &. An '&' inside a
-// redirection ("2>&1", ">&2", "&>file") is part of the redirect syntax and is
-// not a separator.
+// normalizeObfuscation folds the shell word-splitting trick into plain
+// spaces: bash expands $IFS and ${IFS} to " \t\n", so "rm${IFS}-rf${IFS}~"
+// really runs "rm -rf ~" and "cat${IFS}/etc/passwd" runs "cat /etc/passwd".
+func normalizeObfuscation(cmd string) string {
+	if !strings.Contains(strings.ToLower(cmd), "$ifs") && !strings.Contains(strings.ToLower(cmd), "${ifs}") {
+		return cmd
+	}
+	out := cmd
+	for _, token := range []string{"${ifs}", "$ifs"} {
+		for {
+			i := strings.Index(strings.ToLower(out), token)
+			if i < 0 {
+				break
+			}
+			out = out[:i] + " " + out[i+len(token):]
+		}
+	}
+	return out
+}
+
+// splitSegments cuts a command line on ;, newlines, carriage returns, | and &.
+// An '&' inside a redirection ("2>&1", ">&2", "&>file") is part of the
+// redirect syntax and is not a separator. A backslash escapes the next byte, so
+// `\"` / `\'` never open or close a quoted span (inside single quotes a
+// backslash is literal). CR is a separator because a PTY with ICRNL turns it
+// into a second command line.
 func splitSegments(cmd string) []string {
 	var segs []string
 	start := 0
 	var quote byte
 	for i := 0; i < len(cmd); i++ {
 		c := cmd[i]
+		if c == '\\' && quote != '\'' {
+			i++ // escaped byte: it carries no syntax meaning
+			continue
+		}
 		if quote != 0 {
 			if c == quote {
 				quote = 0
@@ -93,7 +126,7 @@ func splitSegments(cmd string) []string {
 		switch c {
 		case '\'', '"':
 			quote = c
-		case ';', '\n', '|':
+		case ';', '\n', '\r', '|':
 			segs = append(segs, cmd[start:i])
 			start = i + 1
 		case '&':
@@ -128,10 +161,10 @@ func classifySegment(seg string) RiskClass {
 		// payload — default closed.
 		return RiskDangerous
 	}
-	if len(rest) == 0 || isAssignment(head) {
-		// A lone assignment ("FOO=1") runs no command.
+	if len(rest) == 0 {
 		return RiskRead
 	}
+	rawHead := head
 	head = normalizeHead(head)
 	joined := strings.ToLower(seg)
 
@@ -183,6 +216,14 @@ func classifySegment(seg string) RiskClass {
 		}
 	}
 
+	// A segment whose only token is an assignment ("FOO=1") runs no command —
+	// but only after the nested-body/redirect/danger checks above: an
+	// assignment-looking head still executes its `$( … )` / `` ` … ` `` /
+	// `<( … )` body (X-1a2393a77a).
+	if risk == RiskRead && len(rest) == 1 && isAssignment(rawHead) {
+		return RiskRead
+	}
+
 	// Default closed: only the read allowlist (heads and known read-only
 	// subcommands) may grade read; every other command is at least a write.
 	if risk == RiskRead {
@@ -217,16 +258,25 @@ func isReadOnly(head string, words []string) bool {
 // readUnsafeOptions lists the options that turn an otherwise read-only head
 // into at least a write: the command still looks like an inspection tool but
 // now writes a file or mutates state (F-02 / appendix A of the audit doc).
-// Matching is on the lowercased option name up to "=".
+// Matching is on the lowercased option name up to "=", plus the attached
+// short-option form ("sort -oFILE" == "sort -o FILE").
 var readUnsafeOptions = map[string][]string{
-	"sort": {"-o", "--output"},
-	"date": {"-s", "--set"},
-	"find": {"-fprint", "-fprint0", "-fprintf", "-fls", "-ok", "-okdir"},
-	"git":  {"--output"},
+	"sort":    {"-o", "--output", "--compress-program"},
+	"date":    {"-s", "--set"},
+	"find":    {"-fprint", "-fprint0", "-fprintf", "-fls", "-ok", "-okdir"},
+	"git":     {"--output"},
+	"rg":      {"--pre", "--pre-glob"},
+	"history": {"-w", "-a", "-r", "-c", "-d"},
+	"go":      {"-w"},
+	"npm":     {"--fix", "--force"},
+	"yarn":    {"--fix", "--force"},
+	"pnpm":    {"--fix", "--force"},
 }
 
 // hasUnsafeReadOption reports whether any option of words (after head) is a
-// write-capable option for this read head.
+// write-capable option for this read head. An attached short option
+// ("-o/etc/passwd") counts as its two-letter flag, because GNU getopt accepts
+// the value glued to the flag.
 func hasUnsafeReadOption(head string, words []string) bool {
 	opts := readUnsafeOptions[head]
 	if len(opts) == 0 {
@@ -242,6 +292,12 @@ func hasUnsafeReadOption(head string, words []string) bool {
 		}
 		if inList(opts, name) {
 			return true
+		}
+		// Attached short option: "sort -oFILE", "date -s20200101".
+		for _, opt := range opts {
+			if len(opt) == 2 && strings.HasPrefix(name, opt) && len(name) > len(opt) {
+				return true
+			}
 		}
 	}
 	return false
@@ -466,26 +522,17 @@ var evalFlagHeads = map[string][]string{
 	"node": {"-e", "--eval"}, "perl": {"-e"}, "ruby": {"-e"},
 }
 
-// substitutions extracts the bodies of $( … ) and ` … ` spans. An unbalanced
-// construct takes the rest of the string, so "echo $(rm -rf /" still judges
-// its tail.
+// substitutions extracts the bodies of $( … ), <( … ), >( … ) and ` … `
+// spans. Process substitution hides a command exactly like command
+// substitution does, so it is judged the same way. An unbalanced construct
+// takes the rest of the string, so "echo $(rm -rf /" still judges its tail.
 func substitutions(seg string) []string {
 	var out []string
 	for i := 0; i < len(seg); i++ {
-		if seg[i] == '$' && i+1 < len(seg) && seg[i+1] == '(' {
-			depth := 1
-			j := i + 2
-			for j < len(seg) && depth > 0 {
-				switch seg[j] {
-				case '(':
-					depth++
-				case ')':
-					depth--
-				}
-				j++
-			}
-			out = append(out, seg[i+2:j])
-			i = j - 1
+		if i+1 < len(seg) && (seg[i] == '$' || seg[i] == '<' || seg[i] == '>') && seg[i+1] == '(' {
+			body, next := scanParenBody(seg, i+2)
+			out = append(out, body)
+			i = next - 1
 			continue
 		}
 		if seg[i] == '`' {
@@ -499,6 +546,23 @@ func substitutions(seg string) []string {
 		}
 	}
 	return out
+}
+
+// scanParenBody returns the text from start up to and including the closing
+// parenthesis of a balanced group, and the index just past it.
+func scanParenBody(seg string, start int) (string, int) {
+	depth := 1
+	j := start
+	for j < len(seg) && depth > 0 {
+		switch seg[j] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+		j++
+	}
+	return seg[start:j], j
 }
 
 // redirectTargets returns every file target written by the segment's

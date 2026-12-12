@@ -97,8 +97,10 @@ export const VALID_RISK: readonly RiskLevel[] = ['read', 'write', 'dangerous']
 //
 //  0. 空命令/缺失命令 → dangerous（默认关闭）。
 //  1. 整行包含 ":|:" 或 "|:&"（小写）→ dangerous（fork bomb，先于分割判断）。
-//  2. 整行按 `;`、换行、`|`、`&` 分割为若干段；重定向内部的 `&` 不是分隔符
-//     （`2>&1`、`>&2`、`&>file` 不切割）。
+//  2. 整行按 `;`、换行、回车（CR）、`|`、`&` 分割为若干段；重定向内部的 `&`
+//     不是分隔符（`2>&1`、`>&2`、`&>file` 不切割）。反斜杠转义下一个字节
+//     （`\"`、`\'` 不开启/结束引号段），单引号内的反斜杠是字面量。
+//     CR 也算分隔符：PTY 的 ICRNL 会把命令行里的 CR 变成第二个换行。
 //  3. 每段（匹配时小写；head 逐 token 归一）：
 //     a. 剥 wrapper（始终保留 ≥1 个 token，绝不越界）：环境变量赋值（token 含
 //     `=`）、sudo/doas/nohup/time/nice/env/command/exec。wrapper 识别走
@@ -114,8 +116,10 @@ export const VALID_RISK: readonly RiskLevel[] = ['read', 'write', 'dangerous']
 //     - 隐藏执行体 —— 解释器 `-c/-e/--eval`（sh/bash/zsh/dash/ash/ksh/csh/
 //     tsh/fish/cmd/powershell/pwsh/python/node/perl/ruby）、`eval …`、
 //     `xargs …` —— payload 无法静态判断，**一律 dangerous**；
-//     - `$( … )`、反引号、`find -exec/-execdir <cmd>` —— 递归按本规则分类，
-//     结果至少 write；内层 dangerous 直接判 dangerous。
+//     - `$( … )`、`<( … )`、`>( … )`、反引号、`find -exec/-execdir <cmd>` ——
+//     递归按本规则分类，结果至少 write；内层 dangerous 直接判 dangerous。
+//     嵌套判定**先于**赋值段判定：`A=$(rm -rf ~)` 必须先看到 `$( … )` 里的
+//     命令，不能因为 head 长得像赋值就判 read。
 //     d. dangerous：`rm` 带递归+强制（-rf/-fr 或 -r 与 -f 分写）、mkfs*、
 //     `dd of=/dev/*`、shutdown/reboot/halt/poweroff/init/fdisk/parted/wipefs/
 //     shred、`find -delete`、重定向目标位于 /etc /boot /sys /dev /proc/sys
@@ -128,6 +132,7 @@ export const VALID_RISK: readonly RiskLevel[] = ['read', 'write', 'dangerous']
 //     status…），且没有其它 write 信号 → read；只读命令带写选项/写参数
 //     （F-02：sort -o/--output、date -s/--set、find -fprint/-fprint0/-fprintf/
 //     -fls/-ok/-okdir、git --output、hostname 带参数）→ 至少 write；
+//     带短选项写选项时**粘连写法也算**（`sort -oFILE`、`date -s20200101`）；
 //     交互式分页器（less/more/man/top）已移出只读表（可执行子命令）；
 //     **其它任何命令默认至少 write**。
 //  4. 整行 `curl|wget|fetch … | sh|bash|zsh|sudo sh|sudo bash` → dangerous
@@ -141,6 +146,7 @@ const RISK_ORDER: Record<RiskLevel, number> = { read: 0, write: 1, dangerous: 2 
 /** classifyCommand grades a shell command line (RISK RULES v2). */
 export function classifyCommand(cmd: string): RiskLevel {
   if (!cmd.trim()) return 'dangerous' // default closed
+  cmd = normalizeObfuscation(cmd)
   const low = cmd.toLowerCase()
   if (low.includes(':|:') || low.includes('|:&')) return 'dangerous'
   let overall: RiskLevel = 'read'
@@ -152,13 +158,43 @@ export function classifyCommand(cmd: string): RiskLevel {
   return overall
 }
 
-/** Split on ;, newline, | and & — but not on '&' inside a redirection. */
+/**
+ * Fold the shell word-splitting trick into plain spaces: bash expands $IFS and
+ * ${IFS} to " \t\n", so "rm${IFS}-rf${IFS}~" really runs "rm -rf ~" and
+ * "cat${IFS}/etc/passwd" runs "cat /etc/passwd". Mirror of
+ * normalizeObfuscation in backend/ai/mcp/risk.go.
+ */
+function normalizeObfuscation(cmd: string): string {
+  if (!/\$\{?ifs\}?/i.test(cmd)) return cmd
+  return cmd.replace(/\$\{ifs\}|\$ifs/gi, ' ')
+}
+
+/**
+ * Split on ;, newline, carriage return, | and & — but not on '&' inside a
+ * redirection. A backslash escapes the next byte, so `\"` / `\'` never open or
+ * close a quoted span (inside single quotes a backslash is literal). CR is a
+ * separator because a PTY with ICRNL turns it into a second command line.
+ * Mirror of splitSegments in backend/ai/mcp/risk.go.
+ */
 function splitSegments(cmd: string): string[] {
   const segs: string[] = []
   let start = 0
+  let quote = ''
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i]
-    if (c === ';' || c === '\n' || c === '|') {
+    if (c === '\\' && quote !== "'") {
+      i++ // escaped byte: it carries no syntax meaning
+      continue
+    }
+    if (quote) {
+      if (c === quote) quote = ''
+      continue
+    }
+    if (c === "'" || c === '"') {
+      quote = c
+      continue
+    }
+    if (c === ';' || c === '\n' || c === '\r' || c === '|') {
       segs.push(cmd.slice(start, i))
       start = i + 1
       continue
@@ -325,11 +361,17 @@ function normalizeHead(head: string): string {
   return h.endsWith('.exe') ? h.slice(0, -4) : h
 }
 
-/** Command substitutions: bodies of $( … ) and ` … ` spans. */
+/**
+ * Command substitutions: bodies of $( … ), <( … ), >( … ) and ` … ` spans.
+ * Process substitution hides a command exactly like command substitution does,
+ * so it is judged the same way. Mirror of substitutions in
+ * backend/ai/mcp/risk.go.
+ */
 function substitutions(seg: string): string[] {
   const out: string[] = []
   for (let i = 0; i < seg.length; i++) {
-    if (seg[i] === '$' && seg[i + 1] === '(') {
+    const c = seg[i]
+    if (i + 1 < seg.length && (c === '$' || c === '<' || c === '>') && seg[i + 1] === '(') {
       let depth = 1
       let j = i + 2
       while (j < seg.length && depth > 0) {
@@ -341,7 +383,7 @@ function substitutions(seg: string): string[] {
       i = j - 1
       continue
     }
-    if (seg[i] === '`') {
+    if (c === '`') {
       const end = seg.indexOf('`', i + 1)
       if (end >= 0) {
         out.push(seg.slice(i + 1, end))
@@ -489,8 +531,7 @@ function classifySegment(seg: string): RiskLevel {
     // default closed.
     return 'dangerous'
   }
-  // A lone assignment ("FOO=1") runs no command.
-  if (rest.length === 0 || isAssignmentToken(rawHead)) return 'read'
+  if (rest.length === 0) return 'read'
   const head = normalizeHead(rawHead)
   const joined = s.toLowerCase()
   if (joined.includes(':|:') || joined.includes('|:&')) return 'dangerous'
@@ -533,6 +574,12 @@ function classifySegment(seg: string): RiskLevel {
     }
   }
 
+  // A segment whose only token is an assignment ("FOO=1") runs no command —
+  // but only after the nested-body/redirect/danger checks above: an
+  // assignment-looking head still executes its `$( … )` / `` ` … ` `` /
+  // `<( … )` body (X-1a2393a77a).
+  if (risk === 'read' && rest.length === 1 && isAssignmentToken(rawHead)) return 'read'
+
   // Default closed: only the read allowlist (heads and known read-only
   // subcommands) may grade read; every other command is at least a write.
   if (risk === 'read') {
@@ -560,12 +607,20 @@ function isReadOnly(head: string, words: string[]): boolean {
 // F-02: options that turn an otherwise read-only head into at least a write:
 // the command still looks like an inspection tool but now writes a file or
 // mutates state (appendix A of the audit doc). Matching is on the lowercased
-// option name up to "=". Mirror of readUnsafeOptions in backend/mcp/risk.go.
+// option name up to "=", plus the attached short-option form
+// ("sort -oFILE" == "sort -o FILE"). Mirror of readUnsafeOptions in
+// backend/ai/mcp/risk.go.
 const READ_UNSAFE_OPTIONS: Record<string, string[]> = {
-  sort: ['-o', '--output'],
+  sort: ['-o', '--output', '--compress-program'],
   date: ['-s', '--set'],
   find: ['-fprint', '-fprint0', '-fprintf', '-fls', '-ok', '-okdir'],
   git: ['--output'],
+  rg: ['--pre', '--pre-glob'],
+  history: ['-w', '-a', '-r', '-c', '-d'],
+  go: ['-w'],
+  npm: ['--fix', '--force'],
+  yarn: ['--fix', '--force'],
+  pnpm: ['--fix', '--force'],
 }
 
 function hasUnsafeReadOption(head: string, words: string[]): boolean {
@@ -578,6 +633,10 @@ function hasUnsafeReadOption(head: string, words: string[]): boolean {
     const eq = lw.indexOf('=')
     const name = eq >= 0 ? lw.slice(0, eq) : lw
     if (opts.includes(name)) return true
+    // Attached short option: "sort -oFILE", "date -s20200101".
+    for (const opt of opts) {
+      if (opt.length === 2 && name.startsWith(opt) && name.length > opt.length) return true
+    }
   }
   return false
 }

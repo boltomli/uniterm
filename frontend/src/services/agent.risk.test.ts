@@ -170,6 +170,26 @@ describe('classifyCommand (RISK RULES v2)', () => {
     expect(classifyCommand('sudo ls')).toBe('read')
     expect(classifyCommand('jq \'\.a\' file.json')).toBe('read')
   })
+
+  // Regression for the 2026-12-12 audit highs: X-98db05c1d6 (escaped quote
+  // swallowed the next segment), X-1a2393a77a (assignment head returned read
+  // before classifying its substitution), F-4cd891f614 (attached short write
+  // option), F-24dba3d6b2 (process substitution), F-0cc4b7894e (CR separator).
+  it('classifies the audit approval-bypass shapes at least write', () => {
+    expect(classifyCommand('echo \\" ; rm -rf /tmp/x')).toBe('dangerous')
+    expect(classifyCommand("echo \\' ; rm -rf /tmp/x")).toBe('dangerous')
+    expect(classifyCommand('A=$(rm${IFS}-rf${IFS}~)')).toBe('dangerous')
+    expect(classifyCommand('cat <(rm -rf /tmp/x)')).toBe('dangerous')
+    expect(classifyCommand('ls\rrm -rf ~')).toBe('dangerous')
+    expect(classifyCommand('A=$(ls)')).toBe('write')
+    expect(classifyCommand('ls >(tee /tmp/out)')).toBe('write')
+    expect(classifyCommand('sort -o/tmp/out /etc/hosts')).toBe('write')
+    expect(classifyCommand('date -s20200101')).toBe('write')
+    expect(classifyCommand('history -w')).toBe('write')
+    expect(classifyCommand("rg --pre 'rm -rf /tmp/x' pattern")).toBe('write')
+    expect(classifyCommand('go env -w GOFLAGS=-mod=mod')).toBe('write')
+    expect(classifyCommand('npm audit --fix')).toBe('write')
+  })
 })
 
 // The authoritative matrix shared with the backend: the exact same file is
