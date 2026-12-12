@@ -4708,7 +4708,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | X-0484996c73 | 高 | `cmd/uniterm-gateway/main.go:580` | All tenant workers share the container loopback and only /api/web carries a token, so a tenant-controlled outbound request reaches another tenant's unauthentica | 未开始 | | |
 | X-f0985f8e82 | 高 | `cmd/uniterm-gateway/main.go:712` | Gateway accepts any listener on the port it reserved as the tenant's worker | 未开始 | | |
 | X-d5c86588e8 | 高 | `cmd/uniterm-gateway/main.go:1420` | A deleted tenant's session token authenticates as the account that is later created with the same username | 未开始 | | |
-| F-5c96265669 | 高 | `frontend/src/components/RDPTabContent.vue:769` | Silent automatic downgrade to unencrypted Standard RDP Security after a server-controlled negotiation failure | 未开始 | | |
+| F-5c96265669 | 高 | `frontend/src/components/RDPTabContent.vue:769` | Silent automatic downgrade to unencrypted Standard RDP Security after a server-controlled negotiation failure | 已修复 | 6bbe9db0 | 取消自动降级到Standard RDP Security |
 | X-bbe895fbef | 高 | `frontend/src/services/agent.ts:329` | Process substitution in a read-graded command is never classified, so the embedded command runs with no approval dialog | 已修复 | 4c27f45f | 前端同名修复 |
 | F-d5876fc4b9 | 高 | `frontend/src/services/agent.ts:493` | Risk classifier grades an assignment-headed command substitution as read, so a destructive command skips the approval dialog | 已修复 | 4c27f45f | 前端同名修复 |
 | X-e43059a017 | 高 | `server_web_extension.go:255` | Per-worker token guards only /api/web, so one tenant can drive another tenant's loopback Wails binding server | 未开始 | | |
