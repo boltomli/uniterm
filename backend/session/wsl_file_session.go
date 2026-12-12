@@ -269,6 +269,16 @@ func (s *WSLFileSession) resolveLocal(p string) string {
 // fileItemsFromDir lives in local_file_session.go (shared with the local-file
 // session, which needs it on every platform).
 
+// LocalPathForRemote reports the operator's own Windows path when a POSIX
+// remote path maps onto a local drive mount (/mnt/<drive>/...). The file
+// bindings use it to keep such paths inside the granted set: a renderer-created
+// wsl-file session must not turn a remote-path binding into an ungated local
+// read/write/delete (X-da7acba88d). Distro-internal paths return ok=false and
+// stay governed by the WSL session itself.
+func (s *WSLFileSession) LocalPathForRemote(remotePath string) (string, bool) {
+	return wslMountLocalPath(s.resolveRemote(remotePath))
+}
+
 // --- listing ---------------------------------------------------------------
 
 // wslMountLocalPath maps a POSIX path under /mnt/<drive> to the corresponding

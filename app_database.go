@@ -307,6 +307,11 @@ func (a *App) DumpTable(sessionID string, dbName string, tableName string, withS
 func (a *App) DumpTableToFile(sessionID string, dbName string, tableName string, withStructure bool, withData bool, path string, maxRows int64) (int64, error) {
 	// Server mode confines the export target to the tenant roots, exactly like
 	// DBImportCSV / DBPreviewCSV — the file is written by the worker process.
+	// On desktop the target must be a file the operator picked in the save
+	// dialog (X-39e51c9820): a renderer-chosen path would truncate any file.
+	if err := requireDesktopFileGrant(path); err != nil {
+		return 0, err
+	}
 	path, err := a.confineLocalPath(path)
 	if err != nil {
 		return 0, err
@@ -438,6 +443,9 @@ func (a *App) DBUpdateRowsAtomic(sessionID, dbName, schema, tableName string, up
 }
 
 func (a *App) DBPreviewCSV(path string) (*database.CSVPreview, error) {
+	if err := requireDesktopFileGrant(path); err != nil {
+		return nil, err
+	}
 	path, err := a.confineLocalPath(path)
 	if err != nil {
 		return nil, err
@@ -446,6 +454,9 @@ func (a *App) DBPreviewCSV(path string) (*database.CSVPreview, error) {
 }
 
 func (a *App) DBImportCSV(sessionID, dbName, schema, tableName, path string, mapping []database.CSVColumnMapping) (int, error) {
+	if err := requireDesktopFileGrant(path); err != nil {
+		return 0, err
+	}
 	path, err := a.confineLocalPath(path)
 	if err != nil {
 		return 0, err

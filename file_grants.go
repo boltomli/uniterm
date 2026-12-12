@@ -87,6 +87,20 @@ func requireFileGrant(path string) error {
 	return nil
 }
 
+// requireDesktopFileGrant is requireFileGrant for the raw-path bindings that
+// also serve the headless server build (DB export/import preview, container
+// image load). On desktop and Android the path names a file on the operator's
+// own disk, so the dialog/drop grant set is the boundary (X-39e51c9820). The
+// server build has no operator dialog — a browser upload is staged into the
+// tenant home by the worker — so it relies on tenant path confinement
+// (app_confine.go) instead.
+func requireDesktopFileGrant(path string) error {
+	if serverMode {
+		return nil
+	}
+	return requireFileGrant(path)
+}
+
 // dirList snapshots the granted directories (F-04): callers re-check
 // containment against them after resolving symlinks.
 func (g *pathGrantSet) dirList() []string {

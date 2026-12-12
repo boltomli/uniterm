@@ -614,6 +614,11 @@ func (a *App) ContainerCancelImageOperation(operationID string) {
 }
 
 func (a *App) ContainerLoadImage(operationID, archivePath string) (string, error) {
+	// Desktop: the archive must come from the operator's file dialog or a drop
+	// (X-39e51c9820); server mode falls back to tenant confinement.
+	if err := requireDesktopFileGrant(archivePath); err != nil {
+		return "", err
+	}
 	archivePath, err := a.confineLocalPath(archivePath)
 	if err != nil {
 		return "", err

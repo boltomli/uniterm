@@ -73,6 +73,20 @@ type transferRetry interface {
 // SftpRetryTransfer re-runs a failed transfer, skipping files the frontend
 // reports as already completed.
 func (a *App) SftpRetryTransfer(sessionID string, spec session.TransferSpec, skipCompleted []string) (string, error) {
+	// A retry re-runs a renderer-supplied transfer spec, so it needs exactly
+	// the authorization the original transfer needed (X-4aac9dd624): no ".."
+	// traversal and a local path the operator granted.
+	if err := a.requireSftpLocalPath(sessionID, spec.LocalPath); err != nil {
+		return "", err
+	}
+	localPath, err := a.confineLocalPath(spec.LocalPath)
+	if err != nil {
+		return "", err
+	}
+	spec.LocalPath = localPath
+	if err := a.requireFileSideGrant(sessionID, spec.RemotePath); err != nil {
+		return "", err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return "", err
@@ -176,6 +190,44 @@ func (a *App) requireLocalPanePath(p string) error {
 	return err
 }
 
+// requireFileSideGrant applies the local grant model to the "remote" side of
+// a session whose remote side *is* the local filesystem: a renderer-created
+// local-file session (the file backend's remote side is the operator's disk)
+// or a wsl-file session's /mnt/<drive> paths would otherwise turn every
+// remote-path binding into an ungated local read/write/delete primitive
+// (X-da7acba88d). Other session types need no local grant: their remote side
+// is a real remote host.
+func (a *App) requireFileSideGrant(sessionID string, paths ...string) error {
+	if a.sessionManager == nil {
+		return fmt.Errorf("session manager not initialized")
+	}
+	s, ok := a.sessionManager.Get(sessionID)
+	if !ok {
+		return fmt.Errorf("session not found: %s", sessionID)
+	}
+	switch sess := s.(type) {
+	case *session.LocalFileSession:
+		for _, p := range paths {
+			if err := a.requireSftpLocalPath(sessionID, p); err != nil {
+				return err
+			}
+		}
+	case *session.WSLFileSession:
+		// Only the drive mounts are the operator's own Windows disk; distro-
+		// internal paths stay the WSL feature's own domain.
+		for _, p := range paths {
+			local, mapped := sess.LocalPathForRemote(p)
+			if !mapped {
+				continue
+			}
+			if err := a.requireSftpLocalPath(sessionID, local); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // resolveGrantedLocalPath enforces the local grant model including symlink
 // resolution (F-04): the lexical check passes for a granted directory, then// every existing path component is resolved (symlinks and Windows junctions)
 // and the containment is re-checked against the granted roots.
@@ -229,6 +281,9 @@ func (a *App) SftpListLocalDrives(sessionID string) ([]session.FileItem, error) 
 }
 
 func (a *App) SftpMakeDir(sessionID, dir string) error {
+	if err := a.requireFileSideGrant(sessionID, dir); err != nil {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
@@ -239,6 +294,9 @@ func (a *App) SftpMakeDir(sessionID, dir string) error {
 // SftpSymlink creates a symbolic link on the remote side. Only supported by
 // SFTP/SCP/WSL backends; other protocols return a "not supported" error.
 func (a *App) SftpSymlink(sessionID, target, linkPath string) error {
+	if err := a.requireFileSideGrant(sessionID, linkPath); err != nil {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
@@ -247,6 +305,9 @@ func (a *App) SftpSymlink(sessionID, target, linkPath string) error {
 }
 
 func (a *App) SftpRemove(sessionID, path string, recursive bool) error {
+	if err := a.requireFileSideGrant(sessionID, path); err != nil {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
@@ -256,6 +317,9 @@ func (a *App) SftpRemove(sessionID, path string, recursive bool) error {
 
 // SftpRename renames a remote file or directory.
 func (a *App) SftpRename(sessionID, oldPath, newPath string) error {
+	if err := a.requireFileSideGrant(sessionID, oldPath, newPath); err != nil {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
@@ -264,13 +328,16 @@ func (a *App) SftpRename(sessionID, oldPath, newPath string) error {
 }
 
 func (a *App) SftpChmod(sessionID, path, mode string) error {
-	fs, err := a.getSftp(sessionID)
-	if err != nil {
-		return err
-	}
 	modeUint, err := strconv.ParseUint(mode, 8, 32)
 	if err != nil {
 		return fmt.Errorf("invalid mode: %s", mode)
+	}
+	if err := a.requireFileSideGrant(sessionID, path); err != nil {
+		return err
+	}
+	fs, err := a.getSftp(sessionID)
+	if err != nil {
+		return err
 	}
 	return fs.Chmod(path, os.FileMode(modeUint))
 }
@@ -420,6 +487,14 @@ func (a *App) SftpGet(sessionID, remotePath, localPath string, recursive bool) (
 	if err := rejectDotDotPath(localPath); err != nil {
 		return "", err
 	}
+	// The destination is a local write: same grant model as the local pane
+	// (F-7410870c7c).
+	if err := a.requireSftpLocalPath(sessionID, localPath); err != nil {
+		return "", err
+	}
+	if err := a.requireFileSideGrant(sessionID, remotePath); err != nil {
+		return "", err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return "", err
@@ -459,6 +534,14 @@ func (a *App) SftpPut(sessionID, localPath, remotePath string, recursive bool) (
 	if err := rejectDotDotPath(localPath); err != nil {
 		return "", err
 	}
+	// The source is a local read: same grant model as the local pane
+	// (F-7410870c7c).
+	if err := a.requireSftpLocalPath(sessionID, localPath); err != nil {
+		return "", err
+	}
+	if err := a.requireFileSideGrant(sessionID, remotePath); err != nil {
+		return "", err
+	}
 	localPath, err := a.confineLocalPath(localPath)
 	if err != nil {
 		return "", err
@@ -478,6 +561,9 @@ func (a *App) SftpPut(sessionID, localPath, remotePath string, recursive bool) (
 }
 
 func (a *App) SftpPutContent(sessionID, remotePath, contentBase64, encoding string) error {
+	if err := a.requireFileSideGrant(sessionID, remotePath); err != nil {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
@@ -509,6 +595,9 @@ func convertEncoding(utf8Bytes []byte, encoding string) ([]byte, error) {
 }
 
 func (a *App) SftpGetContent(sessionID, remotePath string) (string, error) {
+	if err := a.requireFileSideGrant(sessionID, remotePath); err != nil {
+		return "", err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return "", err
@@ -521,6 +610,9 @@ func (a *App) SftpGetContent(sessionID, remotePath string) (string, error) {
 }
 
 func (a *App) SftpCopy(sessionID, oldPath, newPath string) error {
+	if err := a.requireFileSideGrant(sessionID, oldPath, newPath); err != nil {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
@@ -529,6 +621,9 @@ func (a *App) SftpCopy(sessionID, oldPath, newPath string) error {
 }
 
 func (a *App) SftpMove(sessionID, oldPath, newPath string) error {
+	if err := a.requireFileSideGrant(sessionID, oldPath, newPath); err != nil {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
@@ -721,6 +816,9 @@ func (a *App) SftpOpenExternalEditor(sessionID, remotePath, _ string) error {
 	if err != nil {
 		return err
 	}
+	if err := a.requireFileSideGrant(sessionID, remotePath); err != nil {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
@@ -770,6 +868,9 @@ func (a *App) SftpOpenExternalEditor(sessionID, remotePath, _ string) error {
 // auto-upload watcher as the external editor is armed, so whatever the picked
 // application saves is pushed back to the remote path.
 func (a *App) SftpOpenWithSystem(sessionID, remotePath string) error {
+	if err := a.requireFileSideGrant(sessionID, remotePath); err != nil {
+		return err
+	}
 	fs, err := a.getSftp(sessionID)
 	if err != nil {
 		return err
