@@ -780,7 +780,8 @@ func (s *FTPSession) GetContent(remotePath string) ([]byte, error) {
 		return nil, err
 	}
 	defer r.Close()
-	return io.ReadAll(r)
+	// A remote-chosen size must not decide this process's memory (F-17fe4bbaf9).
+	return readAllCapped(r, maxEditorFileBytes, "remote file")
 }
 
 // Copy copies a remote file via FTP (streaming download to temp file + re-upload

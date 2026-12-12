@@ -364,7 +364,14 @@ func (s *WebDAVSession) GetContent(remotePath string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return client.Read(p)
+	// A remote-chosen size must not decide this process's memory
+	// (F-de364745e1).
+	rc, err := client.ReadStream(p)
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return readAllCapped(rc, maxEditorFileBytes, "remote file")
 }
 
 func (s *WebDAVSession) PutContent(remotePath string, content []byte) error {

@@ -645,7 +645,8 @@ func (s *S3Session) GetContent(remotePath string) ([]byte, error) {
 		return nil, err
 	}
 	defer rc.Close()
-	return io.ReadAll(rc)
+	// A remote-chosen size must not decide this process's memory (F-c0149ad603).
+	return readAllCapped(rc, maxEditorFileBytes, "remote object")
 }
 
 func (s *S3Session) PutContent(remotePath string, content []byte) error {

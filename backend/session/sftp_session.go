@@ -1020,7 +1020,7 @@ func (s *SFTPSession) getContentUnlocked(remotePath string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	return io.ReadAll(f)
+	return readAllCapped(f, maxEditorFileBytes, "remote file")
 }
 
 // shellEscape returns a safely single-quoted string for shell commands.

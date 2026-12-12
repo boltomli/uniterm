@@ -307,7 +307,8 @@ func (s *SMBSession) readRemoteFile(share smbShare, remotePath string) ([]byte, 
 		return nil, err
 	}
 	defer f.Close()
-	return io.ReadAll(f)
+	// A remote-chosen size must not decide this process's memory (F-d16d79b237).
+	return readAllCapped(f, maxEditorFileBytes, "remote file")
 }
 
 func (s *SMBSession) writeRemoteFile(share smbShare, remotePath string, content []byte) error {
