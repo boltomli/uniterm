@@ -2012,6 +2012,7 @@
   "backendErrors.ssh_key_unavailable": "キー {0} が存在しない、読み取れない、またはパスフレーズが誤っています。",
   "backendErrors.sftp_start_marker_missing": "サーバー出力に SFTP 開始マーカーが見つかりません（sftp-server が存在しないか実行を拒否された可能性があります）。",
   "backendErrors.sftp_subsystem_polluted": "SFTP サブシステムの起動に失敗しました：ログインスクリプトが非対話セッションで出力を行い、SFTP プロトコルストリームを汚染しています。exec sftp-server への自動フォールバックも失敗しました。/etc/profile、/etc/profile.d/*、~/.bashrc、~/.ssh/rc、/etc/ssh/sshrc および $BASH_ENV が指すスクリプトから非対話シェル向けの stdout 出力を取り除いてください（`case $- in *i*)` で対話シェルのみ出力するようガードできます）。subsystem エラー：{0}；fallback エラー：{1}",
+  "backendErrors.sync_target_locked": "同期先は設定手順（同期 → リモートを設定）でのみ変更できます。",
   "backendErrors.vault_locked": "ローカルの資格情報ボールトがロックされているため、同期できません。",
   "backendErrors.repo_not_configured": "同期ソース URL が設定されていません。",
   "backendErrors.master_password_mismatch": "マスターパスワードが正しくないため、リモート設定を復号できません。",

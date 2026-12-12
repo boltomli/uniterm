@@ -2012,6 +2012,7 @@
   "backendErrors.ssh_key_unavailable": "La clé {0} n'existe pas, n'est pas lisible ou la phrase secrète est incorrecte.",
   "backendErrors.sftp_start_marker_missing": "Marqueur de démarrage SFTP introuvable dans la sortie du serveur (sftp-server peut être absent ou refusé).",
   "backendErrors.sftp_subsystem_polluted": "Échec du démarrage du sous-système SFTP : un script de connexion a produit une sortie qui a corrompu le flux du protocole SFTP ; le repli automatique sur exec sftp-server a également échoué. Supprimez les sorties stdout pour les shells non interactifs de /etc/profile, /etc/profile.d/*, ~/.bashrc, ~/.ssh/rc, /etc/ssh/sshrc et des scripts pointés par $BASH_ENV (protégez-les avec `case $- in *i*)`). Erreur du sous-système : {0} ; erreur de repli : {1}",
+  "backendErrors.sync_target_locked": "La cible de synchronisation ne peut être modifiée que via l’étape de configuration (Synchronisation → Configurer le distant).",
   "backendErrors.vault_locked": "Le coffre d'identifiants local est verrouillé ; la synchronisation est indisponible.",
   "backendErrors.repo_not_configured": "L'URL de la source de synchronisation n'est pas configurée.",
   "backendErrors.master_password_mismatch": "Mot de passe maître incorrect : impossible de déchiffrer la configuration distante.",

@@ -2012,6 +2012,7 @@
   "backendErrors.ssh_key_unavailable": "Khóa {0} không tồn tại, không thể đọc, hoặc cụm từ mật khẩu sai.",
   "backendErrors.sftp_start_marker_missing": "Không tìm thấy dấu bắt đầu SFTP trong đầu ra của máy chủ (sftp-server có thể bị thiếu hoặc từ chối).",
   "backendErrors.sftp_subsystem_polluted": "Không thể khởi động subsystem SFTP: một script đăng nhập đã tạo đầu ra làm hỏng luồng giao thức SFTP; tự động dự phòng sang exec sftp-server cũng thất bại. Hãy xóa các lệnh in ra stdout cho shell không tương tác khỏi /etc/profile, /etc/profile.d/*, ~/.bashrc, ~/.ssh/rc, /etc/ssh/sshrc và mọi script được trỏ tới bởi $BASH_ENV (bọc chúng bằng `case $- in *i*)`). Lỗi subsystem: {0}; lỗi dự phòng: {1}",
+  "backendErrors.sync_target_locked": "Chỉ có thể thay đổi đích đồng bộ thông qua bước cấu hình (Đồng bộ → Cấu hình từ xa).",
   "backendErrors.vault_locked": "Kho thông tin xác thực cục bộ đang khóa; đồng bộ không khả dụng.",
   "backendErrors.repo_not_configured": "Chưa cấu hình URL nguồn đồng bộ.",
   "backendErrors.master_password_mismatch": "Mật khẩu chính sai: không thể giải mã cấu hình từ xa.",

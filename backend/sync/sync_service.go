@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -223,13 +224,60 @@ func (s *SyncService) GetConfig() (SyncConfig, error) {
 }
 
 // SaveConfig persists sync configuration and stores the token if provided.
+//
+// The sync target is write-once outside the configure flows: the stored remote
+// secret (and, for git, the stored token) belongs to the target it was entered
+// for, so a plain config save must not be able to repoint it — otherwise the
+// next TestConnection/Sync would present that secret to a caller-chosen host
+// (X-f5cf4e49b8). Changing the target goes through ConfigureRepoRemote /
+// ConfigureRepo, which demand an unlocked vault, probe the new target and
+// verify the master password. Everything else (auto-sync, scope, branch,
+// username, status) stays saveable here.
 func (s *SyncService) SaveConfig(config SyncConfig, token string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.requireUnlocked(); err != nil {
+		return err
+	}
+	if stored, err := s.configStore.Load(); err == nil {
+		if err := sameSyncTarget(stored, config); err != nil {
+			return err
+		}
+		// The last-synced agreement belongs to the target as well: a plain save
+		// must not rewrite the three-way base or the scope it was computed over.
+		config.LastSyncedHash = stored.LastSyncedHash
+		config.LastSyncedScope = stored.LastSyncedScope
+	}
 	if token != "" {
 		if err := s.keychain.SetGitToken(token); err != nil {
 			return fmt.Errorf("store token: %w", err)
 		}
 	}
 	return s.configStore.Save(config)
+}
+
+// sameSyncTarget reports whether an incoming config still points at the stored
+// sync target. A config with no stored predecessor (first configuration) is
+// always allowed.
+func sameSyncTarget(stored, incoming SyncConfig) error {
+	mismatch := func(what string) error {
+		return utils.UserErr("sync_target_locked", what)
+	}
+	if strings.TrimSpace(stored.Backend) != strings.TrimSpace(incoming.Backend) {
+		return mismatch("backend")
+	}
+	if strings.TrimSpace(stored.RepoURL) != strings.TrimSpace(incoming.RepoURL) {
+		return mismatch("repoUrl")
+	}
+	if !sameRemoteConfig(stored.Remote, incoming.Remote) {
+		return mismatch("remote")
+	}
+	return nil
+}
+
+func sameRemoteConfig(a, b RemoteConfig) bool {
+	return a == b
 }
 
 func (s *SyncService) getToken() string {

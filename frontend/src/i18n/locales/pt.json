@@ -2012,6 +2012,7 @@
   "backendErrors.ssh_key_unavailable": "A chave {0} não existe, não pode ser lida ou a frase-secreta está incorreta.",
   "backendErrors.sftp_start_marker_missing": "Marcador de início do SFTP não encontrado na saída do servidor (o sftp-server pode estar ausente ou ter recusado a conexão).",
   "backendErrors.sftp_subsystem_polluted": "Falha ao iniciar o subsistema SFTP: um script de login produziu saída que corrompeu o fluxo do protocolo SFTP; o fallback automático para exec sftp-server também falhou. Remova as impressões em stdout para shells não interativos de /etc/profile, /etc/profile.d/*, ~/.bashrc, ~/.ssh/rc, /etc/ssh/sshrc e de qualquer script apontado por $BASH_ENV (proteja-os com `case $- in *i*)`). Erro do subsistema: {0}; erro do fallback: {1}",
+  "backendErrors.sync_target_locked": "O destino de sincronização só pode ser alterado na etapa de configuração (Sincronização → Configurar remoto).",
   "backendErrors.vault_locked": "O cofre de credenciais local está bloqueado; a sincronização está indisponível.",
   "backendErrors.repo_not_configured": "A URL da origem de sincronização não está configurada.",
   "backendErrors.master_password_mismatch": "Senha mestra incorreta: não foi possível descriptografar a configuração remota.",

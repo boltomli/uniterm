@@ -2030,6 +2030,7 @@
   "backendErrors.ssh_key_unavailable": "金鑰 {0} 不存在、無權限或口令錯誤",
   "backendErrors.sftp_start_marker_missing": "未在伺服器輸出中找到 SFTP 起始標記（sftp-server 可能不存在或被拒絕執行）",
   "backendErrors.sftp_subsystem_polluted": "伺服器 SFTP 子系統啟動失敗：登入指令稿在非互動會話中產生了輸出，污染了 SFTP 協定流；已嘗試自動 fallback 到 exec sftp-server 但未成功。請清理伺服器上 /etc/profile、/etc/profile.d/*、~/.bashrc、~/.ssh/rc、/etc/ssh/sshrc 以及 $BASH_ENV 指向的指令稿裡向 stdout 的輸出（用 `case $- in *i*)` 判斷僅互動 shell 才輸出）。subsystem 錯誤：{0}；fallback 錯誤：{1}",
+  "backendErrors.sync_target_locked": "同步目標只能透過設定步驟修改（同步 → 設定遠端）",
   "backendErrors.vault_locked": "本機憑證庫未解鎖，無法同步",
   "backendErrors.repo_not_configured": "同步源位址未設定",
   "backendErrors.master_password_mismatch": "主密碼錯誤，無法解密遠端設定",

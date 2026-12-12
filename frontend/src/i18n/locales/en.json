@@ -2030,6 +2030,7 @@
   "backendErrors.ssh_key_unavailable": "Key {0} does not exist, is not readable, or the passphrase is wrong.",
   "backendErrors.sftp_start_marker_missing": "SFTP start marker not found in the server output (sftp-server may be missing or refused).",
   "backendErrors.sftp_subsystem_polluted": "Failed to start the SFTP subsystem: a login script produced output that corrupted the SFTP protocol stream; automatic fallback to exec sftp-server also failed. Remove stdout prints for non-interactive shells from /etc/profile, /etc/profile.d/*, ~/.bashrc, ~/.ssh/rc, /etc/ssh/sshrc and any script pointed to by $BASH_ENV (guard them with `case $- in *i*)`). Subsystem error: {0}; fallback error: {1}",
+  "backendErrors.sync_target_locked": "The sync target can only be changed through the configure step (Sync → Configure remote).",
   "backendErrors.vault_locked": "The local credential vault is locked; sync is unavailable.",
   "backendErrors.repo_not_configured": "The sync source URL is not configured.",
   "backendErrors.master_password_mismatch": "Wrong master password: unable to decrypt the remote configuration.",
