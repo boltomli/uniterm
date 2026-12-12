@@ -747,31 +747,26 @@ async function reconnect() {
   }
 }
 
-// nla-prefer walks the security modes until one sticks: NLA → TLS when the
-// server's CredSSP handshake breaks (TLS alert inside the NTLM exchange),
-// then → unencrypted when the server reports it only accepts Standard RDP
-// Security. Servers express that two ways: an engine connector error naming
-// STANDARD_RDP_SECURITY (server picks PROTOCOL_RDP directly) or a NEG_FAILURE
-// code=2 "server only supports Standard RDP Security" Display string — match
-// both. The pinned modes stay as configured.
+// nla-prefer falls back once: NLA → TLS when the server's CredSSP handshake
+// breaks (a TLS alert inside the NTLM exchange). Both legs are encrypted and
+// the server certificate is still pinned, so that retry is safe to automate.
+//
+// It never falls back to Standard RDP Security (unencrypted): that mode has no
+// TLS, so no certificate exists, no pin is checked, and the encryption level
+// is dictated by the server (RC4 40/56/128-bit or none). A server (or an
+// on-path attacker) that answers NEG_FAILURE with "server only supports
+// Standard RDP Security" must not be able to talk the client into it silently
+// (F-5c96265669) — the operator selects the legacy mode explicitly on the
+// connection, and the error overlay's hint says so.
 function retryWithSecurityFallback(reason: string): boolean {
-  if ((activeSecurityMode !== 'nla-prefer' && !securityFallbackAttempted) || framebufferSize.value) return false
-  if (activeSecurityMode === 'nla-prefer' && /remote error: tls: internal error/i.test(reason)) {
+  if (framebufferSize.value) return false
+  if (activeSecurityMode !== 'nla-prefer' || securityFallbackAttempted) return false
+  if (/remote error: tls: internal error/i.test(reason)) {
     securityFallbackAttempted = true
     activeSecurityMode = 'tls'
     status.value = 'connecting'
     errorMessage.value = ''
     rdpLog(`NLA handshake failed (${reason}); retrying with TLS login`)
-    if (reconnecting) pendingSecurityFallback = true
-    else void reconnect()
-    return true
-  }
-  if (/STANDARD_RDP_SECURITY|Standard RDP Security/i.test(reason)) {
-    securityFallbackAttempted = true
-    activeSecurityMode = 'unencrypted'
-    status.value = 'connecting'
-    errorMessage.value = ''
-    rdpLog(`server requires Standard RDP Security (${reason}); retrying unencrypted`)
     if (reconnecting) pendingSecurityFallback = true
     else void reconnect()
     return true
