@@ -4750,7 +4750,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-e760864795 | 中 | `backend/packetcap/remote_capture.go:169` | Remote pcap record length is bounded only by a value the same remote stream supplies, so one record header allocates up to 4 GiB | 未开始 | | |
 | F-0291969d19 | 中 | `backend/platform/mstsc_windows.go:43` | Imported RDP host, user and domain are written into the .rdp file unescaped, so an attacker-authored connection injects mstsc directives | 未开始 | | |
 | F-ffb48b8dce | 中 | `backend/session/desktop_probe.go:447` | SPICE probe allocates a buffer sized by two attacker-supplied 32-bit cap counts | 未开始 | | |
-| F-17fe4bbaf9 | 中 | `backend/session/ftp_session.go:783` | FTPSession.GetContent materializes a remote file with no size cap and no read deadline | 未开始 | | |
+| F-17fe4bbaf9 | 中 | `backend/session/ftp_session.go:783` | FTPSession.GetContent materializes a remote file with no size cap and no read deadline | 已修复 | d1e43d26 | readAllCapped限流 |
 | X-b0f4fed618 | 中 | `backend/session/hostkey.go:406` | Accepting a changed host key drops only the entry of the presented key type, so the superseded key of another type stays trusted | 已修复 | d151cbaf | 换键时清除该主机所有条目 |
 | X-6b058e722f | 中 | `backend/session/hostkey.go:513` | Startup legacy known_hosts.json migration re-adds a host key the operator already replaced, so a superseded key authenticates silently after a restart | 已修复 | d151cbaf | 迁移跳过已有pin并改名 |
 | X-96b5a628fd | 中 | `backend/session/local_admin_broker_windows.go:193` | Elevated broker starts cmd/PowerShell/bash without profile or AutoRun suppression, so user-writable startup files run as administrator | 未开始 | | |
@@ -4760,18 +4760,18 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-2d45d2cdf7 | 中 | `backend/session/rdp_pins.go:119` | RDP certificate pinning degrades to accept-anything when the pin file cannot be read or the new pin cannot be written | 已修复 | d151cbaf | pin文件IO失败改为fail-closed |
 | F-bca904fb9b | 中 | `backend/session/redis_session.go:234` | Redis sentinel mode dials the master address the sentinel names and sends the operator's Redis password to it | 未开始 | | |
 | F-aab692465e | 中 | `backend/session/redis_session.go:424` | parseScanReply panics on a SCAN reply whose second element is not an array | 未开始 | | |
-| F-c0149ad603 | 中 | `backend/session/s3_session.go:648` | S3 GetContent reads the whole object into memory with no size limit and no timeout | 未开始 | | |
+| F-c0149ad603 | 中 | `backend/session/s3_session.go:648` | S3 GetContent reads the whole object into memory with no size limit and no timeout | 已修复 | d1e43d26 | readAllCapped限流 |
 | F-a5d771a93b | 中 | `backend/session/s3_session.go:913` | S3 listing accumulates every page of a hostile endpoint with no cap on keys or pages | 未开始 | | |
 | F-7d3ffd8605 | 中 | `backend/session/scp_session.go:1203` | SCP recursive download size scan recurses on server-supplied names with no depth limit and no name check | 未开始 | | |
 | F-8ef71d8ecf | 中 | `backend/session/scp_session.go:1494` | SCP content read buffers the server-declared size and keeps reading after the caller times out | 未开始 | | |
 | F-54c69dcdb6 | 中 | `backend/session/sftp_session.go:270` | SFTP exec fallback skips login noise with an unbounded, deadline-free read | 未开始 | | |
 | F-b06b727edc | 中 | `backend/session/sftp_session.go:537` | SFTP connect reads remote /etc/passwd and /etc/group with no size bound | 未开始 | | |
-| F-05b7a43870 | 中 | `backend/session/sftp_session.go:1023` | SFTP GetContent buffers a whole remote file in memory with no cap, unlike its local and WSL siblings | 未开始 | | |
+| F-05b7a43870 | 中 | `backend/session/sftp_session.go:1023` | SFTP GetContent buffers a whole remote file in memory with no cap, unlike its local and WSL siblings | 已修复 | d1e43d26 | readAllCapped限流 |
 | F-b718622fa8 | 中 | `backend/session/shell_integration.go:439` | sshRunCommand buffers remote stdout and stderr without a cap and keeps reading after the timeout | 未开始 | | |
-| F-d16d79b237 | 中 | `backend/session/smb_session.go:310` | SMB GetContent reads the whole remote file into memory with no size limit | 未开始 | | |
+| F-d16d79b237 | 中 | `backend/session/smb_session.go:310` | SMB GetContent reads the whole remote file into memory with no size limit | 已修复 | d1e43d26 | readAllCapped限流 |
 | X-f7e3aaf050 | 中 | `backend/session/spice_session.go:45` | SPICE session sends the stored password over a channel with no authentication or TLS requirement | 未开始 | | |
 | X-2aafffa301 | 中 | `backend/session/tunnel_forward.go:265` | Local SSH tunnel binds a non-loopback ListenHost with no exposure check, publishing the forwarded target to the LAN | 未开始 | | |
-| F-de364745e1 | 中 | `backend/session/webdav_session.go:367` | WebDAV GetContent buffers the whole remote response with no size cap | 未开始 | | |
+| F-de364745e1 | 中 | `backend/session/webdav_session.go:367` | WebDAV GetContent buffers the whole remote response with no size cap | 已修复 | d1e43d26 | 改ReadStream+限流 |
 | X-7271fc1f88 | 中 | `backend/store/connection_store.go:266` | ResetCredentials leaves the plaintext login passwords in the connection store's password cache, so a wiped credential still authenticates | 未开始 | | |
 | F-465d591734 | 中 | `backend/store/identity_store.go:78` | IdentityStore.Load never re-encrypts legacy plaintext identity secrets, unlike every sibling secret store | 未开始 | | |
 | X-dc8d6e9216 | 中 | `backend/store/proxy_store.go:78` | ProxyStore.Load discards the DecryptResult, so legacy plaintext proxy passwords are never re-encrypted | 未开始 | | |
