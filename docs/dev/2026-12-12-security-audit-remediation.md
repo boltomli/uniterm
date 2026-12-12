@@ -4701,7 +4701,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-24dba3d6b2 | 高 | `backend/ai/mcp/risk.go:475` | Process substitution `<(...)` / `>(...)` is not extracted, so an arbitrary command inside it is graded `read` and runs with no approval dialog | 已修复 | 4c27f45f | 提取进程替换 |
 | F-6fbf48f20b | 高 | `backend/importer/nyaterm.go:182` | NyaTerm importer stores the export's ShellPath and ShellArgs, which run on the operator's machine when the imported local connection is opened | 已修复 | a14898c3 | NyaTerm不再复制ShellPath |
 | F-862ab48a0d | 高 | `backend/importer/sanitize.go:16` | Imported connections keep ShellPath/ShellArgs, so a crafted .utm runs a local command when the connection is opened | 已修复 | a14898c3 | 清空ShellPath/Args/Cwd |
-| F-8b6d0ac0c1 | 高 | `backend/session/rdp_session.go:725` | RDP over a jump host checks the certificate pin under the rewritten 127.0.0.1 address, so pinning is skipped and CredSSP binds to an attacker's key | 未开始 | | |
+| F-8b6d0ac0c1 | 高 | `backend/session/rdp_session.go:725` | RDP over a jump host checks the certificate pin under the rewritten 127.0.0.1 address, so pinning is skipped and CredSSP binds to an attacker's key | 已修复 | d151cbaf | pin/SNI改用隧道前目标 |
 | X-f5cf4e49b8 | 高 | `backend/sync/sync_service.go:226` | Sync target can be repointed through SyncSaveConfig, and the stored sync remote secret is then sent to the new host | 未开始 | | |
 | F-30117ec765 | 高 | `backend/webproxy/webproxy.go:666` | Rewritten appliance cookies become host-only for 127.0.0.1 and are sent to every other web-tab target | 未开始 | | |
 | F-d59378343d | 高 | `build/android/app/src/main/java/com/wails/app/MainActivity.java:301` | JavaScript native bridge is attached to the WebView for every frame, so a cross-origin frame in the webview gets the whole Go binding surface | 未开始 | | |
@@ -4751,13 +4751,13 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-0291969d19 | 中 | `backend/platform/mstsc_windows.go:43` | Imported RDP host, user and domain are written into the .rdp file unescaped, so an attacker-authored connection injects mstsc directives | 未开始 | | |
 | F-ffb48b8dce | 中 | `backend/session/desktop_probe.go:447` | SPICE probe allocates a buffer sized by two attacker-supplied 32-bit cap counts | 未开始 | | |
 | F-17fe4bbaf9 | 中 | `backend/session/ftp_session.go:783` | FTPSession.GetContent materializes a remote file with no size cap and no read deadline | 未开始 | | |
-| X-b0f4fed618 | 中 | `backend/session/hostkey.go:406` | Accepting a changed host key drops only the entry of the presented key type, so the superseded key of another type stays trusted | 未开始 | | |
-| X-6b058e722f | 中 | `backend/session/hostkey.go:513` | Startup legacy known_hosts.json migration re-adds a host key the operator already replaced, so a superseded key authenticates silently after a restart | 未开始 | | |
+| X-b0f4fed618 | 中 | `backend/session/hostkey.go:406` | Accepting a changed host key drops only the entry of the presented key type, so the superseded key of another type stays trusted | 已修复 | d151cbaf | 换键时清除该主机所有条目 |
+| X-6b058e722f | 中 | `backend/session/hostkey.go:513` | Startup legacy known_hosts.json migration re-adds a host key the operator already replaced, so a superseded key authenticates silently after a restart | 已修复 | d151cbaf | 迁移跳过已有pin并改名 |
 | X-96b5a628fd | 中 | `backend/session/local_admin_broker_windows.go:193` | Elevated broker starts cmd/PowerShell/bash without profile or AutoRun suppression, so user-writable startup files run as administrator | 未开始 | | |
 | F-697b26a88b | 中 | `backend/session/mongodb_session.go:259` | MongoDB Find loads an unbounded number of documents into memory | 未开始 | | |
 | F-fe832495af | 中 | `backend/session/monitor_session.go:651` | Monitor polls and hardware probes read the whole remote reply with no size cap and no local deadline | 未开始 | | |
 | F-f108edcf34 | 中 | `backend/session/password_prompt.go:273` | screenLineTracker keeps the current terminal line with no size cap, so remote output grows it without bound | 未开始 | | |
-| F-2d45d2cdf7 | 中 | `backend/session/rdp_pins.go:119` | RDP certificate pinning degrades to accept-anything when the pin file cannot be read or the new pin cannot be written | 未开始 | | |
+| F-2d45d2cdf7 | 中 | `backend/session/rdp_pins.go:119` | RDP certificate pinning degrades to accept-anything when the pin file cannot be read or the new pin cannot be written | 已修复 | d151cbaf | pin文件IO失败改为fail-closed |
 | F-bca904fb9b | 中 | `backend/session/redis_session.go:234` | Redis sentinel mode dials the master address the sentinel names and sends the operator's Redis password to it | 未开始 | | |
 | F-aab692465e | 中 | `backend/session/redis_session.go:424` | parseScanReply panics on a SCAN reply whose second element is not an array | 未开始 | | |
 | F-c0149ad603 | 中 | `backend/session/s3_session.go:648` | S3 GetContent reads the whole object into memory with no size limit and no timeout | 未开始 | | |
@@ -4859,7 +4859,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-73c40f998b | 低 | `backend/recorder/recorder.go:198` | Terminal recordings grow without any size bound and are replayed whole | 未开始 | | |
 | X-97457ae975 | 低 | `backend/recorder/recorder.go:314` | RecorderGetContent reads the whole cast file into memory with no size cap | 未开始 | | |
 | F-fbd3d8b955 | 低 | `backend/session/container_file_session.go:739` | Container file content is read into memory with no size limit | 未开始 | | |
-| X-804c8bdc18 | 低 | `backend/session/desktop_probe.go:151` | RDP connection test passes the post-tunnel loopback address to the pin helper, so the probe still skips certificate pinning and SNI for a jump-host connection | 未开始 | | |
+| X-804c8bdc18 | 低 | `backend/session/desktop_probe.go:151` | RDP connection test passes the post-tunnel loopback address to the pin helper, so the probe still skips certificate pinning and SNI for a jump-host connection | 已修复 | d151cbaf | 探测用隧道前目标 |
 | F-ae3ae0b175 | 低 | `backend/session/kerberos.go:103` | Exported Kerberos credential cache is created by an external binary at a temp path this process no longer owns | 未开始 | | |
 | F-5a775cd1cb | 低 | `backend/session/local_admin_windows.go:142` | Elevated admin-shell broker pipe accepts any same-user client; the app never checks that the connected process is the broker it launched | 未开始 | | |
 | F-fc05ba1390 | 低 | `backend/session/local_ops.go:188` | Local-pane file read (SftpLocalGetContent) has no size cap, unlike every sibling editor read | 未开始 | | |
