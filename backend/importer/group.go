@@ -29,19 +29,23 @@ func ensureGroupPath(path []string, pathMap map[string]string, groups *[]session
 }
 
 // groupPathFor returns the slash-joined path of a group id by walking ParentId
-// within `groups`.
+// within `groups`. The walk is bounded by len(groups) and remembers every
+// visited id, so a crafted export whose ParentId values form a loop cannot
+// spin forever (F-de3987ea13).
 func groupPathFor(groups []session.ConnectionGroup, id string) string {
 	byID := map[string]session.ConnectionGroup{}
 	for _, g := range groups {
 		byID[g.ID] = g
 	}
 	var segs []string
+	seen := make(map[string]bool, len(groups))
 	cur := id
-	for {
+	for len(segs) <= len(groups) {
 		g, ok := byID[cur]
-		if !ok {
+		if !ok || seen[cur] {
 			break
 		}
+		seen[cur] = true
 		segs = append(segs, g.Name)
 		if g.ParentId == nil {
 			break

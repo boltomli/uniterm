@@ -179,7 +179,9 @@ func parseNyaTerm(data []byte, opts ParseOptions) (*ImportResult, error) {
 			}
 		case "local_terminal":
 			conn.Type, conn.Host, conn.Port, conn.User = "local", "", 0, ""
-			conn.ShellPath, conn.ShellArgs = nc.ShellPath, nc.ShellArgs
+			// The export's ShellPath/ShellArgs are deliberately not copied: an
+			// imported file must not choose the program a local session
+			// spawns (F-6fbf48f20b). The pane uses the OS default shell.
 		default:
 			res.Warnings = append(res.Warnings, fmt.Sprintf("skipped NyaTerm %s connection %q (not supported by uniTerm)", nc.Type, nc.Name))
 			continue

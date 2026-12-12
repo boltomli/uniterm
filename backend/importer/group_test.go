@@ -2,6 +2,7 @@ package importer
 
 import (
 	"testing"
+	"time"
 
 	"github.com/ys-ll/uniterm/backend/session"
 )
@@ -52,3 +53,39 @@ func TestMergeImportedReusesExistingByPath(t *testing.T) {
 }
 
 func strptr(s string) *string { return &s }
+
+// TestGroupPathForCycle 回归 F-de3987ea13：ParentId 成环的导入文件不能让
+// 路径回溯死循环（旧实现在这里无限 append）。
+func TestGroupPathForCycle(t *testing.T) {
+	groups := []session.ConnectionGroup{
+		{ID: "a", Name: "a", ParentId: strptr("b")},
+		{ID: "b", Name: "b", ParentId: strptr("a")},
+	}
+	done := make(chan string, 1)
+	go func() { done <- groupPathFor(groups, "a") }()
+	select {
+	case got := <-done:
+		if got == "" {
+			t.Fatalf("groupPathFor(cycle) returned empty path")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("groupPathFor(cycle) did not terminate")
+	}
+}
+
+// TestMergeImportedCycle 同一份成环导入经 MergeImported 也必须终止。
+func TestMergeImportedCycle(t *testing.T) {
+	imported := session.ConnectionStoreData{Groups: []session.ConnectionGroup{
+		{ID: "x", Name: "x", ParentId: strptr("x")},
+	}}
+	done := make(chan struct{})
+	go func() {
+		MergeImported(session.ConnectionStoreData{}, imported)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("MergeImported(cycle) did not terminate")
+	}
+}
