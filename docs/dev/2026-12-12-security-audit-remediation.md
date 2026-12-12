@@ -4729,8 +4729,8 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-dc1b74a9a6 | 中 | `backend/database/provider_sqlserver.go:1159` | SQL Server table export accumulates every server row in one in-memory string with no cap | 未开始 | | |
 | F-bca3829ebc | 中 | `backend/database/provider_sqlserver.go:1261` | SQL Server export writes the server-supplied column name into the .sql text unescaped | 未开始 | | |
 | F-e4fa437a2d | 中 | `backend/database/provider.go:45` | Export cap is applied only after the whole dump is built in memory, and the dm dump query has no deadline | 未开始 | | |
-| X-2d51ce7e03 | 中 | `backend/firewall/firewalld.go:89` | firewalld adapter concatenates the caller-supplied protocol into the remote shell command, unlike the port it quotes | 未开始 | | |
-| F-cbcb19b24d | 中 | `backend/firewall/ufw.go:97` | PortRule.Protocol is interpolated unquoted into the remote shell command, so a caller-supplied protocol value runs arbitrary commands on the managed host | 未开始 | | |
+| X-2d51ce7e03 | 中 | `backend/firewall/firewalld.go:89` | firewalld adapter concatenates the caller-supplied protocol into the remote shell command, unlike the port it quotes | 已修复 | db82db57 | 同上 |
+| F-cbcb19b24d | 中 | `backend/firewall/ufw.go:97` | PortRule.Protocol is interpolated unquoted into the remote shell command, so a caller-supplied protocol value runs arbitrary commands on the managed host | 已修复 | db82db57 | 协议白名单+shell引用 |
 | F-de3987ea13 | 中 | `backend/importer/group.go:40` | groupPathFor has no cycle guard, so a .utm export whose group ParentId values form a loop hangs the import and grows memory without bound | 已修复 | a14898c3 | groupPathFor加visited集 |
 | X-fd5d4ad9a7 | 中 | `backend/importer/sanitize.go:13` | An imported .utm connection keeps ftpSkipVerify and ftpEncryption, so an import silently disables FTPS certificate verification | 已修复 | a14898c3 | 清空各skipVerify(保留ftpEncryption) |
 | X-e8128d2f8a | 中 | `backend/importer/sanitize.go:16` | Imported .utm connection keeps x11Forwarding, so opening it lends the operator's X display to the host the file chose | 已修复 | a14898c3 | 清空X11/agent转发 |
