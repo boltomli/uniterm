@@ -16,6 +16,7 @@
 | `2026-11-21-ime-double-commit.md` | 2026-11-21 | `3b28b021` | Windows IME 双打复盘 | **现行规范**（规则仍生效） |
 | `2026-11-22-new-feature-audit.md` | 2026-11-22 | `b300655d` | 合入 main 后的新功能安全/性能审查（A-01…A-12） | **已完成**（12 项全部修复） |
 | `2026-12-01-ci-scan-triage.md` | 2026-12-01 | `952ffc1c` | 常驻扫描（govulncheck/gosec/npm audit/fork advisory）分诊，S-01…S-14 | **已完成**（S-01…S-11 + S-14 已修复，每项一个提交；S-12/S-13 有意不改） |
+| `2026-12-12-security-audit-remediation.md` | 2026-12-12 | `dec1d312` | 全仓安全审查修复交接单（F-\*/X-\* 共 239 条 + 威胁模型 + 原语 + 待核实事实） | **待修复**（239 条待分批处理，见文内 §2 批次与 §9 状态表） |
 | `go-fork-baselines.md` | 2026-10-19 | — | Go fork 依赖基线与 advisory 扫描 | **现行规范**（依赖升级时更新） |
 
 ## 阅读须知
@@ -49,6 +50,8 @@
   `2026-11-19`、`2026-11-21` 的现行规则
 - 新功能现状：`2026-11-22-new-feature-audit.md`（含每项修复提交）
 - 依赖基线：`go-fork-baselines.md`（每次 bump 依赖时更新）
+- **未完成的安全修复**：`2026-12-12-security-audit-remediation.md`（当前修复交接单；含威胁模型
+  `THREAT-MODEL.md` 全文、239 条逐条修复单、13 条原语、41 条待 owner 核实事实）
 
 ## 验证命令
 
