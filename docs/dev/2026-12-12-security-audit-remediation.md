@@ -4695,10 +4695,10 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-7410870c7c | 高 | `app_file_transfer.go:417` | SftpGet and SftpPut touch any local path without the local-pane grant check | 未开始 | | |
 | X-da7acba88d | 高 | `app_file_transfer.go:511` | A renderer-created local-file session turns the remote-path file bindings (SftpGetContent, SftpPutContent, SftpRemove, SftpRename, SftpChmod, SftpMakeDir, SftpC | 未开始 | | |
 | X-0ae4928d1a | 高 | `app.go:2539` | Sync reload broadcasts store:settings:changed and store:ai:changed with plaintext model API keys to the renderer | 未开始 | | |
-| X-98db05c1d6 | 高 | `backend/ai/mcp/risk.go:95` | Backend risk splitter treats a backslash-escaped quote as a quoted span, so a command behind `;` grades read and runs with no approval dialog | 未开始 | | |
-| X-1a2393a77a | 高 | `backend/ai/mcp/risk.go:131` | MCP command classifier returns read for an assignment-headed segment before classifying the substitution it carries, so an agent's destructive command runs with | 未开始 | | |
-| F-4cd891f614 | 高 | `backend/ai/mcp/risk.go:221` | Read-class allowlist uses an exact-name deny-list of write options, so attached and uncovered write/exec options still grade `read` | 未开始 | | |
-| F-24dba3d6b2 | 高 | `backend/ai/mcp/risk.go:475` | Process substitution `<(...)` / `>(...)` is not extracted, so an arbitrary command inside it is graded `read` and runs with no approval dialog | 未开始 | | |
+| X-98db05c1d6 | 高 | `backend/ai/mcp/risk.go:95` | Backend risk splitter treats a backslash-escaped quote as a quoted span, so a command behind `;` grades read and runs with no approval dialog | 已修复 | 4c27f45f | splitSegments跳过反斜杠转义 |
+| X-1a2393a77a | 高 | `backend/ai/mcp/risk.go:131` | MCP command classifier returns read for an assignment-headed segment before classifying the substitution it carries, so an agent's destructive command runs with | 已修复 | 4c27f45f | 嵌套先于赋值早返回 |
+| F-4cd891f614 | 高 | `backend/ai/mcp/risk.go:221` | Read-class allowlist uses an exact-name deny-list of write options, so attached and uncovered write/exec options still grade `read` | 已修复 | 4c27f45f | 粘连短选项+补选项表 |
+| F-24dba3d6b2 | 高 | `backend/ai/mcp/risk.go:475` | Process substitution `<(...)` / `>(...)` is not extracted, so an arbitrary command inside it is graded `read` and runs with no approval dialog | 已修复 | 4c27f45f | 提取进程替换 |
 | F-6fbf48f20b | 高 | `backend/importer/nyaterm.go:182` | NyaTerm importer stores the export's ShellPath and ShellArgs, which run on the operator's machine when the imported local connection is opened | 未开始 | | |
 | F-862ab48a0d | 高 | `backend/importer/sanitize.go:16` | Imported connections keep ShellPath/ShellArgs, so a crafted .utm runs a local command when the connection is opened | 未开始 | | |
 | F-8b6d0ac0c1 | 高 | `backend/session/rdp_session.go:725` | RDP over a jump host checks the certificate pin under the rewritten 127.0.0.1 address, so pinning is skipped and CredSSP binds to an attacker's key | 未开始 | | |
@@ -4709,8 +4709,8 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | X-f0985f8e82 | 高 | `cmd/uniterm-gateway/main.go:712` | Gateway accepts any listener on the port it reserved as the tenant's worker | 未开始 | | |
 | X-d5c86588e8 | 高 | `cmd/uniterm-gateway/main.go:1420` | A deleted tenant's session token authenticates as the account that is later created with the same username | 未开始 | | |
 | F-5c96265669 | 高 | `frontend/src/components/RDPTabContent.vue:769` | Silent automatic downgrade to unencrypted Standard RDP Security after a server-controlled negotiation failure | 未开始 | | |
-| X-bbe895fbef | 高 | `frontend/src/services/agent.ts:329` | Process substitution in a read-graded command is never classified, so the embedded command runs with no approval dialog | 未开始 | | |
-| F-d5876fc4b9 | 高 | `frontend/src/services/agent.ts:493` | Risk classifier grades an assignment-headed command substitution as read, so a destructive command skips the approval dialog | 未开始 | | |
+| X-bbe895fbef | 高 | `frontend/src/services/agent.ts:329` | Process substitution in a read-graded command is never classified, so the embedded command runs with no approval dialog | 已修复 | 4c27f45f | 前端同名修复 |
+| F-d5876fc4b9 | 高 | `frontend/src/services/agent.ts:493` | Risk classifier grades an assignment-headed command substitution as read, so a destructive command skips the approval dialog | 已修复 | 4c27f45f | 前端同名修复 |
 | X-e43059a017 | 高 | `server_web_extension.go:255` | Per-worker token guards only /api/web, so one tenant can drive another tenant's loopback Wails binding server | 未开始 | | |
 | F-bedcaeaed2 | 中 | `app_ai.go:970` | Streamed model output is accumulated with no total size bound in the three SSE parsers | 未开始 | | |
 | X-972c19f081 | 中 | `app_ai.go:3148` | ListMCPClients returns decrypted MCP server headers and env values (bearer tokens, API keys) to the renderer | 未开始 | | |
@@ -4811,8 +4811,8 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-e2866f2af5 | 中 | `frontend/src/components/MCPApprovalDialog.vue:21` | MCP approval prompt renders attacker-chosen command text without stripping bidi and control characters | 未开始 | | |
 | F-e521c1fbef | 中 | `frontend/src/components/MCPApprovalDialog.vue:97` | Approval dialog answers a second queued MCP request on a repeated click | 未开始 | | |
 | F-87ca6d8257 | 中 | `frontend/src/components/RegistryLoginDialog.vue:57` | Registry login skips TLS verification by default, sending the registry password over an unverified connection | 未开始 | | |
-| F-0cc4b7894e | 中 | `frontend/src/services/agent.ts:161` | A carriage return is not a separator in the risk splitter, so a second command behind it is graded read | 未开始 | | |
-| X-78a7338e29 | 中 | `frontend/src/services/agent.ts:571` | Attached short write options are not recognised by the read-only allowlist, so `sort -oFILE` grades read | 未开始 | | |
+| F-0cc4b7894e | 中 | `frontend/src/services/agent.ts:161` | A carriage return is not a separator in the risk splitter, so a second command behind it is graded read | 已修复 | 4c27f45f | CR加入分隔符 |
+| X-78a7338e29 | 中 | `frontend/src/services/agent.ts:571` | Attached short write options are not recognised by the read-only allowlist, so `sort -oFILE` grades read | 已修复 | 4c27f45f | 前端粘连短选项 |
 | X-a610341e66 | 中 | `frontend/src/services/agent.ts:1591` | capture_terminal tail_lines has no maximum and becomes a Go slice capacity, so one model-chosen integer kills the backend | 未开始 | | |
 | X-00bff559c4 | 中 | `frontend/src/services/batchExecute.ts:375` | Batch-result CSV export writes remote terminal output and error text into spreadsheet formula cells without neutralisation | 未开始 | | |
 | X-0d2df18101 | 中 | `frontend/src/services/localRisk.ts:297` | Read-class command copied from untrusted output runs without confirmation when the output line also contains the just-run command | 未开始 | | |
