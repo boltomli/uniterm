@@ -421,12 +421,16 @@ func parseScanReply(reply interface{}) ([]string, uint64, error) {
 	if err != nil {
 		return nil, 0, fmt.Errorf("scan: bad cursor %q: %w", rawCursor, err)
 	}
-	keys := make([]string, 0, len(pair[1].([]interface{})))
-	if items, ok := pair[1].([]interface{}); ok {
-		for _, item := range items {
-			if kb, ok := item.([]byte); ok {
-				keys = append(keys, string(kb))
-			}
+	// A hostile or buggy server can answer SCAN with anything; a non-array
+	// second element must be an error, not a panic (F-aab692465e).
+	items, ok := pair[1].([]interface{})
+	if !ok {
+		return nil, 0, fmt.Errorf("scan: unexpected key list type %T", pair[1])
+	}
+	keys := make([]string, 0, len(items))
+	for _, item := range items {
+		if kb, ok := item.([]byte); ok {
+			keys = append(keys, string(kb))
 		}
 	}
 	return keys, nextCursor, nil

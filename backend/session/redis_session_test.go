@@ -779,3 +779,23 @@ func TestGetKeyInfoSurfacesTransportErrors(t *testing.T) {
 		t.Fatal("GetKeyInfo on a dead server returned no error")
 	}
 }
+
+// Regression (2026-12-12 audit F-aab692465e): a SCAN reply whose second
+// element is not an array must not panic the backend.
+func TestParseScanReplyRejectsNonArrayKeys(t *testing.T) {
+	cases := []interface{}{
+		[]interface{}{[]byte("0"), "not-an-array"},
+		[]interface{}{[]byte("0"), nil},
+		[]interface{}{[]byte("0"), []byte("k")},
+	}
+	for _, reply := range cases {
+		if _, _, err := parseScanReply(reply); err == nil {
+			t.Errorf("parseScanReply(%#v) accepted a malformed second element", reply)
+		}
+	}
+	// The valid shape still parses.
+	keys, cursor, err := parseScanReply([]interface{}{[]byte("42"), []interface{}{[]byte("a"), []byte("b")}})
+	if err != nil || cursor != 42 || len(keys) != 2 {
+		t.Fatalf("parseScanReply(valid) = %v, %d, %v", keys, cursor, err)
+	}
+}

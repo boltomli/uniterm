@@ -142,7 +142,7 @@ func runDarwinDaemon(sockPath string) error {
 				count := 0
 				reason := "stopped"
 				err := platformCapture(ctx, cfg, func(frame []byte) {
-					p := ParseFrame(frame, time.Now())
+					p := safeParseFrame(frame)
 					if p == nil {
 						return
 					}

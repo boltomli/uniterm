@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"syscall"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -29,7 +28,7 @@ var (
 func platformCapturePackets(ctx context.Context, cfg CaptureConfig, onPacket func(*Packet)) error {
 	if isProcessElevated() {
 		return platformCapture(ctx, cfg, func(frame []byte) {
-			if p := ParseFrame(frame, time.Now()); p != nil {
+			if p := safeParseFrame(frame); p != nil {
 				onPacket(p)
 			}
 		})

@@ -6,7 +6,6 @@ import (
 	"context"
 	"net"
 	"os"
-	"time"
 )
 
 // platformCapturePackets is the platform-agnostic entry the engine calls. On
@@ -18,7 +17,10 @@ import (
 func platformCapturePackets(ctx context.Context, cfg CaptureConfig, onPacket func(*Packet)) error {
 	if os.Geteuid() == 0 {
 		return platformCapture(ctx, cfg, func(frame []byte) {
-			if p := ParseFrame(frame, time.Now()); p != nil {
+			// One malformed frame must not kill the backend that also holds
+			// every live session: a decode panic becomes a dropped packet
+			// (X-fbedf58863).
+			if p := safeParseFrame(frame); p != nil {
 				onPacket(p)
 			}
 		})

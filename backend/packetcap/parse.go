@@ -114,6 +114,11 @@ func parseIPv4(frame []byte, base int, p *Packet) *Packet {
 		return nil
 	}
 	total := int(frame[base+2])<<8 | int(frame[base+3])
+	if total < ihl {
+		// A total-length field smaller than the header length would slice
+		// backwards and panic the backend on one crafted frame (F-051225eff2).
+		return nil
+	}
 	if total > 0 && base+total > len(frame) {
 		total = len(frame) - base
 	}
@@ -243,4 +248,16 @@ func serviceName(port uint16) string {
 
 func hexString(b []byte) string {
 	return strings.ToUpper(hex.EncodeToString(b))
+}
+
+// safeParseFrame is ParseFrame with panic recovery. Capture loops decode frames
+// the kernel (or a remote pcap stream) handed us; one malformed frame must not
+// take the backend down with every live session it holds (X-fbedf58863).
+func safeParseFrame(frame []byte) (p *Packet) {
+	defer func() {
+		if recover() != nil {
+			p = nil
+		}
+	}()
+	return ParseFrame(frame, time.Now())
 }
