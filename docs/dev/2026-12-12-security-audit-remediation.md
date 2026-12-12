@@ -4744,9 +4744,9 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | X-eeddbcf25c | 中 | `backend/localsrv/telnet.go:124` | Telnet password gate counts failures per connection only, so a LAN peer can guess the shell password without limit | 未开始 | | |
 | F-7a563b2805 | 中 | `backend/localsrv/telnet.go:356` | Telnet password prompt reads with no deadline, no length cap and no server-shutdown check | 未开始 | | |
 | F-a6c6784bf0 | 中 | `backend/localsrv/tftp.go:110` | TFTP starts one goroutine, one UDP socket and one file per request with no concurrency limit | 未开始 | | |
-| X-fbedf58863 | 中 | `backend/packetcap/capture_unix.go:21` | The in-process packet capture path decodes frames with no panic recovery, so one malformed frame kills the backend | 未开始 | | |
-| F-d19df25af6 | 中 | `backend/packetcap/decode.go:495` | DHCP decode slices a fixed field out of a shorter payload, panicking the backend on one crafted UDP packet | 未开始 | | |
-| F-051225eff2 | 中 | `backend/packetcap/parse.go:126` | IPv4 total-length field smaller than the IHL makes ParseFrame slice out of range and kills the backend process | 未开始 | | |
+| X-fbedf58863 | 中 | `backend/packetcap/capture_unix.go:21` | The in-process packet capture path decodes frames with no panic recovery, so one malformed frame kills the backend | 已修复 | 011ec958 | safeParseFrame兜底recover |
+| F-d19df25af6 | 中 | `backend/packetcap/decode.go:495` | DHCP decode slices a fixed field out of a shorter payload, panicking the backend on one crafted UDP packet | 已修复 | 011ec958 | 各字段按实际长度守卫 |
+| F-051225eff2 | 中 | `backend/packetcap/parse.go:126` | IPv4 total-length field smaller than the IHL makes ParseFrame slice out of range and kills the backend process | 已修复 | 011ec958 | total<IHL返回nil |
 | F-e760864795 | 中 | `backend/packetcap/remote_capture.go:169` | Remote pcap record length is bounded only by a value the same remote stream supplies, so one record header allocates up to 4 GiB | 未开始 | | |
 | F-0291969d19 | 中 | `backend/platform/mstsc_windows.go:43` | Imported RDP host, user and domain are written into the .rdp file unescaped, so an attacker-authored connection injects mstsc directives | 未开始 | | |
 | F-ffb48b8dce | 中 | `backend/session/desktop_probe.go:447` | SPICE probe allocates a buffer sized by two attacker-supplied 32-bit cap counts | 未开始 | | |
@@ -4759,7 +4759,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-f108edcf34 | 中 | `backend/session/password_prompt.go:273` | screenLineTracker keeps the current terminal line with no size cap, so remote output grows it without bound | 未开始 | | |
 | F-2d45d2cdf7 | 中 | `backend/session/rdp_pins.go:119` | RDP certificate pinning degrades to accept-anything when the pin file cannot be read or the new pin cannot be written | 已修复 | d151cbaf | pin文件IO失败改为fail-closed |
 | F-bca904fb9b | 中 | `backend/session/redis_session.go:234` | Redis sentinel mode dials the master address the sentinel names and sends the operator's Redis password to it | 未开始 | | |
-| F-aab692465e | 中 | `backend/session/redis_session.go:424` | parseScanReply panics on a SCAN reply whose second element is not an array | 未开始 | | |
+| F-aab692465e | 中 | `backend/session/redis_session.go:424` | parseScanReply panics on a SCAN reply whose second element is not an array | 已修复 | 011ec958 | 非数组返回error |
 | F-c0149ad603 | 中 | `backend/session/s3_session.go:648` | S3 GetContent reads the whole object into memory with no size limit and no timeout | 已修复 | d1e43d26 | readAllCapped限流 |
 | F-a5d771a93b | 中 | `backend/session/s3_session.go:913` | S3 listing accumulates every page of a hostile endpoint with no cap on keys or pages | 未开始 | | |
 | F-7d3ffd8605 | 中 | `backend/session/scp_session.go:1203` | SCP recursive download size scan recurses on server-supplied names with no depth limit and no name check | 未开始 | | |
