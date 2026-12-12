@@ -386,11 +386,15 @@ func parseHostKeyB64(keyB64 string) (ssh.PublicKey, []byte, error) {
 	return parsed, raw, nil
 }
 
-// replaceKnownHostKey swaps the host+keyType entry in the known_hosts file;
-// appends one when absent. The rewrite goes through a temp file + rename in
-// the same directory so a crash mid-write cannot truncate (and thereby
-// corrupt) the store — under fail-closed verification a half-written file
-// would lock the user out of every host it held.
+// replaceKnownHostKey rebinds host to the accepted key: every recorded entry
+// for that host is dropped (any key type) and the accepted key is appended.
+// One accepted identity per host — dropping only the presented key type would
+// leave a superseded key of another type trusted, so a holder of the old key
+// could still impersonate the host with no change event (X-b0f4fed618). The
+// rewrite goes through a temp file + rename in the same directory so a crash
+// mid-write cannot truncate (and thereby corrupt) the store — under
+// fail-closed verification a half-written file would lock the user out of
+// every host it held.
 func replaceKnownHostKey(path, host, keyType, newKeyB64 string) error {
 	data, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
@@ -403,8 +407,8 @@ func replaceKnownHostKey(path, host, keyType, newKeyB64 string) error {
 			continue
 		}
 		fields := strings.Fields(trimmed)
-		if len(fields) >= 3 && fields[0] == host && fields[1] == keyType {
-			continue // drop the stale entry
+		if len(fields) >= 3 && fields[0] == host {
+			continue // drop every stale entry for this host, whatever its type
 		}
 		kept = append(kept, trimmed)
 	}
@@ -459,12 +463,13 @@ type legacyKnownHostEntry struct {
 }
 
 // MigrateLegacyKnownHosts folds pins from the older JSON store into the
-// OpenSSH-format file KnownHostsPath points at. It is idempotent: entries
-// whose (host, type, wire bytes) are already recorded are skipped, the
-// legacy file is left in place for inspection, and a missing legacy file is
-// a no-op. Called once at startup — without it, every host the user had
-// pinned would be re-trusted on first connect after the upgrade, which is
-// exactly the silent re-TOFU the fail-closed store exists to prevent.
+// OpenSSH-format file KnownHostsPath points at. It is not just idempotent: a
+// legacy host that already carries *any* pin in known_hosts is skipped
+// entirely (the operator's current decision wins), and a successful merge
+// renames the legacy file so a superseded key can never be re-added on a
+// later start (X-6b058e722f). Called once at startup — without it, every host
+// the user had pinned would be re-trusted on first connect after the upgrade,
+// which is exactly the silent re-TOFU the fail-closed store exists to prevent.
 func MigrateLegacyKnownHosts(jsonPath string) error {
 	data, err := os.ReadFile(jsonPath)
 	if err != nil {
@@ -487,18 +492,27 @@ func MigrateLegacyKnownHosts(jsonPath string) error {
 	}
 	type pin struct{ host, keyType, blob string }
 	seen := make(map[pin]bool)
+	pinnedHost := make(map[string]bool)
 	for _, line := range strings.Split(string(current), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 3 {
 			continue
 		}
-		seen[pin{normalizeKnownHostsKey(fields[0]), fields[1], fields[2]}] = true
+		host := normalizeKnownHostsKey(fields[0])
+		seen[pin{host, fields[1], fields[2]}] = true
+		pinnedHost[host] = true
 	}
 	var add []string
 	added := 0
 	for _, e := range legacy {
 		host := normalizeKnownHostsKey(e.Host)
 		if host == "" {
+			continue
+		}
+		if pinnedHost[host] {
+			// The operator already has a pin for this host (for example after
+			// accepting a host-key change): the legacy state is older and must
+			// not come back.
 			continue
 		}
 		for _, k := range e.Keys {
@@ -513,19 +527,25 @@ func MigrateLegacyKnownHosts(jsonPath string) error {
 			add = append(add, fmt.Sprintf("%s %s %s", host, k.Type, k.Blob))
 			added++
 		}
+		pinnedHost[host] = true
 	}
-	if added == 0 {
-		return nil
+	if added > 0 {
+		content := string(current)
+		if content != "" && !strings.HasSuffix(content, "\n") {
+			content += "\n"
+		}
+		content += strings.Join(add, "\n") + "\n"
+		if err := writeFileAtomic(path, []byte(content), 0o600); err != nil {
+			return err
+		}
+		log.Writef("[known_hosts] migrated %d pin(s) from %s into %s", added, jsonPath, path)
 	}
-	content := string(current)
-	if content != "" && !strings.HasSuffix(content, "\n") {
-		content += "\n"
+	// Mark the legacy store consumed so this merge can never run twice. A
+	// failure only costs a re-run (without effect, because the hosts now carry
+	// their own pins), so it is logged rather than failing startup.
+	if err := os.Rename(jsonPath, jsonPath+".migrated"); err != nil && !os.IsNotExist(err) {
+		log.Writef("[known_hosts] cannot retire legacy %s: %v", jsonPath, err)
 	}
-	content += strings.Join(add, "\n") + "\n"
-	if err := writeFileAtomic(path, []byte(content), 0o600); err != nil {
-		return err
-	}
-	log.Writef("[known_hosts] migrated %d pin(s) from %s into %s", added, jsonPath, path)
 	return nil
 }
 

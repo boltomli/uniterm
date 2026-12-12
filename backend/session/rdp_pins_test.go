@@ -83,3 +83,38 @@ func TestRDPCertPinDisableEscalation(t *testing.T) {
 		t.Fatalf("pin mismatch must be ignored when pinning is disabled: %v", err)
 	}
 }
+
+// TestRDPCertPinFailsClosedOnIOPaths 回归 F-2d45d2cdf7：pin 文件定位失败、存在
+// 但读不出来、或首次 pin 写不进去时，必须拒绝连接而不是「继续但不 pin」
+// （旧实现会静默降级为 accept-anything）。
+func TestRDPCertPinFailsClosedOnIOPaths(t *testing.T) {
+	const target = "rdp.example.com:3389"
+
+	// (a) pin 路径无法定位。
+	withTestRDPPins(t)
+	rdpPinPath = func() (string, error) { return "", os.ErrPermission }
+	if err := checkRDPCertPin(target, []byte("cert-A")); err == nil {
+		t.Fatal("unresolvable pin path was accepted instead of failing closed")
+	}
+
+	// (b) pin 文件存在但读不出来（父路径是普通文件）。
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rdpPinPath = func() (string, error) { return filepath.Join(blocker, "rdp_certs.json"), nil }
+	if err := checkRDPCertPin(target, []byte("cert-A")); err == nil {
+		t.Fatal("unreadable pin file was ignored instead of failing closed")
+	}
+
+	// (c) 首次 pin 写不进去。
+	missingDir := filepath.Join(dir, "nope", "rdp_certs.json")
+	rdpPinPath = func() (string, error) { return missingDir, nil }
+	if err := os.Chmod(dir, 0o500); err == nil {
+		defer os.Chmod(dir, 0o700) //nolint:errcheck
+		if err := checkRDPCertPin(target, []byte("cert-A")); err == nil && runtime.GOOS != "windows" {
+			t.Fatal("unpersistable first pin was accepted instead of failing closed")
+		}
+	}
+}

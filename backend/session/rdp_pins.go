@@ -92,8 +92,10 @@ func checkRDPCertPin(target string, leafDER []byte) error {
 
 	path, err := rdpPinPath()
 	if err != nil {
-		log.Writef("[RDPProxy] cannot locate the certificate pin file (%v); continuing without pinning", err)
-		return nil
+		// Fail closed: continuing unpinned would turn a local filesystem
+		// problem into a silent MITM window (F-2d45d2cdf7). The explicit
+		// escape hatch above is the documented way out.
+		return fmt.Errorf("cannot locate the RDP certificate pin file (%v); set %s=1 to connect without pinning", err, rdpPinDisableEnv)
 	}
 
 	fingerprint := rdpPinFingerprint(leafDER)
@@ -116,8 +118,9 @@ func checkRDPCertPin(target string, leafDER []byte) error {
 	case os.IsNotExist(readErr):
 		// first run: fall through and record
 	default:
-		log.Writef("[RDPProxy] cannot read %s (%v); continuing without pinning", path, readErr)
-		return nil
+		// Fail closed: a pin file that exists but cannot be read must not
+		// silently reset trust (F-2d45d2cdf7).
+		return fmt.Errorf("cannot read the RDP certificate pin file %s (%v); set %s=1 to connect without pinning", path, readErr, rdpPinDisableEnv)
 	}
 
 	entry, known := pins.Pins[target]
@@ -134,8 +137,9 @@ func checkRDPCertPin(target string, leafDER []byte) error {
 
 	pins.Pins[target] = rdpPinEntry{Fingerprint: fingerprint, FirstSeen: time.Now().UTC().Format(time.RFC3339)}
 	if err := writeRDPPins(path, pins); err != nil {
-		log.Writef("[RDPProxy] cannot persist the certificate pin (%v); pinning is not enforced for %s", err, target)
-		return nil
+		// Fail closed: a first-use pin that cannot be persisted would leave
+		// every later connection unpinned (F-2d45d2cdf7).
+		return fmt.Errorf("cannot persist the RDP certificate pin (%v); set %s=1 to connect without pinning", err, rdpPinDisableEnv)
 	}
 	log.Writef("[RDPProxy] pinned certificate for %s (%s)", target, fingerprint)
 	return nil

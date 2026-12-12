@@ -140,15 +140,28 @@ func probeRDP(config ConnectionConfig) (string, error) {
 		port = DefaultRDPPort
 	}
 	target := net.JoinHostPort(config.Host, strconv.Itoa(port))
+	// A jump-host connection has config.Host rewritten to 127.0.0.1 by the
+	// tunnel setup; the real destination lives in TunnelTargetHost/Port
+	// (same derivation as RDPSession.Connect). It is what the pin and the SNI
+	// must use (X-804c8bdc18).
+	destination := target
+	if config.TunnelTargetHost != "" {
+		tunnelPort := config.TunnelTargetPort
+		if tunnelPort <= 0 {
+			tunnelPort = port
+		}
+		destination = net.JoinHostPort(config.TunnelTargetHost, strconv.Itoa(tunnelPort))
+	}
 	x224Req := buildX224ConnectionRequest(rdpNegProtocols(config))
 
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
 	// establishUpstream dials (honoring the proxy chain), replays the request,
 	// reads the Connection Confirm and terminates the TLS leg. cacheKey is the
-	// plain target, like the proxy — a successful test warms the strategy
-	// cache the session will reuse.
-	conn, selected, _, resp, err := establishUpstream(ctx, target, target, config.Proxy, x224Req)
+	// client-visible destination — the same key the session proxy uses, so a
+	// successful test warms the strategy cache and checks the certificate pin
+	// under the real host rather than the loopback rewrite.
+	conn, selected, _, resp, err := establishUpstream(ctx, target, destination, config.Proxy, x224Req)
 	if err != nil {
 		return "", fmt.Errorf("rdp: %w", err)
 	}

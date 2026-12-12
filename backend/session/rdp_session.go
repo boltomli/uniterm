@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -664,10 +665,17 @@ func forgetTLSStrategy(key, strategy string) {
 // selected — terminates TLS to the server with the first strategy in
 // tlsStrategyOrder that completes a handshake (mstsc-shaped TLS 1.2 first —
 // see the strategy consts — then Go TLS 1.2, then Go TLS 1.0).
-// cacheKey is the pre-tunnel target used for the strategy cache.
+// cacheKey is the pre-tunnel target (the client-visible destination): it keys
+// the strategy cache, the TLS SNI and the certificate pin. A tunnelled
+// session dials 127.0.0.1:<ephemeral>, and pinning under that address would be
+// skipped entirely (rdp_pins.go exempts loopback) — the host key of the SSH
+// jump host is not a substitute for the RDP server's identity (F-8b6d0ac0c1).
 // Returns the plaintext-side stream to relay, the selected protocol, the
 // server cert chain (nil for standard RDP security) and the x.224 confirm.
 func establishUpstream(ctx context.Context, target, cacheKey string, upstream *SocksProxy, x224Req []byte) (net.Conn, uint32, [][]byte, []byte, error) {
+	if strings.TrimSpace(cacheKey) == "" {
+		cacheKey = target
+	}
 	strategies := tlsStrategyOrder
 	if known, ok := cachedTLSStrategy(cacheKey); ok {
 		strategies = append([]string{known}, others(tlsStrategyOrder, known)...)
@@ -702,7 +710,7 @@ func establishUpstream(ctx context.Context, target, cacheKey string, upstream *S
 
 		_ = conn.SetDeadline(time.Now().Add(tlsProbeTimeout))
 		tlsStart := time.Now()
-		tlsConn, chain, err := handshakeTLSLeg(strategy, conn, targetHostOf(target))
+		tlsConn, chain, err := handshakeTLSLeg(strategy, conn, targetHostOf(cacheKey))
 		if err != nil {
 			forgetTLSStrategy(cacheKey, strategy)
 			log.Writef("[RDPProxy] TLS handshake to %s failed after %s (strategy=%s): %v",
@@ -721,8 +729,9 @@ func establishUpstream(ctx context.Context, target, cacheKey string, upstream *S
 			return nil, 0, nil, nil, fmt.Errorf("no server certificate presented")
 		}
 		// The proxy terminates TLS, so nothing downstream validates the server
-		// certificate. Enforce a TOFU pin here (see rdp_pins.go).
-		if err := checkRDPCertPin(target, chain[0]); err != nil {
+		// certificate. Enforce a TOFU pin here (see rdp_pins.go), keyed on the
+		// client-visible destination rather than the dial address.
+		if err := checkRDPCertPin(cacheKey, chain[0]); err != nil {
 			conn.Close()
 			tlsConn.Close()
 			return nil, 0, nil, nil, err
