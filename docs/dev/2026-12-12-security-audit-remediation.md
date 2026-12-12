@@ -4699,8 +4699,8 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | X-1a2393a77a | 高 | `backend/ai/mcp/risk.go:131` | MCP command classifier returns read for an assignment-headed segment before classifying the substitution it carries, so an agent's destructive command runs with | 已修复 | 4c27f45f | 嵌套先于赋值早返回 |
 | F-4cd891f614 | 高 | `backend/ai/mcp/risk.go:221` | Read-class allowlist uses an exact-name deny-list of write options, so attached and uncovered write/exec options still grade `read` | 已修复 | 4c27f45f | 粘连短选项+补选项表 |
 | F-24dba3d6b2 | 高 | `backend/ai/mcp/risk.go:475` | Process substitution `<(...)` / `>(...)` is not extracted, so an arbitrary command inside it is graded `read` and runs with no approval dialog | 已修复 | 4c27f45f | 提取进程替换 |
-| F-6fbf48f20b | 高 | `backend/importer/nyaterm.go:182` | NyaTerm importer stores the export's ShellPath and ShellArgs, which run on the operator's machine when the imported local connection is opened | 未开始 | | |
-| F-862ab48a0d | 高 | `backend/importer/sanitize.go:16` | Imported connections keep ShellPath/ShellArgs, so a crafted .utm runs a local command when the connection is opened | 未开始 | | |
+| F-6fbf48f20b | 高 | `backend/importer/nyaterm.go:182` | NyaTerm importer stores the export's ShellPath and ShellArgs, which run on the operator's machine when the imported local connection is opened | 已修复 | a14898c3 | NyaTerm不再复制ShellPath |
+| F-862ab48a0d | 高 | `backend/importer/sanitize.go:16` | Imported connections keep ShellPath/ShellArgs, so a crafted .utm runs a local command when the connection is opened | 已修复 | a14898c3 | 清空ShellPath/Args/Cwd |
 | F-8b6d0ac0c1 | 高 | `backend/session/rdp_session.go:725` | RDP over a jump host checks the certificate pin under the rewritten 127.0.0.1 address, so pinning is skipped and CredSSP binds to an attacker's key | 未开始 | | |
 | X-f5cf4e49b8 | 高 | `backend/sync/sync_service.go:226` | Sync target can be repointed through SyncSaveConfig, and the stored sync remote secret is then sent to the new host | 未开始 | | |
 | F-30117ec765 | 高 | `backend/webproxy/webproxy.go:666` | Rewritten appliance cookies become host-only for 127.0.0.1 and are sent to every other web-tab target | 未开始 | | |
@@ -4731,9 +4731,9 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-e4fa437a2d | 中 | `backend/database/provider.go:45` | Export cap is applied only after the whole dump is built in memory, and the dm dump query has no deadline | 未开始 | | |
 | X-2d51ce7e03 | 中 | `backend/firewall/firewalld.go:89` | firewalld adapter concatenates the caller-supplied protocol into the remote shell command, unlike the port it quotes | 未开始 | | |
 | F-cbcb19b24d | 中 | `backend/firewall/ufw.go:97` | PortRule.Protocol is interpolated unquoted into the remote shell command, so a caller-supplied protocol value runs arbitrary commands on the managed host | 未开始 | | |
-| F-de3987ea13 | 中 | `backend/importer/group.go:40` | groupPathFor has no cycle guard, so a .utm export whose group ParentId values form a loop hangs the import and grows memory without bound | 未开始 | | |
-| X-fd5d4ad9a7 | 中 | `backend/importer/sanitize.go:13` | An imported .utm connection keeps ftpSkipVerify and ftpEncryption, so an import silently disables FTPS certificate verification | 未开始 | | |
-| X-e8128d2f8a | 中 | `backend/importer/sanitize.go:16` | Imported .utm connection keeps x11Forwarding, so opening it lends the operator's X display to the host the file chose | 未开始 | | |
+| F-de3987ea13 | 中 | `backend/importer/group.go:40` | groupPathFor has no cycle guard, so a .utm export whose group ParentId values form a loop hangs the import and grows memory without bound | 已修复 | a14898c3 | groupPathFor加visited集 |
+| X-fd5d4ad9a7 | 中 | `backend/importer/sanitize.go:13` | An imported .utm connection keeps ftpSkipVerify and ftpEncryption, so an import silently disables FTPS certificate verification | 已修复 | a14898c3 | 清空各skipVerify(保留ftpEncryption) |
+| X-e8128d2f8a | 中 | `backend/importer/sanitize.go:16` | Imported .utm connection keeps x11Forwarding, so opening it lends the operator's X display to the host the file chose | 已修复 | a14898c3 | 清空X11/agent转发 |
 | F-c39e4fe8c5 | 中 | `backend/importer/xshell.go:41` | parseXshell decompresses every ZIP entry without a size or count limit | 未开始 | | |
 | X-fdde44177a | 中 | `backend/k8s/exec.go:41` | The Kubernetes exec WebSocket has no read limit, so one frame from the cluster API is buffered whole | 未开始 | | |
 | F-da7ba6986d | 中 | `backend/k8s/exec.go:159` | Pod exec stdout is accumulated without a byte cap and the completion marker is re-scanned over the whole buffer on every frame | 未开始 | | |
