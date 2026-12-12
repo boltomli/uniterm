@@ -4688,13 +4688,13 @@ Update artifacts are fetched from public release hosts and installed locally; th
 
 | ID | 等级 | 位置 | 一句话 | 状态 | 提交 | 备注 |
 |---|---|---|---|---|---|---|
-| F-a855a55dde | 高 | `app_ai.go:230` | Stored model API key is sent to a base URL chosen by the caller, not to the stored model's endpoint | 未开始 | | |
-| X-e4389d07cb | 高 | `app_ai.go:3146` | Android frame bridge calls ListMCPClients, which hands the vault-decrypted external-MCP bearer tokens and env keys to the page | 未开始 | | |
+| F-a855a55dde | 高 | `app_ai.go:230` | Stored model API key is sent to a base URL chosen by the caller, not to the stored model's endpoint | 已修复 | 9d8af427 | store密钥绑定存储端点 |
+| X-e4389d07cb | 高 | `app_ai.go:3146` | Android frame bridge calls ListMCPClients, which hands the vault-decrypted external-MCP bearer tokens and env keys to the page | 已修复 | 9d8af427 | 同上(Android帧桥) |
 | X-39e51c9820 | 高 | `app_database.go:310` | Android frame bridge reaches DBPreviewCSV and DumpTableToFile, which skip the file grant, so a hostile page reads, creates and truncates any local file | 已修复 | 2437302e | 四个原始路径绑定加requireDesktopFileGrant |
 | X-4aac9dd624 | 高 | `app_file_transfer.go:75` | SftpRetryTransfer re-runs a renderer-supplied transfer spec with no local grant or traversal check | 已修复 | 2437302e | retry前校验spec.LocalPath |
 | F-7410870c7c | 高 | `app_file_transfer.go:417` | SftpGet and SftpPut touch any local path without the local-pane grant check | 已修复 | 2437302e | SftpGet/Put加grant校验 |
 | X-da7acba88d | 高 | `app_file_transfer.go:511` | A renderer-created local-file session turns the remote-path file bindings (SftpGetContent, SftpPutContent, SftpRemove, SftpRename, SftpChmod, SftpMakeDir, SftpC | 已修复 | 2437302e | 本地后备会话远程路径也走grant |
-| X-0ae4928d1a | 高 | `app.go:2539` | Sync reload broadcasts store:settings:changed and store:ai:changed with plaintext model API keys to the renderer | 未开始 | | |
+| X-0ae4928d1a | 高 | `app.go:2539` | Sync reload broadcasts store:settings:changed and store:ai:changed with plaintext model API keys to the renderer | 已修复 | 9d8af427 | 同步广播前mask模型密钥 |
 | X-98db05c1d6 | 高 | `backend/ai/mcp/risk.go:95` | Backend risk splitter treats a backslash-escaped quote as a quoted span, so a command behind `;` grades read and runs with no approval dialog | 已修复 | 4c27f45f | splitSegments跳过反斜杠转义 |
 | X-1a2393a77a | 高 | `backend/ai/mcp/risk.go:131` | MCP command classifier returns read for an assignment-headed segment before classifying the substitution it carries, so an agent's destructive command runs with | 已修复 | 4c27f45f | 嵌套先于赋值早返回 |
 | F-4cd891f614 | 高 | `backend/ai/mcp/risk.go:221` | Read-class allowlist uses an exact-name deny-list of write options, so attached and uncovered write/exec options still grade `read` | 已修复 | 4c27f45f | 粘连短选项+补选项表 |
@@ -4713,13 +4713,13 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-d5876fc4b9 | 高 | `frontend/src/services/agent.ts:493` | Risk classifier grades an assignment-headed command substitution as read, so a destructive command skips the approval dialog | 已修复 | 4c27f45f | 前端同名修复 |
 | X-e43059a017 | 高 | `server_web_extension.go:255` | Per-worker token guards only /api/web, so one tenant can drive another tenant's loopback Wails binding server | 未开始 | | |
 | F-bedcaeaed2 | 中 | `app_ai.go:970` | Streamed model output is accumulated with no total size bound in the three SSE parsers | 未开始 | | |
-| X-972c19f081 | 中 | `app_ai.go:3148` | ListMCPClients returns decrypted MCP server headers and env values (bearer tokens, API keys) to the renderer | 未开始 | | |
+| X-972c19f081 | 中 | `app_ai.go:3148` | ListMCPClients returns decrypted MCP server headers and env values (bearer tokens, API keys) to the renderer | 已修复 | 9d8af427 | MCP headers/env脱敏+恢复 |
 | X-cabd6fe302 | 中 | `app_remote_desktop.go:146` | RDP clipboard file transfer accepts remote-declared sizes with no aggregate byte budget or disk check | 未开始 | | |
 | X-2475a87f4a | 中 | `app_service_options_server.go:38` | Server-build worker binds every policy-allowed App method with no caller authentication; only the gateway authenticates | 未开始 | | |
 | X-f739ddf6b6 | 中 | `app_tools.go:446` | Local-service bindings serve a renderer-chosen rootDir with no server-mode tenant confinement | 未开始 | | |
-| F-cbc603d84a | 中 | `app.go:1401` | redactConnections leaves TOTP seeds and post-login scripts in every connection listing sent to the renderer | 未开始 | | |
+| F-cbc603d84a | 中 | `app.go:1401` | redactConnections leaves TOTP seeds and post-login scripts in every connection listing sent to the renderer | 已修复 | 9d8af427 | 脱敏TOTP/登录脚本+按需解析 |
 | X-e5a605efa7 | 中 | `app.go:1432` | Save round-trip restores a stored key passphrase into the password slot after an auth-type switch, and password auth then transmits it to the server | 未开始 | | |
-| X-1b5fc9825a | 中 | `app.go:1991` | Android frame bridge calls LoadTunnels, which returns the plaintext upstream-proxy and SOCKS passwords of every saved tunnel | 未开始 | | |
+| X-1b5fc9825a | 中 | `app.go:1991` | Android frame bridge calls LoadTunnels, which returns the plaintext upstream-proxy and SOCKS passwords of every saved tunnel | 已修复 | 9d8af427 | 隧道凭据脱敏+恢复 |
 | X-0eb4518add | 中 | `app.go:2884` | Renderer-chosen settings directory is re-granted to every file binding on the next LoadSettings | 未开始 | | |
 | X-12c4c50c90 | 中 | `app.go:2884` | SaveSettings then LoadSettings turns a renderer-chosen directory (a filesystem root included) into a grant for every raw file binding | 未开始 | | |
 | X-c634703768 | 中 | `backend/ai/mcp/tools_job.go:486` | uniterm_send_key hardcodes RiskWrite for the typed text, so a destructive command typed into a live shell skips the dialog under confirm_dangerous | 未开始 | | |
