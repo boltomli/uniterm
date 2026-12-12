@@ -86,7 +86,7 @@ func firewalldSaveRule(r *ResolvedSSH, rule PortRule, action Action) error {
 			flag = "--remove-port"
 		}
 		setup = fmt.Sprintf("firewall-cmd --permanent %s %s/%s", flag,
-			shellQuote(rule.Port), string(rule.Protocol))
+			shellQuote(rule.Port), shellQuote(string(rule.Protocol)))
 	}
 	_, err := runCommand(r, setup)
 	return err

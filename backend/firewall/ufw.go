@@ -94,9 +94,12 @@ func ufwSaveRule(r *ResolvedSSH, rule PortRule, action Action) error {
 	if rule.Source != "" {
 		cmd += " from " + shellQuote(rule.Source)
 		cmd += " to any port " + shellQuote(rule.Port)
-		cmd += " proto " + string(rule.Protocol)
+		// The protocol is quoted like the port: validatePortRule already
+		// restricts it to tcp/udp, and the quoting keeps that true even if the
+		// vocabulary ever grows (F-cbcb19b24d).
+		cmd += " proto " + shellQuote(string(rule.Protocol))
 	} else {
-		cmd += " " + shellQuote(rule.Port) + "/" + string(rule.Protocol)
+		cmd += " " + shellQuote(rule.Port) + "/" + shellQuote(string(rule.Protocol))
 	}
 	_, err := runCommand(r, cmd)
 	return err

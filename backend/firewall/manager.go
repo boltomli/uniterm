@@ -2,6 +2,7 @@ package firewall
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -169,6 +170,12 @@ func (m *Manager) SaveConfig(r *ResolvedSSH, desired []PortRule) error {
 		if rule.Protocol == "" {
 			rule.Protocol = ProtocolTCP
 		}
+		// PortRule.Protocol is caller-supplied and both adapters interpolate it
+		// into a remote shell command, so only the two real protocols may pass
+		// (F-cbcb19b24d / X-2d51ce7e03).
+		if err := validatePortRule(rule); err != nil {
+			return err
+		}
 		desiredSet[ruleKey(rule)] = rule
 	}
 
@@ -249,6 +256,31 @@ func saveRule(r *ResolvedSSH, backend BackendKind, rule PortRule, action Action)
 		return ErrNotInstalled
 	}
 }
+
+// validatePortRule rejects a rule the adapters must not hand to a remote shell:
+// the protocol has to be tcp or udp, the port must look like a port or range,
+// and a source must not carry shell metacharacters. Both firewall adapters
+// quote these values, but the vocabulary check is what keeps a crafted value
+// from reaching the shell at all.
+func validatePortRule(rule PortRule) error {
+	switch rule.Protocol {
+	case ProtocolTCP, ProtocolUDP:
+	default:
+		return fmt.Errorf("unsupported port rule protocol %q: use tcp or udp", rule.Protocol)
+	}
+	if !validPortSpec.MatchString(rule.Port) {
+		return fmt.Errorf("invalid port spec %q", rule.Port)
+	}
+	if rule.Source != "" && !validSourceSpec.MatchString(rule.Source) {
+		return fmt.Errorf("invalid source %q", rule.Source)
+	}
+	return nil
+}
+
+var (
+	validPortSpec   = regexp.MustCompile(`^[0-9]{1,5}(-[0-9]{1,5})?$`)
+	validSourceSpec = regexp.MustCompile(`^[0-9A-Fa-f:./]+$`)
+)
 
 func ruleKey(rule PortRule) string {
 	return strings.Join([]string{
