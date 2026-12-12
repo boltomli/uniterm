@@ -4690,10 +4690,10 @@ Update artifacts are fetched from public release hosts and installed locally; th
 |---|---|---|---|---|---|---|
 | F-a855a55dde | 高 | `app_ai.go:230` | Stored model API key is sent to a base URL chosen by the caller, not to the stored model's endpoint | 未开始 | | |
 | X-e4389d07cb | 高 | `app_ai.go:3146` | Android frame bridge calls ListMCPClients, which hands the vault-decrypted external-MCP bearer tokens and env keys to the page | 未开始 | | |
-| X-39e51c9820 | 高 | `app_database.go:310` | Android frame bridge reaches DBPreviewCSV and DumpTableToFile, which skip the file grant, so a hostile page reads, creates and truncates any local file | 未开始 | | |
-| X-4aac9dd624 | 高 | `app_file_transfer.go:75` | SftpRetryTransfer re-runs a renderer-supplied transfer spec with no local grant or traversal check | 未开始 | | |
-| F-7410870c7c | 高 | `app_file_transfer.go:417` | SftpGet and SftpPut touch any local path without the local-pane grant check | 未开始 | | |
-| X-da7acba88d | 高 | `app_file_transfer.go:511` | A renderer-created local-file session turns the remote-path file bindings (SftpGetContent, SftpPutContent, SftpRemove, SftpRename, SftpChmod, SftpMakeDir, SftpC | 未开始 | | |
+| X-39e51c9820 | 高 | `app_database.go:310` | Android frame bridge reaches DBPreviewCSV and DumpTableToFile, which skip the file grant, so a hostile page reads, creates and truncates any local file | 已修复 | 2437302e | 四个原始路径绑定加requireDesktopFileGrant |
+| X-4aac9dd624 | 高 | `app_file_transfer.go:75` | SftpRetryTransfer re-runs a renderer-supplied transfer spec with no local grant or traversal check | 已修复 | 2437302e | retry前校验spec.LocalPath |
+| F-7410870c7c | 高 | `app_file_transfer.go:417` | SftpGet and SftpPut touch any local path without the local-pane grant check | 已修复 | 2437302e | SftpGet/Put加grant校验 |
+| X-da7acba88d | 高 | `app_file_transfer.go:511` | A renderer-created local-file session turns the remote-path file bindings (SftpGetContent, SftpPutContent, SftpRemove, SftpRename, SftpChmod, SftpMakeDir, SftpC | 已修复 | 2437302e | 本地后备会话远程路径也走grant |
 | X-0ae4928d1a | 高 | `app.go:2539` | Sync reload broadcasts store:settings:changed and store:ai:changed with plaintext model API keys to the renderer | 未开始 | | |
 | X-98db05c1d6 | 高 | `backend/ai/mcp/risk.go:95` | Backend risk splitter treats a backslash-escaped quote as a quoted span, so a command behind `;` grades read and runs with no approval dialog | 已修复 | 4c27f45f | splitSegments跳过反斜杠转义 |
 | X-1a2393a77a | 高 | `backend/ai/mcp/risk.go:131` | MCP command classifier returns read for an assignment-headed segment before classifying the substitution it carries, so an agent's destructive command runs with | 已修复 | 4c27f45f | 嵌套先于赋值早返回 |
