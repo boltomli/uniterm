@@ -228,34 +228,65 @@ func preserveAIModelKeys(incoming, stored []store.AIModelConfig) []store.AIModel
 // modelID (settings.json first — the device-local writer — then ai.json).
 // F-09.
 func (a *App) resolveAPIKey(modelID, apiKey string) (string, error) {
+	key, _, err := a.resolveAPIKeyForModel(modelID, apiKey)
+	return key, err
+}
+
+// resolveAPIKeyForModel is resolveAPIKey plus the endpoint the resolved key
+// belongs to. A key that came from the store is only usable against the base
+// URL stored with that model: the renderer supplies both modelID and baseURL,
+// and an unbounded baseURL would ship every stored model key to a host the
+// caller chooses (F-a855a55dde). The stored BaseURL is returned so the caller
+// can compare it with the requested one.
+func (a *App) resolveAPIKeyForModel(modelID, apiKey string) (string, string, error) {
 	if apiKey != "" && apiKey != MaskedAPIKey {
-		return apiKey, nil
+		// A key the caller brought itself is not bound to a stored endpoint.
+		return apiKey, "", nil
 	}
-	lookup := func(models []store.AIModelConfig) string {
+	lookup := func(models []store.AIModelConfig) (string, string) {
 		for _, m := range models {
 			if m.ID == modelID && m.APIKey != "" && m.APIKey != MaskedAPIKey {
-				return m.APIKey
+				return m.APIKey, m.BaseURL
 			}
 		}
-		return ""
+		return "", ""
 	}
 	if modelID != "" {
 		if a.settingsStore != nil {
 			if st, err := a.settingsStore.Load(); err == nil {
-				if k := lookup(st.AI.Models); k != "" {
-					return k, nil
+				if k, base := lookup(st.AI.Models); k != "" {
+					return k, base, nil
 				}
 			}
 		}
 		if a.aiConfigStore != nil {
 			if cfg, err := a.aiConfigStore.Load(); err == nil {
-				if k := lookup(cfg.Models); k != "" {
-					return k, nil
+				if k, base := lookup(cfg.Models); k != "" {
+					return k, base, nil
 				}
 			}
 		}
 	}
-	return "", fmt.Errorf("API key not configured for model %q — set it under Settings → AI", modelID)
+	return "", "", fmt.Errorf("API key not configured for model %q — set it under Settings → AI", modelID)
+}
+
+// sameLLMEndpoint compares two model base URLs after trailing-slash
+// normalization, so a stored "https://api.x/v1" matches the caller's
+// "https://api.x/v1/".
+func sameLLMEndpoint(a, b string) bool {
+	return strings.TrimRight(strings.TrimSpace(a), "/") == strings.TrimRight(strings.TrimSpace(b), "/")
+}
+
+// bindStoredKeyToStoredEndpoint fails when a store-resolved key would be sent
+// to a base URL other than the one stored with that model (F-a855a55dde).
+func bindStoredKeyToStoredEndpoint(storedBaseURL, requestedBaseURL string) error {
+	if strings.TrimSpace(storedBaseURL) == "" {
+		return nil
+	}
+	if !sameLLMEndpoint(storedBaseURL, requestedBaseURL) {
+		return fmt.Errorf("stored API key may only be used with the model's configured base URL (%s)", storedBaseURL)
+	}
+	return nil
 }
 
 // ChatCompletion streams the Anthropic API response via SSE, emitting Wails
@@ -278,8 +309,11 @@ func (a *App) ChatCompletion(modelID, apiKey, baseURL, model string, requestJSON
 			return "", err
 		}
 		// F-09a: the renderer no longer holds plaintext keys.
-		resolved, err := a.resolveAPIKey(modelID, apiKey)
+		resolved, storedBase, err := a.resolveAPIKeyForModel(modelID, apiKey)
 		if err != nil {
+			return "", err
+		}
+		if err := bindStoredKeyToStoredEndpoint(storedBase, baseURL); err != nil {
 			return "", err
 		}
 		apiKey = resolved
@@ -1854,8 +1888,11 @@ func (a *App) SummarizeAIContext(modelID, apiKey, baseURL, model, protocol, user
 		return "", err
 	}
 	// F-09a: the renderer only holds the masked marker.
-	resolvedKey, err := a.resolveAPIKey(modelID, apiKey)
+	resolvedKey, storedBase, err := a.resolveAPIKeyForModel(modelID, apiKey)
 	if err != nil {
+		return "", err
+	}
+	if err := bindStoredKeyToStoredEndpoint(storedBase, baseURL); err != nil {
 		return "", err
 	}
 	apiKey = resolvedKey
@@ -2401,8 +2438,11 @@ func (a *App) FetchModels(modelID, apiKey, baseURL, protocol string, proxyID str
 		return nil, err
 	}
 	// F-09a: the renderer no longer holds plaintext keys.
-	apiKey, err := a.resolveAPIKey(modelID, apiKey)
+	apiKey, storedBase, err := a.resolveAPIKeyForModel(modelID, apiKey)
 	if err != nil {
+		return nil, err
+	}
+	if err := bindStoredKeyToStoredEndpoint(storedBase, baseURL); err != nil {
 		return nil, err
 	}
 	base := strings.TrimRight(baseURL, "/")
@@ -3142,10 +3182,91 @@ func (a *App) reloadMCPClientsAfterSync() {
 	}()
 }
 
-// ListMCPClients returns every persisted external server config.
-func (a *App) ListMCPClients() ([]store.MCPClientConfig, error) {
+// RedactedMCPClientConfig is store.MCPClientConfig as the renderer sees it: the
+// values of every header and env entry are blanked (they hold bearer tokens and
+// API keys) and the maps below record which keys carried a stored value, so a
+// save round-trip can restore them. X-972c19f081 / X-e4389d07cb.
+type RedactedMCPClientConfig struct {
+	store.MCPClientConfig
+	RedactedHeaders map[string]bool `json:"redactedHeaders,omitempty"`
+	RedactedEnv     map[string]bool `json:"redactedEnv,omitempty"`
+}
+
+// redactMCPClients blanks every secret-bearing value of the external MCP server
+// listings.
+func redactMCPClients(clients []store.MCPClientConfig) []RedactedMCPClientConfig {
+	out := make([]RedactedMCPClientConfig, 0, len(clients))
+	for _, c := range clients {
+		rc := RedactedMCPClientConfig{MCPClientConfig: c}
+		if len(c.Headers) > 0 {
+			rc.Headers = make(map[string]string, len(c.Headers))
+			rc.RedactedHeaders = map[string]bool{}
+			for k, v := range c.Headers {
+				rc.Headers[k] = ""
+				if v != "" {
+					rc.RedactedHeaders[k] = true
+				}
+			}
+		}
+		if len(c.Env) > 0 {
+			rc.Env = make(map[string]string, len(c.Env))
+			rc.RedactedEnv = map[string]bool{}
+			for k, v := range c.Env {
+				rc.Env[k] = ""
+				if v != "" {
+					rc.RedactedEnv[k] = true
+				}
+			}
+		}
+		out = append(out, rc)
+	}
+	return out
+}
+
+// restoreMCPClientSecrets fills blanked header/env values from the stored
+// config of the same server ("leave empty to keep"). A key the caller removed
+// is dropped; a key carrying a new value wins.
+func restoreMCPClientSecrets(all []store.MCPClientConfig, cfg *store.MCPClientConfig, originalName string) {
+	key := cfg.Name
+	if originalName != "" {
+		key = originalName
+	}
+	var prev *store.MCPClientConfig
+	for i := range all {
+		if all[i].Name == key {
+			prev = &all[i]
+			break
+		}
+	}
+	if prev == nil {
+		return
+	}
+	for k, v := range cfg.Headers {
+		if v == "" {
+			if stored, ok := prev.Headers[k]; ok && stored != "" {
+				cfg.Headers[k] = stored
+			}
+		}
+	}
+	for k, v := range cfg.Env {
+		if v == "" {
+			if stored, ok := prev.Env[k]; ok && stored != "" {
+				cfg.Env[k] = stored
+			}
+		}
+	}
+}
+
+// ListMCPClients returns every persisted external server config, with header
+// and env values blanked: they hold bearer tokens and API keys, and the
+// renderer is an untrusted boundary.
+func (a *App) ListMCPClients() ([]RedactedMCPClientConfig, error) {
 	a.ensureMCPClient()
-	return a.mcpClientStore.Load()
+	all, err := a.mcpClientStore.Load()
+	if err != nil {
+		return nil, err
+	}
+	return redactMCPClients(all), nil
 }
 
 // SaveMCPClient upserts one external server by name, persists, and reloads
@@ -3183,6 +3304,7 @@ func (a *App) saveMCPClient(cfg store.MCPClientConfig, originalName string) erro
 	}
 	for i := range all {
 		if (originalName == "" && all[i].Name == cfg.Name) || all[i].Name == originalName {
+			restoreMCPClientSecrets(all, &cfg, originalName)
 			all[i] = cfg
 			replaced = true
 			break

@@ -61,6 +61,7 @@ import BatchExecuteDialog from './BatchExecuteDialog.vue'
 import TotpCodeDialog from './TotpCodeDialog.vue'
 import type { ConnectionConfig } from '../types/session'
 import { CONNECTION_TYPES } from '../utils/connectionTypes'
+import { ResolveConnectionSecret } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { connectFileMenuKey } from '../utils/fileTransferUtils'
 import { useI18n } from '../i18n'
 import { useFavoriteStore } from '../stores/favoriteStore'
@@ -157,17 +158,33 @@ const batchDialogVisible = ref(false)
 
 // Only offer the live code for a single saved host that already has a secret;
 // the edit form covers the not-yet-saved case. Keep a copy of the config since
-// closing the menu clears the parent's selection.
+// closing the menu clears the parent's selection. Listings only carry the
+// presence flag (the seed is a vault secret), so the flag counts too.
 const canViewTotpCode = computed(() =>
-  props.targets.length === 1 && !!props.config?.totpEnabled && !!props.config?.totpSecret,
+  props.targets.length === 1 && !!props.config?.totpEnabled
+    && !!(props.config?.totpSecret || props.config?.hasTOTPSecret),
 )
 const totpDialogVisible = ref(false)
 const totpConfig = ref<ConnectionConfig | null>(null)
 
-function onViewTotpCode() {
+async function onViewTotpCode() {
   const c = props.config
   if (!c) return
-  totpConfig.value = c
+  let secret = c.totpSecret || ''
+  if (!secret) {
+    // Opening the code dialog is the explicit action that may see the seed;
+    // LoadConnections never sends it.
+    try {
+      secret = (await ResolveConnectionSecret(c.id) as { totpSecret?: string }).totpSecret || ''
+    } catch {
+      secret = ''
+    }
+  }
+  if (!secret) {
+    ElMessage.error(t('conn.totpCodeUnavailable'))
+    return
+  }
+  totpConfig.value = { ...c, totpSecret: secret }
   close()
   totpDialogVisible.value = true
 }

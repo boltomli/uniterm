@@ -927,7 +927,7 @@ import { useIdentityStore } from '../stores/identityStore'
 import { useProxyStore } from '../stores/proxyStore'
 import { useI18n } from '../i18n'
 import type { ConnectionConfig, PostLoginExpectStep, SSHAlgoConfig } from '../types/session'
-import { OpenFileDialog, OpenFileDialogFiltered, OpenPrivateKeyFile, OpenKubeconfigFile, GetPlatform, ListSerialPorts, TestConnection, GetDefaultSSHKeyPaths } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { OpenFileDialog, OpenFileDialogFiltered, OpenPrivateKeyFile, OpenKubeconfigFile, GetPlatform, ListSerialPorts, TestConnection, GetDefaultSSHKeyPaths, ResolveConnectionSecret } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { ElInput } from 'element-plus'
 import { msg } from '../services/message'
 import { Plus, Trash2, ChevronDown, ChevronRight, ChevronUp, FolderOpen, Eye, EyeOff, RefreshCw, CircleCheck, CircleX, KeyRound, Check } from '@lucide/vue'
@@ -1693,6 +1693,14 @@ watch(() => props.editConfig, (config) => {
     resetForm()
     hydrating.value = true
     Object.assign(form, { ...config, postLoginExpectSteps: cloneExpectSteps(config.postLoginExpectSteps || []) })
+    // LoadConnections redacts the TOTP seed and the post-login script (both
+    // are vault secret fields), so the listing carries only presence flags.
+    // Opening the edit dialog is the explicit action that may see them: resolve
+    // the values for this one connection, and otherwise keep the blank + flag
+    // so the backend restores the stored secret on save.
+    if ((config.hasTOTPSecret && !form.totpSecret) || (config.hasPostLoginScript && !form.postLoginScript)) {
+      void loadRedactedConnectionSecrets(config.id)
+    }
     if (!form.termType) form.termType = 'xterm-256color'
     // Configs saved before the auth-type radio covered the identity-capable
     // types (rdp/telnet/ftp/...) carry authType: "" — the backends treat empty
@@ -2145,6 +2153,23 @@ watch(() => form.k8sContext, (ctxName) => {
   if (ctx && ctx.namespace) form.k8sNamespace = ctx.namespace
 })
 
+// loadRedactedConnectionSecrets resolves the vault secrets a connection
+// listing only flags (TOTP seed, post-login script) for the connection being
+// edited, so the form can show and keep them without the listing ever carrying
+// them. A failure leaves the blank value and its presence flag in place: the
+// backend restores the stored secret on save.
+async function loadRedactedConnectionSecrets(id?: string) {
+  if (!id) return
+  try {
+    const secret = await ResolveConnectionSecret(id) as { totpSecret?: string; postLoginScript?: string }
+    if (form.id !== id) return // the dialog moved on to another connection
+    if (secret.totpSecret) form.totpSecret = secret.totpSecret
+    if (secret.postLoginScript) form.postLoginScript = secret.postLoginScript
+  } catch {
+    /* keep blank + presence flag */
+  }
+}
+
 function generateUniqueName(name: string): string {
   if (!connectionStore.connections.some(c => c.name === name)) {
     return name
@@ -2195,9 +2220,15 @@ function normalizeForm(): ConnectionConfig {
   if (!isSSHAlgoType.value || normalized.authType === 'kerberos') {
     normalized.totpEnabled = false
     normalized.totpSecret = ''
+    // Turning TOTP off is an explicit intent to drop the stored seed.
+    normalized.hasTOTPSecret = false
   } else if (normalized.totpEnabled) {
     normalized.totpSecret = normalized.totpSecret?.replace(/\s/g, '').toUpperCase().replace(/=+$/, '') || ''
-    if (!/^[A-Z2-7]+$/.test(normalized.totpSecret) || normalized.totpSecret.length < 16) {
+    if (!normalized.totpSecret && normalized.hasTOTPSecret) {
+      // A stored seed the form never resolved: keep it (blank + flag) instead
+      // of failing the format check on an empty value.
+      normalized.hasTOTPSecret = true
+    } else if (!/^[A-Z2-7]+$/.test(normalized.totpSecret) || normalized.totpSecret.length < 16) {
       throw new Error(t('conn.totpSecretInvalid'))
     }
   }
@@ -2225,6 +2256,8 @@ function normalizeForm(): ConnectionConfig {
     normalized.postLoginExpectSteps = []
   } else {
     normalized.postLoginScript = ''
+    // Switching to the expect mode drops the stored script explicitly.
+    normalized.hasPostLoginScript = false
   }
   // shellArgs only applies to local/wsl terminals; the start paths apply to
   // file-panel types (cwd = remote pane, localDir = local pane) and to

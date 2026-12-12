@@ -367,3 +367,59 @@ func TestGetBackgroundImageRejectsTraversal(t *testing.T) {
 		t.Fatalf("GetBackgroundImage(bg.png) = %q, %v; want empty, nil", got, err)
 	}
 }
+
+// Regression (2026-12-12 audit F-cbc603d84a): the TOTP seed and the post-login
+// script are vault secret fields too, so the listing must blank them and a
+// load→edit→save round trip must keep them.
+func TestLoadConnectionsRedactsTOTPAndPostLoginScript(t *testing.T) {
+	a := newRedactionTestApp(t)
+	seedConnections(t, a, []session.ConnectionConfig{{
+		ID: "c-totp", Name: "bastion", Type: "ssh", Host: "h1", Port: 22, User: "u",
+		AuthType: "password", Password: "pw", TOTPEnabled: true,
+		TOTPSecret:      "JBSWY3DPEHPK3PXP",
+		PostLoginScript: "export TOKEN=secret-token\nwhoami",
+	}})
+
+	out, err := a.LoadConnections()
+	if err != nil {
+		t.Fatalf("LoadConnections: %v", err)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, secret := range []string{"JBSWY3DPEHPK3PXP", "secret-token"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("LoadConnections payload leaked %q: %s", secret, raw)
+		}
+	}
+	c := out.Connections[0]
+	if !c.HasTOTPSecret || !c.HasPostLoginScript {
+		t.Fatalf("presence flags missing: %+v", c)
+	}
+
+	// The edit dialog resolves the values for this one connection.
+	secret, err := a.ResolveConnectionSecret("c-totp")
+	if err != nil {
+		t.Fatalf("ResolveConnectionSecret: %v", err)
+	}
+	if secret.TOTPSecret != "JBSWY3DPEHPK3PXP" || !strings.Contains(secret.PostLoginScript, "secret-token") {
+		t.Fatalf("ResolveConnectionSecret lost the values: %+v", secret)
+	}
+
+	// A blanked save keeps both.
+	for i := range out.Connections {
+		out.Connections[i].Name = "renamed"
+	}
+	if err := a.SaveConnections(out); err != nil {
+		t.Fatalf("SaveConnections: %v", err)
+	}
+	stored, err := a.connectionStore.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	got := stored.Connections[0]
+	if got.TOTPSecret != "JBSWY3DPEHPK3PXP" || !strings.Contains(got.PostLoginScript, "secret-token") {
+		t.Fatalf("blanked TOTP/script wiped: %+v", got)
+	}
+}

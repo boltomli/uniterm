@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1121,5 +1122,51 @@ func TestSendKeyInterruptReleasesForegroundLock(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Regression (2026-12-12 audit X-972c19f081 / X-e4389d07cb): ListMCPClients
+// must not hand the renderer the decrypted bearer tokens / env keys of the
+// external MCP servers, and a blanked save must keep them.
+func TestListMCPClientsRedactsHeadersAndEnv(t *testing.T) {
+	a := newRedactionTestApp(t)
+	a.ensureMCPClient()
+	cfg := store.MCPClientConfig{
+		Name: "gh", Transport: "streamable-http", URL: "https://mcp.example/mcp", Enabled: true,
+		Headers: map[string]string{"Authorization": "Bearer sekret-token"},
+		Env:     map[string]string{"OPENAI_API_KEY": "sk-sekret"},
+	}
+	if err := a.SaveMCPClient(cfg); err != nil {
+		t.Fatalf("SaveMCPClient: %v", err)
+	}
+
+	out, err := a.ListMCPClients()
+	if err != nil {
+		t.Fatalf("ListMCPClients: %v", err)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, secret := range []string{"sekret-token", "sk-sekret"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("ListMCPClients leaked %q: %s", secret, raw)
+		}
+	}
+	if !out[0].RedactedHeaders["Authorization"] || !out[0].RedactedEnv["OPENAI_API_KEY"] {
+		t.Fatalf("presence flags missing: %+v", out[0])
+	}
+
+	// Blanks coming back keep the stored values.
+	in := []store.MCPClientConfig{out[0].MCPClientConfig}
+	if err := a.UpdateMCPClient("gh", in[0]); err != nil {
+		t.Fatalf("UpdateMCPClient: %v", err)
+	}
+	stored, err := a.mcpClientStore.Load()
+	if err != nil {
+		t.Fatalf("load stored: %v", err)
+	}
+	if stored[0].Headers["Authorization"] != "Bearer sekret-token" || stored[0].Env["OPENAI_API_KEY"] != "sk-sekret" {
+		t.Fatalf("blanked MCP secrets wiped: %+v", stored[0])
 	}
 }

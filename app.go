@@ -1365,6 +1365,8 @@ type RedactedConnection struct {
 	HasTunnelSSHPassword bool `json:"hasTunnelSSHPassword"`
 	HasSentinelPassword  bool `json:"hasSentinelPassword"`
 	HasK8sConfigInline   bool `json:"hasK8sConfigInline"`
+	HasTOTPSecret        bool `json:"hasTOTPSecret"`
+	HasPostLoginScript   bool `json:"hasPostLoginScript"`
 }
 
 // RedactedConnectionStoreData is the store shape LoadConnections returns and
@@ -1382,6 +1384,8 @@ type ConnectionSecret struct {
 	TunnelSSHPassword string `json:"tunnelSSHPassword"`
 	SentinelPassword  string `json:"sentinelPassword"`
 	K8sConfigInline   string `json:"k8sConfigInline"`
+	TOTPSecret        string `json:"totpSecret"`
+	PostLoginScript   string `json:"postLoginScript"`
 }
 
 // redactConnections blanks every secret field and records its presence flag.
@@ -1398,11 +1402,18 @@ func redactConnections(data session.ConnectionStoreData) RedactedConnectionStore
 		rc.HasTunnelSSHPassword = c.TunnelSSHPassword != ""
 		rc.HasSentinelPassword = c.SentinelPassword != ""
 		rc.HasK8sConfigInline = c.K8sConfigInline != ""
+		// TOTP seeds and post-login scripts are secret manifest fields: a seed
+		// mints valid second-factor codes for the host forever, and a script
+		// may embed a credential (F-cbc603d84a).
+		rc.HasTOTPSecret = c.TOTPSecret != ""
+		rc.HasPostLoginScript = c.PostLoginScript != ""
 		rc.Password = ""
 		rc.KeyContent = ""
 		rc.TunnelSSHPassword = ""
 		rc.SentinelPassword = ""
 		rc.K8sConfigInline = ""
+		rc.TOTPSecret = ""
+		rc.PostLoginScript = ""
 		out.Connections = append(out.Connections, rc)
 	}
 	return out
@@ -1443,6 +1454,12 @@ func (a *App) restoreRedactedSecrets(data RedactedConnectionStoreData) session.C
 			}
 			if rc.HasK8sConfigInline && c.K8sConfigInline == "" {
 				c.K8sConfigInline = prev.K8sConfigInline
+			}
+			if rc.HasTOTPSecret && c.TOTPSecret == "" {
+				c.TOTPSecret = prev.TOTPSecret
+			}
+			if rc.HasPostLoginScript && c.PostLoginScript == "" {
+				c.PostLoginScript = prev.PostLoginScript
 			}
 		}
 		out.Connections = append(out.Connections, c)
@@ -1553,6 +1570,8 @@ func (a *App) ResolveConnectionSecret(connectionID string) (ConnectionSecret, er
 		TunnelSSHPassword: c.TunnelSSHPassword,
 		SentinelPassword:  c.SentinelPassword,
 		K8sConfigInline:   c.K8sConfigInline,
+		TOTPSecret:        c.TOTPSecret,
+		PostLoginScript:   c.PostLoginScript,
 	}, nil
 }
 
@@ -1961,6 +1980,10 @@ func (a *App) SaveTunnels(data session.TunnelStoreData) error {
 	if a.tunnelStore == nil {
 		return fmt.Errorf("tunnel store not initialized")
 	}
+	// The renderer only ever holds redacted tunnel credentials (see
+	// redactTunnels): fill a blanked value back from the stored record so a
+	// load→edit→save round trip never wipes a saved proxy/SOCKS password.
+	a.restoreTunnelSecrets(&data)
 	err := a.tunnelStore.Save(data)
 	if err == nil {
 		// Cancel pending reconnects as well as live forwards when a tunnel is
@@ -1983,16 +2006,73 @@ func (a *App) SaveTunnels(data session.TunnelStoreData) error {
 				}
 			}
 		}
-		a.emit("store:tunnels:changed", data)
+		a.emit("store:tunnels:changed", redactTunnels(data))
 	}
 	return err
 }
 
+// redactTunnels blanks the credentials a tunnel carries — the upstream proxy
+// password and the SOCKS5 client password — before the listing crosses into
+// the renderer (X-1b5fc9825a). Everything else is left as stored; the tunnel
+// editor does not edit these fields, so no presence flag is needed: the
+// values are restored from the stored record on save.
+func redactTunnels(data session.TunnelStoreData) session.TunnelStoreData {
+	out := session.TunnelStoreData{
+		Version: data.Version,
+		Groups:  data.Groups,
+		Tunnels: make([]session.Tunnel, len(data.Tunnels)),
+	}
+	for i, t := range data.Tunnels {
+		if t.Upstream != nil {
+			up := *t.Upstream
+			up.Pass = ""
+			t.Upstream = &up
+		}
+		t.SOCKSPass = ""
+		out.Tunnels[i] = t
+	}
+	return out
+}
+
+// restoreTunnelSecrets fills the blanked credential fields of an incoming save
+// from the currently stored tunnel of the same id.
+func (a *App) restoreTunnelSecrets(data *session.TunnelStoreData) {
+	if a.tunnelStore == nil || data == nil {
+		return
+	}
+	stored, err := a.tunnelStore.Load()
+	if err != nil {
+		return
+	}
+	prev := make(map[string]session.Tunnel, len(stored.Tunnels))
+	for _, t := range stored.Tunnels {
+		prev[t.ID] = t
+	}
+	for i := range data.Tunnels {
+		t := &data.Tunnels[i]
+		p, ok := prev[t.ID]
+		if !ok {
+			continue
+		}
+		if t.SOCKSPass == "" {
+			t.SOCKSPass = p.SOCKSPass
+		}
+		if t.Upstream != nil && t.Upstream.Pass == "" && p.Upstream != nil {
+			t.Upstream.Pass = p.Upstream.Pass
+		}
+	}
+}
+
+// LoadTunnels returns the tunnel store without its proxy/SOCKS credentials.
 func (a *App) LoadTunnels() (session.TunnelStoreData, error) {
 	if a.tunnelStore == nil {
 		return session.TunnelStoreData{}, fmt.Errorf("tunnel store not initialized")
 	}
-	return a.tunnelStore.Load()
+	data, err := a.tunnelStore.Load()
+	if err != nil {
+		return session.TunnelStoreData{}, err
+	}
+	return redactTunnels(data), nil
 }
 
 // connResolver returns a resolver over the current saved connections so the
@@ -2531,11 +2611,16 @@ func (a *App) reloadStoresAfterSync() {
 	}
 	if a.settingsStore != nil {
 		if settings, err := a.settingsStore.Load(); err == nil {
+			// F-09/X-0ae4928d1a: a sync pull rewrites settings.json, whose AI
+			// model list carries plaintext API keys. Broadcast the masked view
+			// only — same shape LoadSettings returns.
+			settings.AI.Models = maskAIModelKeys(settings.AI.Models)
 			a.emit("store:settings:changed", settings)
 		}
 	}
 	if a.aiConfigStore != nil {
 		if cfg, err := a.aiConfigStore.Load(); err == nil {
+			cfg.Models = maskAIModelKeys(cfg.Models)
 			a.emit("store:ai:changed", cfg)
 		}
 	}
@@ -2566,7 +2651,7 @@ func (a *App) reloadStoresAfterSync() {
 	}
 	if a.tunnelStore != nil {
 		if data, err := a.tunnelStore.Load(); err == nil {
-			a.emit("store:tunnels:changed", data)
+			a.emit("store:tunnels:changed", redactTunnels(data))
 		}
 	}
 	if a.skillsStore != nil {

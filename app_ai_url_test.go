@@ -125,3 +125,31 @@ func TestFetchModelsParsesNormalResponse(t *testing.T) {
 		t.Fatalf("models = %+v", models)
 	}
 }
+
+// Regression (2026-12-12 audit F-a855a55dde): a key resolved from the store may
+// only be sent to the endpoint stored with that model, so a renderer-chosen
+// baseURL cannot exfiltrate it.
+func TestStoredAPIKeyBoundToStoredBaseURL(t *testing.T) {
+	stored := "https://api.example.com/v1"
+	ok := []string{"https://api.example.com/v1", "https://api.example.com/v1/"}
+	for _, u := range ok {
+		if err := bindStoredKeyToStoredEndpoint(stored, u); err != nil {
+			t.Fatalf("same endpoint %q rejected: %v", u, err)
+		}
+	}
+	bad := []string{
+		"https://attacker.example",
+		"https://api.example.com/v2",
+		"https://api.example.com.evil/v1",
+		"http://api.example.com/v1",
+	}
+	for _, u := range bad {
+		if err := bindStoredKeyToStoredEndpoint(stored, u); err == nil {
+			t.Fatalf("endpoint %q accepted for a stored key", u)
+		}
+	}
+	// A model saved without a base URL keeps the old behaviour.
+	if err := bindStoredKeyToStoredEndpoint("", "https://anywhere.example"); err != nil {
+		t.Fatalf("empty stored base URL rejected: %v", err)
+	}
+}

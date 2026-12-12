@@ -1304,3 +1304,52 @@ func TestApp_TestConnection_RidesJumpHostTunnel(t *testing.T) {
 		t.Fatal("direct probe to unreachable target unexpectedly succeeded")
 	}
 }
+
+// Regression (2026-12-12 audit X-1b5fc9825a): LoadTunnels and the
+// store:tunnels:changed broadcast must not carry the tunnel's upstream-proxy
+// or SOCKS5 password, and a blanked save must keep them.
+func TestLoadTunnelsRedactsCredentials(t *testing.T) {
+	a := newRedactionTestApp(t)
+	a.tunnelStore = store.NewTunnelStore(a.dataDir)
+	a.tunnelStore.SetPasswordStore(a.credentialStore)
+	tunnel := session.Tunnel{
+		ID: "tun1", Name: "t", Mode: session.TunnelDynamic, SSHConnID: "c1",
+		ListenHost: "127.0.0.1", ListenPort: 1080,
+		Upstream:  &session.SocksProxy{Kind: "socks5", Host: "10.0.0.9", Port: 1080, User: "up", Pass: "upstream-secret"},
+		SOCKSUser: "client", SOCKSPass: "socks-secret",
+	}
+	if err := a.tunnelStore.Save(session.TunnelStoreData{Version: 1, Tunnels: []session.Tunnel{tunnel}}); err != nil {
+		t.Fatalf("seed tunnels: %v", err)
+	}
+
+	loaded, err := a.LoadTunnels()
+	if err != nil {
+		t.Fatalf("LoadTunnels: %v", err)
+	}
+	raw, err := json.Marshal(loaded)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, secret := range []string{"upstream-secret", "socks-secret"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("LoadTunnels leaked %q: %s", secret, raw)
+		}
+	}
+
+	// A blanked round-trip (proxy kept, password blank) keeps the stored value.
+	loaded.Tunnels[0].Name = "renamed"
+	if err := a.SaveTunnels(loaded); err != nil {
+		t.Fatalf("SaveTunnels: %v", err)
+	}
+	stored, err := a.tunnelStore.Load()
+	if err != nil {
+		t.Fatalf("load stored: %v", err)
+	}
+	got := stored.Tunnels[0]
+	if got.SOCKSPass != "socks-secret" || got.Upstream == nil || got.Upstream.Pass != "upstream-secret" {
+		t.Fatalf("blanked tunnel credentials wiped: %+v", got)
+	}
+	if got.Name != "renamed" {
+		t.Fatalf("rename lost: %q", got.Name)
+	}
+}

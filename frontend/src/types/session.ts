@@ -53,6 +53,11 @@ export interface ConnectionConfig {
   hasTunnelSSHPassword?: boolean
   hasSentinelPassword?: boolean
   hasK8sConfigInline?: boolean
+  // The TOTP seed and the post-login script are vault secrets too, so a
+  // listing carries only these flags; the edit dialog resolves the values for
+  // the one connection being edited (ResolveConnectionSecret).
+  hasTOTPSecret?: boolean
+  hasPostLoginScript?: boolean
   identityId?: string // reference to a vault identity (authType === 'identity')
   proxyId?: string // reference to a saved outbound proxy (SOCKS5/HTTP)
   // File-transfer protocol for the SSH companion file panel / "connect SFTP/SCP"
