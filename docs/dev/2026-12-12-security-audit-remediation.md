@@ -4799,13 +4799,13 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-62299e48e8 | 中 | `frontend/src/App.vue:1141` | `uniterm://open` deep link dials a saved connection (and its automation) with no operator confirmation | 未开始 | | |
 | F-979ac79a5f | 中 | `frontend/src/components/BaseTerminal.vue:771` | OS file-drop path is written into the local shell stream unquoted and without the multi-line paste confirmation | 已修复 | 0367dd9e | 按shell引用+剥离控制字符 |
 | X-503a02cd66 | 中 | `frontend/src/components/BaseTerminal.vue:1815` | Password-offer trust is decided from terminal screen text the remote host can forge | 未开始 | | |
-| F-0c4d484448 | 中 | `frontend/src/components/BrowserTabContent.vue:314` | Popup handoff ships the proxied page's localStorage/sessionStorage to any cross-origin target the page names | 未开始 | | |
+| F-0c4d484448 | 中 | `frontend/src/components/BrowserTabContent.vue:314` | Popup handoff ships the proxied page's localStorage/sessionStorage to any cross-origin target the page names | 已修复 | 9e0afe9f | 跨源弹窗不再传storage |
 | X-0d2bb3f526 | 中 | `frontend/src/components/ConnectionContextMenu.vue:210` | Stored web-connection host is handed to the OS URI handler with no scheme allow-list, unlike the in-app launcher | 已修复 | 0367dd9e | 仅允许http(s) |
 | F-e2a213fe1d | 中 | `frontend/src/components/ConnectionForm.vue:1435` | Embedded-browser ("web") connections disable upstream TLS certificate verification by default | 已修复 | 0367dd9e | 默认关闭skipVerify |
-| X-9d3889936a | 中 | `frontend/src/components/FileEditorDialog.vue:460` | File editor dialog is not bound to the session that opened it | 未开始 | | |
+| X-9d3889936a | 中 | `frontend/src/components/FileEditorDialog.vue:460` | File editor dialog is not bound to the session that opened it | 已修复 | 9e0afe9f | 记录owner session |
 | F-d73170874c | 中 | `frontend/src/components/FileSidebar.vue:528` | Remote-supplied file name typed unescaped into a live PTY by "Copy path to terminal" | 已修复 | 0367dd9e | 同一引用工具 |
-| F-7619024f71 | 中 | `frontend/src/components/FileSidebar.vue:703` | A late-resolving SFTP listing is cached and displayed under the newly active connection | 未开始 | | |
-| F-a6c26db363 | 中 | `frontend/src/components/firewall/FirewallTabContent.vue:311` | In-flight firewall probe/rule listing from a previously selected host is stored as the newly selected connection's rules | 未开始 | | |
+| F-7619024f71 | 中 | `frontend/src/components/FileSidebar.vue:703` | A late-resolving SFTP listing is cached and displayed under the newly active connection | 已修复 | 9e0afe9f | 按会话校验列表归属 |
+| F-a6c26db363 | 中 | `frontend/src/components/firewall/FirewallTabContent.vue:311` | In-flight firewall probe/rule listing from a previously selected host is stored as the newly selected connection's rules | 已修复 | 9e0afe9f | 按选中连接代次校验 |
 | F-510226438a | 中 | `frontend/src/components/ImageTransferDialog.vue:70` | Registry pull/push dialog enables TLS verification bypass by default | 已修复 | 0367dd9e | 默认关闭skipVerify |
 | F-43902a8a88 | 中 | `frontend/src/components/localsrv/LocalServices.vue:257` | Local FTP service defaults to anonymous access, publishing the chosen directory to every LAN host without credentials | 已修复 | 0367dd9e | 匿名FTP默认关闭 |
 | F-e2866f2af5 | 中 | `frontend/src/components/MCPApprovalDialog.vue:21` | MCP approval prompt renders attacker-chosen command text without stripping bidi and control characters | 已修复 | 8e8df499 | 剥离bidi/控制字符 |
@@ -4813,7 +4813,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-87ca6d8257 | 中 | `frontend/src/components/RegistryLoginDialog.vue:57` | Registry login skips TLS verification by default, sending the registry password over an unverified connection | 已修复 | 0367dd9e | 默认关闭skipVerify |
 | F-0cc4b7894e | 中 | `frontend/src/services/agent.ts:161` | A carriage return is not a separator in the risk splitter, so a second command behind it is graded read | 已修复 | 4c27f45f | CR加入分隔符 |
 | X-78a7338e29 | 中 | `frontend/src/services/agent.ts:571` | Attached short write options are not recognised by the read-only allowlist, so `sort -oFILE` grades read | 已修复 | 4c27f45f | 前端粘连短选项 |
-| X-a610341e66 | 中 | `frontend/src/services/agent.ts:1591` | capture_terminal tail_lines has no maximum and becomes a Go slice capacity, so one model-chosen integer kills the backend | 未开始 | | |
+| X-a610341e66 | 中 | `frontend/src/services/agent.ts:1591` | capture_terminal tail_lines has no maximum and becomes a Go slice capacity, so one model-chosen integer kills the backend | 已修复 | 9e0afe9f | 前后端均钳制1万行 |
 | X-00bff559c4 | 中 | `frontend/src/services/batchExecute.ts:375` | Batch-result CSV export writes remote terminal output and error text into spreadsheet formula cells without neutralisation | 已修复 | 0367dd9e | CSV公式中和 |
 | X-0d2df18101 | 中 | `frontend/src/services/localRisk.ts:297` | Read-class command copied from untrusted output runs without confirmation when the output line also contains the just-run command | 未开始 | | |
 | X-ebe2f1e523 | 中 | `frontend/src/services/zmodemService.ts:521` | Remote ZMODEM offer is written into the configured download directory with no operator approval | 未开始 | | |
