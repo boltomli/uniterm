@@ -4874,8 +4874,8 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-1891c98281 | 低 | `backend/session/sftp_session.go:1436` | Recursive SFTP download pre-walks the whole remote tree with no depth, count or time bound | 已修复 | 2defe303 | 同上 |
 | F-6e2c59c929 | 低 | `backend/session/smb_session.go:885` | SMB directory-size walk recurses on server-controlled listings with no depth or cycle limit | 已修复 | 2defe303 | 同上 |
 | X-00fbe152ca | 低 | `backend/session/tunnel_forward.go:537` | Upstream SOCKS5 negotiation for the first SSH hop has no deadline or cancel-close in this repository, so a hostile proxy stalls WebProxyStart indefinitely | 未开始 | | |
-| F-3fc1bf9c06 | 低 | `backend/session/tunnel_forward.go:602` | Tunnel accept loop and pipe bound neither concurrent connections nor connection lifetime | 未开始 | | |
-| F-b13ea548b8 | 低 | `backend/session/tunnel_forward.go:834` | No limit on failed SOCKS5 username/password attempts on an exposed dynamic tunnel | 未开始 | | |
+| F-3fc1bf9c06 | 低 | `backend/session/tunnel_forward.go:602` | Tunnel accept loop and pipe bound neither concurrent connections nor connection lifetime | 已修复 | d0efb993 | 并发对上限128 |
+| F-b13ea548b8 | 低 | `backend/session/tunnel_forward.go:834` | No limit on failed SOCKS5 username/password attempts on an exposed dynamic tunnel | 已修复 | d0efb993 | per-peer失败计数(共享guard) |
 | F-788caa935a | 低 | `backend/session/webdav_session.go:580` | WebDAV recursive download follows the server's directory tree with no depth or cycle bound | 已修复 | 2defe303 | 同上 |
 | F-9f3f34b004 | 低 | `backend/store/filestore.go:94` | Credential reset silently skips a legacy array-shaped connections.json, leaving its secrets on disk | 未开始 | | |
 | X-b20f57a13f | 低 | `backend/store/skills_store.go:966` | A skill bundle import replaces a same-named skill even when it is locked, with no collision check | 未开始 | | |
