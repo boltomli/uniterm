@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/ys-ll/uniterm/backend/utils"
 )
 
 // k8s exec v4.channel.k8s.io 帧协议：首字节为通道号。
@@ -104,7 +106,7 @@ func readExecFrames(ws *websocket.Conn, out io.Writer) error {
 		}
 		switch msg[0] {
 		case wsChStdout:
-			out.Write(msg[1:])
+			_, _ = out.Write(msg[1:])
 		case wsChError:
 			if len(msg[1:]) > 0 {
 				execMsg = string(msg[1:])
@@ -149,7 +151,10 @@ func (m *Manager) ExecRun(ctx context.Context, connID, ns, pod, container, scrip
 		return nil, err
 	}
 	defer ws.Close()
-	var out bytes.Buffer
+	// Bound one frame and the total output: both sizes are chosen by the
+	// cluster API (the exec stream carries whatever the container prints).
+	ws.SetReadLimit(maxExecFrameBytes)
+	out := utils.NewCappedBuffer(maxExecOutputBytes)
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		if time.Now().After(deadline) {
@@ -172,7 +177,9 @@ func (m *Manager) ExecRun(ctx context.Context, connID, ns, pod, container, scrip
 		}
 		switch msg[0] {
 		case wsChStdout:
-			out.Write(msg[1:])
+			if _, werr := out.Write(msg[1:]); werr != nil {
+				return out.Bytes(), fmt.Errorf("exec output exceeded %d bytes: %w", maxExecOutputBytes, werr)
+			}
 		case wsChError:
 			if len(msg[1:]) > 0 {
 				execMsg := string(msg[1:])
@@ -396,3 +403,10 @@ func (m *Manager) ExecStdinStream(ctx context.Context, connID, ns, pod, containe
 	}
 	return nil, nil
 }
+
+const (
+	// maxExecFrameBytes bounds one WebSocket frame from the cluster API.
+	maxExecFrameBytes = 4 << 20
+	// maxExecOutputBytes bounds the accumulated stdout/stderr of one exec.
+	maxExecOutputBytes = 8 << 20
+)

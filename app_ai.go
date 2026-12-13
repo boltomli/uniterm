@@ -545,7 +545,7 @@ func (a *App) chatCompletionAnthropic(apiKey, baseURL, model string, reqBody map
 	var usage map[string]interface{}
 	currentBlockIndex := -1
 
-	scanner := bufio.NewScanner(res.Body)
+	scanner := bufio.NewScanner(newLimitedStreamBody(res.Body, maxSSEStreamBytes))
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
 	for scanner.Scan() {
@@ -1000,7 +1000,7 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 	// in parallel (one per idx).
 	toolInputBufs := make(map[int]*bytes.Buffer)
 
-	scanner := bufio.NewScanner(res.Body)
+	scanner := bufio.NewScanner(newLimitedStreamBody(res.Body, maxSSEStreamBytes))
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
 	// Accumulating buffer for an open "thinking" block (OpenAI-compatible
@@ -1543,7 +1543,7 @@ func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map
 	// Reasoning summary accumulation, keyed by output_index like the others.
 	reasoningBufs := make(map[int]*bytes.Buffer)
 
-	scanner := bufio.NewScanner(res.Body)
+	scanner := bufio.NewScanner(newLimitedStreamBody(res.Body, maxSSEStreamBytes))
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
 	// F-320: typed payload.
@@ -1942,7 +1942,7 @@ func (a *App) summarizeChatGPTPlan(ctx context.Context, client *http.Client, acc
 	}
 
 	requestID := responsesRequestID(resp.Header)
-	scanner := bufio.NewScanner(resp.Body)
+	scanner := bufio.NewScanner(newLimitedStreamBody(resp.Body, maxSSEStreamBytes))
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	var output strings.Builder
 	completed := false
@@ -3649,3 +3649,38 @@ func (a *App) summarizeCopilot(ctx context.Context, accountID, model string, req
 	}
 	return copilot.ExtractTextResponse(response)
 }
+
+// maxSSEStreamBytes bounds one streamed model response. The provider (or a
+// compromised relay) decides how much it sends, and the SSE parsers accumulate
+// the whole message — content blocks, tool-input buffers, reasoning text — so
+// an unbounded stream grows the backend without limit (F-bedcaeaed2). The
+// limit is generous for a chat turn; exceeding it surfaces through
+// scanner.Err() as a normal error.
+const maxSSEStreamBytes = 64 << 20
+
+// errStreamTooLarge is returned when a streamed response passes the cap.
+var errStreamTooLarge = errors.New("streamed response exceeded the size limit")
+
+// limitedStreamBody stops reading a response body after remaining bytes.
+type limitedStreamBody struct {
+	rc        io.ReadCloser
+	remaining int64
+}
+
+func newLimitedStreamBody(rc io.ReadCloser, limit int64) io.ReadCloser {
+	return &limitedStreamBody{rc: rc, remaining: limit}
+}
+
+func (l *limitedStreamBody) Read(p []byte) (int, error) {
+	if l.remaining <= 0 {
+		return 0, errStreamTooLarge
+	}
+	if int64(len(p)) > l.remaining {
+		p = p[:l.remaining]
+	}
+	n, err := l.rc.Read(p)
+	l.remaining -= int64(n)
+	return n, err
+}
+
+func (l *limitedStreamBody) Close() error { return l.rc.Close() }

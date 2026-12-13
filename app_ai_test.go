@@ -2122,3 +2122,22 @@ func TestChatCompletionProbeTimesOutOnSilentUpstream(t *testing.T) {
 		t.Fatalf("probe error = %v, want AI_REQUEST_TIMEOUT", err)
 	}
 }
+
+// Regression (2026-12-12 audit F-bedcaeaed2): a streamed model response is read
+// through a bounded body, so a relay cannot make the SSE parsers accumulate
+// without limit.
+func TestLimitedStreamBodyCaps(t *testing.T) {
+	under := io.NopCloser(strings.NewReader("data: ok\n"))
+	b := newLimitedStreamBody(under, 64)
+	got, err := io.ReadAll(b)
+	if err != nil || string(got) != "data: ok\n" {
+		t.Fatalf("read under the cap = %q, %v", got, err)
+	}
+
+	over := io.NopCloser(strings.NewReader(strings.Repeat("x", 200)))
+	b = newLimitedStreamBody(over, 64)
+	_, err = io.ReadAll(b)
+	if !errors.Is(err, errStreamTooLarge) {
+		t.Fatalf("read over the cap error = %v, want errStreamTooLarge", err)
+	}
+}
