@@ -188,18 +188,64 @@ func (a *App) GetMCPStatus() MCPStatus {
 	return MCPStatus{Running: a.mcpServer.Running(), Port: a.mcpServer.Port()}
 }
 
-// GenerateMCPToken creates a new named token, persists its hash, returns the
-// plaintext exactly once.
-func (a *App) GenerateMCPToken(name string) (string, error) {
+// GenerateMCPToken creates a new named token, persists its hash, and returns
+// the plaintext exactly once.
+//
+// scope restricts which capability classes the token may use (see
+// backend/ai/mcp requireScope): "readonly", "exec", "files", "full", or a
+// combination like "readonly,files" / "exec,files". An empty scope means
+// "readonly" for a NEW token — the server treats an empty stored scope as full
+// access for backward compatibility, so the app must never create one by
+// accident (X-19adcb8c7d).
+func (a *App) GenerateMCPToken(name, scope string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", fmt.Errorf("token name is required")
 	}
+	normalized, err := normalizeMCPScope(scope)
+	if err != nil {
+		return "", err
+	}
 	token, hash := mcp.GenerateToken()
-	if err := a.mcpSaveToken(MCPTokenRecord{Name: name, Hash: hash}); err != nil {
+	if err := a.mcpSaveToken(MCPTokenRecord{Name: name, Hash: hash, Scope: normalized}); err != nil {
 		return "", err
 	}
 	return token, nil
+}
+
+// normalizeMCPScope validates and canonicalises a requested token scope. It is
+// deny-by-default: an unknown word is an error rather than full access.
+func normalizeMCPScope(scope string) (string, error) {
+	raw := strings.FieldsFunc(strings.ToLower(scope), func(r rune) bool {
+		return r == ',' || r == ' ' || r == '|' || r == '+'
+	})
+	if len(raw) == 0 {
+		return string(mcpScopeReadonly), nil
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(raw))
+	for _, word := range raw {
+		switch mcp.Scope(word) {
+		case mcpScopeReadonly, mcp.ScopeExec, mcp.ScopeFiles, "full":
+		default:
+			return "", fmt.Errorf("unknown token scope %q: use readonly, exec, files or full", word)
+		}
+		if word == "full" {
+			if len(raw) > 1 {
+				return "", fmt.Errorf("scope \"full\" cannot be combined with other classes")
+			}
+			return "full", nil
+		}
+		if seen[word] {
+			continue
+		}
+		seen[word] = true
+		out = append(out, word)
+	}
+	if len(out) == 0 {
+		return string(mcpScopeReadonly), nil
+	}
+	return strings.Join(out, ","), nil
 }
 
 // RevokeMCPToken removes one token by name.
@@ -218,17 +264,24 @@ func (a *App) RevokeMCPToken(name string) error {
 	return a.mcpWriteTokens(data)
 }
 
-// ListMCPTokens returns token names (no hashes).
-func (a *App) ListMCPTokens() ([]string, error) {
+// MCPTokenInfo is one listed token: its name and the capability classes it
+// carries (empty means full access, the legacy on-disk form).
+type MCPTokenInfo struct {
+	Name  string `json:"name"`
+	Scope string `json:"scope"`
+}
+
+// ListMCPTokens returns token names and scopes (no hashes).
+func (a *App) ListMCPTokens() ([]MCPTokenInfo, error) {
 	data, err := a.mcpReadTokens()
 	if err != nil {
 		return nil, err
 	}
-	names := make([]string, 0, len(data.Tokens))
+	out := make([]MCPTokenInfo, 0, len(data.Tokens))
 	for _, t := range data.Tokens {
-		names = append(names, t.Name)
+		out = append(out, MCPTokenInfo{Name: t.Name, Scope: t.Scope})
 	}
-	return names, nil
+	return out, nil
 }
 
 func (a *App) mcpSaveToken(rec MCPTokenRecord) error {
@@ -1518,3 +1571,9 @@ func (a *App) SendKey(sessionID, text, control string, sendEnter bool) error {
 	}
 	return s.Write([]byte(data))
 }
+
+// mcpScopeReadonly is the scope of a token that may only use the read-class
+// tools. The MCP server treats an EMPTY stored scope as full access (legacy
+// records), so "no capability class" has to be spelled with a word: this one
+// matches none of the classes and requireScope therefore refuses exec/files.
+const mcpScopeReadonly = "readonly"

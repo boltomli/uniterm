@@ -1684,21 +1684,29 @@
             </div>
             <div class="setting-control mcp-token-controls">
               <el-input v-model="newTokenName" :placeholder="t('settings.mcpTokenName')" style="width: 10rem" />
+              <el-select v-model="newTokenScope" :aria-label="t('settings.mcpTokenScope')" style="width: 9rem">
+                <el-option :label="t('settings.mcpScopeReadonly')" value="readonly" />
+                <el-option :label="t('settings.mcpScopeFiles')" value="files" />
+                <el-option :label="t('settings.mcpScopeExec')" value="exec" />
+                <el-option :label="t('settings.mcpScopeExecFiles')" value="exec,files" />
+                <el-option :label="t('settings.mcpScopeFull')" value="full" />
+              </el-select>
               <el-button @click="generateToken">{{ t('settings.mcpGenerateToken') }}</el-button>
             </div>
           </div>
 
           <div
-            v-for="name in mcpTokens"
-            :key="name"
+            v-for="token in mcpTokens"
+            :key="token.name"
             class="model-card"
           >
             <div class="model-main mcp-token-main">
               <el-icon size="0.875rem" class="mcp-token-icon"><Key /></el-icon>
-              <span class="model-name">{{ name }}</span>
+              <span class="model-name">{{ token.name }}</span>
+              <el-tag size="small" type="info">{{ scopeLabel(token.scope) }}</el-tag>
             </div>
             <div class="model-actions">
-              <el-button link type="danger" @click="revokeToken(name)">
+              <el-button link type="danger" @click="revokeToken(token.name)">
                 <el-icon size="0.875rem"><Trash2 /></el-icon>
               </el-button>
             </div>
@@ -2501,8 +2509,12 @@ const mcp = reactive({ ...DEFAULT_MCP_SETTINGS })
 const mcpPort = ref(DEFAULT_MCP_SETTINGS.port || 61207)
 const mcpStatus = ref<MCPStatus>({ running: false, port: 0 })
 const mcpSaving = ref(false)
-const mcpTokens = ref<string[]>([])
+const mcpTokens = ref<Array<{ name: string; scope: string }>>([])
 const newTokenName = ref('')
+// Capability class of the new token. readonly is the default: the MCP server
+// treats an EMPTY scope as full access (legacy records), so a token created
+// without a class would silently carry exec+files (X-19adcb8c7d).
+const newTokenScope = ref('readonly')
 const mcpTokenCreated = ref('')
 const mcpSetupVisible = ref(false)
 
@@ -2518,6 +2530,18 @@ watch(() => localStateStore.state.mcp, (v) => {
 async function refreshMcpState() {
   try { mcpStatus.value = await GetMCPStatus() } catch { mcpStatus.value = { running: false, port: 0 } }
   try { mcpTokens.value = (await ListMCPTokens()) || [] } catch { mcpTokens.value = [] }
+}
+
+// scopeLabel renders a token's capability classes; an empty stored scope is the
+// legacy full-access form.
+function scopeLabel(scope: string): string {
+  const s = (scope || '').trim().toLowerCase()
+  if (!s || s === 'full') return t('settings.mcpScopeFull')
+  if (s === 'readonly') return t('settings.mcpScopeReadonly')
+  if (s === 'exec') return t('settings.mcpScopeExec')
+  if (s === 'files') return t('settings.mcpScopeFiles')
+  if (s === 'exec,files' || s === 'files,exec') return t('settings.mcpScopeExecFiles')
+  return scope
 }
 
 function normalizeMcpConcurrency(value: number | undefined): number {
@@ -2550,7 +2574,7 @@ async function generateToken() {
   const name = newTokenName.value.trim()
   if (!name) { msg.error(t('settings.mcpTokenName')); return }
   try {
-    const token = await GenerateMCPToken(name)
+    const token = await GenerateMCPToken(name, newTokenScope.value)
     mcpTokenCreated.value = token
     newTokenName.value = ''
     mcpSetupVisible.value = true
@@ -2578,7 +2602,7 @@ async function revokeToken(name: string) {
   }
   try {
     await RevokeMCPToken(name)
-    if (mcpTokens.value.length === 1 && mcpTokens.value[0] === name) mcpTokenCreated.value = ''
+    if (mcpTokens.value.length === 1 && mcpTokens.value[0].name === name) mcpTokenCreated.value = ''
     refreshMcpState()
   } catch (e: any) {
     msg.error(backendErrorText(e))

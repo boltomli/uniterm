@@ -478,12 +478,21 @@ func (s *Server) toolUnitermSendKey(ctx context.Context, req *mcp.CallToolReques
 		return nil, unitermSendKeyOut{}, fmt.Errorf("unknown control %q (want ctrl_c|ctrl_d|enter)", in.Control)
 	}
 	// Typing into the live terminal is a write action; surface what will be
-	// typed in the approval dialog.
+	// typed in the approval dialog. The typed text is a command line written to
+	// a shell, so its risk is also classified: "rm -rf /\n" typed through
+	// send_key used to skip the dialog under confirm_dangerous
+	// (X-c634703768).
 	desc := in.Input
 	if in.Control != "" {
 		desc = fmt.Sprintf("[control:%s]", in.Control)
 	}
-	if err := s.gateExec(ctx, req, in.SessionID, "send-key: "+desc, RiskWrite); err != nil {
+	risk := RiskWrite
+	if in.Input != "" {
+		if typed := classifyCommand(in.Input); typed > risk {
+			risk = typed
+		}
+	}
+	if err := s.gateExec(ctx, req, in.SessionID, "send-key: "+desc, risk); err != nil {
 		return nil, unitermSendKeyOut{}, err
 	}
 	err := s.env.SendKey(in.SessionID, in.Input, in.Control, in.SendEnter == nil || *in.SendEnter)

@@ -274,3 +274,20 @@ func TestClassifyAppendixA(t *testing.T) {
 		}
 	}
 }
+
+// Regression (2026-12-12 audit X-c634703768): uniterm_send_key types raw text
+// into a live shell, so the typed line must be classified like any other
+// command — this is the classifier call the tool relies on.
+func TestSendKeyTypedTextIsClassified(t *testing.T) {
+	cases := map[string]RiskClass{
+		"ls -la\n":        RiskRead,
+		"rm -rf /\n":      RiskDangerous,
+		"echo ok; id\n":   RiskRead,
+		"cat <(rm -rf /)": RiskDangerous,
+	}
+	for cmd, want := range cases {
+		if got := classifyCommand(cmd); got != want {
+			t.Errorf("classifyCommand(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+}
