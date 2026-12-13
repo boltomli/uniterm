@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -337,5 +338,34 @@ func TestUnitermSendKey(t *testing.T) {
 	// Unknown control → error.
 	if _, _, err := srv.toolUnitermSendKey(context.Background(), nil, unitermSendKeyIn{SessionID: "s1", Control: "ctrl_x"}); err == nil {
 		t.Fatal("expected error for unknown control")
+	}
+}
+
+// Regression (2026-12-12 audit F-193e27bdb8): the completed-background cache is
+// bounded — a per-entry byte cap, a live-entry cap, and a reaper that drops an
+// entry nobody polls again.
+func TestFinishedBackgroundCacheBounded(t *testing.T) {
+	s := &Server{finishedBg: map[string]finishedBackground{}}
+	big := make([]byte, maxFinishedBackgroundBytes*2)
+	for i := range big {
+		big[i] = 'x'
+	}
+	s.cacheFinishedBackground("job-big", big, big, 0)
+	s.mu.Lock()
+	entry := s.finishedBg["job-big"]
+	s.mu.Unlock()
+	if len(entry.stdout) > maxFinishedBackgroundBytes || len(entry.stderr) > maxFinishedBackgroundBytes {
+		t.Fatalf("cached output not capped: %d/%d bytes", len(entry.stdout), len(entry.stderr))
+	}
+
+	// More entries than the cap: the cache stays at the cap.
+	for i := 0; i < maxFinishedBackgroundEntries*2; i++ {
+		s.cacheFinishedBackground(fmt.Sprintf("job-%d", i), []byte("ok"), nil, 0)
+	}
+	s.mu.Lock()
+	live := len(s.finishedBg)
+	s.mu.Unlock()
+	if live > maxFinishedBackgroundEntries {
+		t.Fatalf("cache holds %d entries, want <= %d", live, maxFinishedBackgroundEntries)
 	}
 }

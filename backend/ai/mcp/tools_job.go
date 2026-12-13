@@ -541,19 +541,49 @@ func (s *Server) toolUnitermCollect(ctx context.Context, req *mcp.CallToolReques
 // jobId (the unified contract always returns one); its result lives here until
 // polled or TTL-expired. The map is small and short-lived.
 
+// cacheFinishedBackground stores a completed background result. The cache is
+// bounded in three ways: a per-entry byte cap (the command output is chosen
+// by the remote side), a live-entry cap, and a reaper that drops the entry
+// when its TTL expires even if nobody polls it again (F-193e27bdb8).
 func (s *Server) cacheFinishedBackground(jobID string, stdout, stderr []byte, exitCode int) {
 	s.mu.Lock()
 	if s.finishedBg == nil {
 		s.finishedBg = map[string]finishedBackground{}
 	}
+	if len(s.finishedBg) >= maxFinishedBackgroundEntries {
+		oldestID := ""
+		var oldest time.Time
+		for id, e := range s.finishedBg {
+			if oldestID == "" || e.expiresAt.Before(oldest) {
+				oldestID, oldest = id, e.expiresAt
+			}
+		}
+		delete(s.finishedBg, oldestID)
+	}
 	s.finishedBg[jobID] = finishedBackground{
-		stdout:    append([]byte(nil), stdout...),
-		stderr:    append([]byte(nil), stderr...),
+		stdout:    capTail(stdout, maxFinishedBackgroundBytes),
+		stderr:    capTail(stderr, maxFinishedBackgroundBytes),
 		exitCode:  exitCode,
 		state:     "exited",
 		expiresAt: time.Now().Add(finishedTTL),
 	}
 	s.mu.Unlock()
+	time.AfterFunc(finishedTTL, func() {
+		s.mu.Lock()
+		if e, ok := s.finishedBg[jobID]; ok && !time.Now().Before(e.expiresAt) {
+			delete(s.finishedBg, jobID)
+		}
+		s.mu.Unlock()
+	})
+}
+
+// capTail returns the last max bytes of b (error text and final state live at
+// the end of command output).
+func capTail(b []byte, max int) []byte {
+	if len(b) <= max {
+		return append([]byte(nil), b...)
+	}
+	return append([]byte(nil), b[len(b)-max:]...)
 }
 
 func (s *Server) takeFinishedBackground(jobID string, offset, maxBytes int) (unitermResultOut, bool) {
@@ -603,3 +633,10 @@ func truncateBytes(b []byte, max int) []byte {
 	}
 	return append(trunc, []byte(marker)...)
 }
+
+const (
+	// maxFinishedBackgroundEntries bounds the completed-result cache.
+	maxFinishedBackgroundEntries = 64
+	// maxFinishedBackgroundBytes bounds one cached stdout/stderr blob.
+	maxFinishedBackgroundBytes = 1 << 20
+)

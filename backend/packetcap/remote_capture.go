@@ -162,7 +162,10 @@ func streamPcap(ctx context.Context, r io.Reader, onPacket func(*Packet)) error 
 		sec := bo.Uint32(ph[0:4])
 		usec := bo.Uint32(ph[4:8])
 		incl := bo.Uint32(ph[8:12])
-		if incl == 0 || (snaplen != 0 && incl > snaplen*2) {
+		// incl is chosen by the remote stream. Even with a sane snaplen the
+		// field is a 32-bit value, so cap it absolutely as well: a single record
+		// header must not allocate up to 4 GiB (F-e760864795).
+		if incl == 0 || (snaplen != 0 && incl > snaplen*2) || incl > maxRemotePCAPRecordBytes {
 			// Sanity guard against corrupt lengths; skip malformed records.
 			continue
 		}
@@ -246,3 +249,7 @@ func ListRemoteInterfaces(r *ResolvedSSH) ([]Interface, error) {
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
+
+// maxRemotePCAPRecordBytes caps one record the remote capture stream declares.
+// 256 KiB is far above any Ethernet frame or jumbo frame.
+const maxRemotePCAPRecordBytes = 256 << 10
