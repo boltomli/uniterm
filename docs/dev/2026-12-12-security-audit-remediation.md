@@ -4718,7 +4718,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | X-2475a87f4a | 中 | `app_service_options_server.go:38` | Server-build worker binds every policy-allowed App method with no caller authentication; only the gateway authenticates | 未开始 | | |
 | X-f739ddf6b6 | 中 | `app_tools.go:446` | Local-service bindings serve a renderer-chosen rootDir with no server-mode tenant confinement | 未开始 | | |
 | F-cbc603d84a | 中 | `app.go:1401` | redactConnections leaves TOTP seeds and post-login scripts in every connection listing sent to the renderer | 已修复 | 9d8af427 | 脱敏TOTP/登录脚本+按需解析 |
-| X-e5a605efa7 | 中 | `app.go:1432` | Save round-trip restores a stored key passphrase into the password slot after an auth-type switch, and password auth then transmits it to the server | 未开始 | | |
+| X-e5a605efa7 | 中 | `app.go:1432` | Save round-trip restores a stored key passphrase into the password slot after an auth-type switch, and password auth then transmits it to the server | 已修复 | 9b681dc8 | 回填按认证类型隔离 |
 | X-1b5fc9825a | 中 | `app.go:1991` | Android frame bridge calls LoadTunnels, which returns the plaintext upstream-proxy and SOCKS passwords of every saved tunnel | 已修复 | 9d8af427 | 隧道凭据脱敏+恢复 |
 | X-0eb4518add | 中 | `app.go:2884` | Renderer-chosen settings directory is re-granted to every file binding on the next LoadSettings | 已修复 | f6b8c43b | 同上 |
 | X-12c4c50c90 | 中 | `app.go:2884` | SaveSettings then LoadSettings turns a renderer-chosen directory (a filesystem root included) into a grant for every raw file binding | 已修复 | f6b8c43b | 变更目录需dialog授权，否则不生效 |
