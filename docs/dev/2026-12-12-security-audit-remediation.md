@@ -4722,7 +4722,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | X-1b5fc9825a | 中 | `app.go:1991` | Android frame bridge calls LoadTunnels, which returns the plaintext upstream-proxy and SOCKS passwords of every saved tunnel | 已修复 | 9d8af427 | 隧道凭据脱敏+恢复 |
 | X-0eb4518add | 中 | `app.go:2884` | Renderer-chosen settings directory is re-granted to every file binding on the next LoadSettings | 已修复 | f6b8c43b | 同上 |
 | X-12c4c50c90 | 中 | `app.go:2884` | SaveSettings then LoadSettings turns a renderer-chosen directory (a filesystem root included) into a grant for every raw file binding | 已修复 | f6b8c43b | 变更目录需dialog授权，否则不生效 |
-| X-c634703768 | 中 | `backend/ai/mcp/tools_job.go:486` | uniterm_send_key hardcodes RiskWrite for the typed text, so a destructive command typed into a live shell skips the dialog under confirm_dangerous | 未开始 | | |
+| X-c634703768 | 中 | `backend/ai/mcp/tools_job.go:486` | uniterm_send_key hardcodes RiskWrite for the typed text, so a destructive command typed into a live shell skips the dialog under confirm_dangerous | 已修复 | 94609ffe | 按输入文本分级风险 |
 | F-193e27bdb8 | 中 | `backend/ai/mcp/tools_job.go:540` | Cached background results are never reaped, so an agent token grows backend memory without bound | 未开始 | | |
 | F-daed4d7e51 | 中 | `backend/database/provider_gbase8s.go:687` | gbase8s provider runs every DDL statement and the table export with no deadline | 未开始 | | |
 | F-5f7ff1ef97 | 中 | `backend/database/provider_sqlserver.go:50` | SQL Server DSN turns transport encryption off by default | 未开始 | | |
@@ -4819,7 +4819,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | X-ebe2f1e523 | 中 | `frontend/src/services/zmodemService.ts:521` | Remote ZMODEM offer is written into the configured download directory with no operator approval | 未开始 | | |
 | F-615452d31a | 中 | `server_web_extension.go:255` | /api/web routes are unauthenticated when UNITERM_WORKER_TOKEN is unset | 未开始 | | |
 | X-5c68d71f55 | 低 | `.github/workflows/security.yml:50` | Shipped Android libraries are outside every standing dependency scan and outside dependabot | 未开始 | | |
-| X-19adcb8c7d | 低 | `app_mcp.go:199` | MCP token scope is never written, so every token minted by the app carries full exec and files capability | 未开始 | | |
+| X-19adcb8c7d | 低 | `app_mcp.go:199` | MCP token scope is never written, so every token minted by the app carries full exec and files capability | 已修复 | 94609ffe | 建token即写scope(默认readonly) |
 | X-cf669ff108 | 低 | `app_remote_desktop.go:151` | RDP clipboard file push has no aggregate size cap, so a hostile session fills the local disk | 未开始 | | |
 | X-bc81d00b30 | 低 | `app_terminal.go:1628` | Session-log directory is created world-traversable and never tightened, so log file names leak connection and host names to other local users | 未开始 | | |
 | X-42fa1440c1 | 低 | `app.go:4531` | TestConnection reads a renderer-named kubeconfig from an ungranted local path, unlike K8sListContexts/K8sConnect | 未开始 | | |
