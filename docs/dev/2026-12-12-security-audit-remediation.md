@@ -4711,7 +4711,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-5c96265669 | 高 | `frontend/src/components/RDPTabContent.vue:769` | Silent automatic downgrade to unencrypted Standard RDP Security after a server-controlled negotiation failure | 已修复 | 6bbe9db0 | 取消自动降级到Standard RDP Security |
 | X-bbe895fbef | 高 | `frontend/src/services/agent.ts:329` | Process substitution in a read-graded command is never classified, so the embedded command runs with no approval dialog | 已修复 | 4c27f45f | 前端同名修复 |
 | F-d5876fc4b9 | 高 | `frontend/src/services/agent.ts:493` | Risk classifier grades an assignment-headed command substitution as read, so a destructive command skips the approval dialog | 已修复 | 4c27f45f | 前端同名修复 |
-| X-e43059a017 | 高 | `server_web_extension.go:255` | Per-worker token guards only /api/web, so one tenant can drive another tenant's loopback Wails binding server | 未开始 | | |
+| X-e43059a017 | 高 | `server_web_extension.go:255` | Per-worker token guards only /api/web, so one tenant can drive another tenant's loopback Wails binding server | 进行中 | efe90777 | 资产/绑定链已加token；/health /wails/events /wails/stream/ws 在Wails自身mux，需fork钩子 |
 | F-bedcaeaed2 | 中 | `app_ai.go:970` | Streamed model output is accumulated with no total size bound in the three SSE parsers | 未开始 | | |
 | X-972c19f081 | 中 | `app_ai.go:3148` | ListMCPClients returns decrypted MCP server headers and env values (bearer tokens, API keys) to the renderer | 已修复 | 9d8af427 | MCP headers/env脱敏+恢复 |
 | X-cabd6fe302 | 中 | `app_remote_desktop.go:146` | RDP clipboard file transfer accepts remote-declared sizes with no aggregate byte budget or disk check | 未开始 | | |
