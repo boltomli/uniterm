@@ -2926,6 +2926,31 @@ func (a *App) SaveSettings(settings store.AppSettings) error {
 	// back in so a settings save can never wipe or persist a masked key.
 	if current, err := a.settingsStore.Load(); err == nil {
 		settings.AI.Models = preserveAIModelKeys(settings.AI.Models, current.AI.Models)
+		// X-12c4c50c90 / X-0eb4518add: the trusted directory settings
+		// (zmodem download dir, session log dir) are granted as file-binding
+		// roots by LoadSettings. A raw webview binding must not be able to
+		// change them to a directory the operator never picked — otherwise
+		// SaveSettings then LoadSettings turns an arbitrary path (a
+		// filesystem root included) into a grant for every raw file binding.
+		// A change therefore only sticks when the directory dialog already
+		// granted it (OpenDirectoryDialog → fileGrants.addDir); otherwise the
+		// stored value is kept, so the rest of the save still applies.
+		for _, check := range []struct {
+			what        string
+			stored      *string
+			incomingDir *string
+		}{
+			{"zmodem download directory", &current.Terminal.ZmodemDownloadDir, &settings.Terminal.ZmodemDownloadDir},
+			{"session log directory", &current.Terminal.SessionLogDir, &settings.Terminal.SessionLogDir},
+		} {
+			if strings.TrimSpace(*check.incomingDir) == "" || sameCleanPath(*check.stored, *check.incomingDir) {
+				continue
+			}
+			if err := requireDirGrant(*check.incomingDir); err != nil {
+				log.Writef("[settings] ignoring a %s the operator never selected: %q", check.what, *check.incomingDir)
+				*check.incomingDir = *check.stored
+			}
+		}
 	}
 	// Deliberately no fileGrants.addDir here: SaveSettings is a raw webview
 	// binding, so its argument is untrusted — granting it would hand a

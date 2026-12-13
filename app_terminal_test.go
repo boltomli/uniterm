@@ -244,9 +244,11 @@ func TestRawFileBindingsRequireGrant(t *testing.T) {
 
 // TestSaveSettingsDoesNotGrantWebviewDir pins the SaveSettings grant bypass:
 // the zmodem download directory arrives through a raw webview binding, so
-// saving settings must not add it to the grant set — otherwise a compromised
-// webview obtains any directory in one call. Only the dialog picker and
-// LoadSettings (value read back from disk) grant it.
+// saving settings must not make it a grant root. A *changed* directory is
+// refused outright unless the operator picked it through the directory dialog
+// (which grants it), so SaveSettings followed by LoadSettings can no longer
+// turn a renderer-chosen path — a filesystem root included — into a grant for
+// every raw file binding (X-12c4c50c90 / X-0eb4518add).
 func TestSaveSettingsDoesNotGrantWebviewDir(t *testing.T) {
 	ss, err := store.NewSettingsStore(t.TempDir())
 	if err != nil {
@@ -260,10 +262,39 @@ func TestSaveSettingsDoesNotGrantWebviewDir(t *testing.T) {
 	if err := app.SaveSettings(settings); err != nil {
 		t.Fatalf("SaveSettings: %v", err)
 	}
+	// The change is dropped (fail closed) instead of granting the directory…
 	if err := requireFileGrant(filepath.Join(dir, "file")); err == nil {
 		t.Fatal("SaveSettings granted a webview-supplied directory")
 	}
+	stored, err := app.settingsStore.Load()
+	if err != nil {
+		t.Fatalf("load settings: %v", err)
+	}
+	if stored.Terminal.ZmodemDownloadDir != "" {
+		t.Fatalf("an ungranted directory was persisted: %q", stored.Terminal.ZmodemDownloadDir)
+	}
 
+	// … and a filesystem root is refused the same way.
+	rootSettings := store.AppSettings{}
+	rootSettings.Terminal.ZmodemDownloadDir = string(filepath.Separator)
+	if err := app.SaveSettings(rootSettings); err != nil {
+		t.Fatalf("SaveSettings(root): %v", err)
+	}
+	if err := requireDirGrant(string(filepath.Separator)); err == nil {
+		t.Fatal("a filesystem root became a grant root")
+	}
+
+	// The dialog picker grants the directory first; the save then persists it
+	// and the next LoadSettings re-grants the stored value.
+	fileGrants.addDir(dir)
+	t.Cleanup(func() {
+		fileGrants.mu.Lock()
+		delete(fileGrants.dirs, filepath.Clean(dir))
+		fileGrants.mu.Unlock()
+	})
+	if err := app.SaveSettings(settings); err != nil {
+		t.Fatalf("SaveSettings after a dialog pick: %v", err)
+	}
 	if _, err := app.LoadSettings(); err != nil {
 		t.Fatalf("LoadSettings: %v", err)
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 )
@@ -180,4 +181,20 @@ func rejectDotDotPath(path string) error {
 		}
 	}
 	return nil
+}
+
+// sameCleanPath compares two paths after cleaning, case-insensitively on the
+// platforms whose filesystems are case-insensitive. Used to tell "the value the
+// operator already picked is unchanged" apart from "the caller is trying to
+// repoint a trusted directory" (X-12c4c50c90).
+func sameCleanPath(a, b string) bool {
+	ca, cb := filepath.Clean(strings.TrimSpace(a)), filepath.Clean(strings.TrimSpace(b))
+	if ca == cb {
+		return true
+	}
+	switch runtime.GOOS {
+	case "windows", "darwin":
+		return strings.EqualFold(ca, cb)
+	}
+	return false
 }
