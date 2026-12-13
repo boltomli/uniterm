@@ -4707,7 +4707,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-d59378343d | 高 | `build/android/app/src/main/java/com/wails/app/MainActivity.java:301` | JavaScript native bridge is attached to the WebView for every frame, so a cross-origin frame in the webview gets the whole Go binding surface | 未开始 | | |
 | X-0484996c73 | 高 | `cmd/uniterm-gateway/main.go:580` | All tenant workers share the container loopback and only /api/web carries a token, so a tenant-controlled outbound request reaches another tenant's unauthentica | 未开始 | | |
 | X-f0985f8e82 | 高 | `cmd/uniterm-gateway/main.go:712` | Gateway accepts any listener on the port it reserved as the tenant's worker | 未开始 | | |
-| X-d5c86588e8 | 高 | `cmd/uniterm-gateway/main.go:1420` | A deleted tenant's session token authenticates as the account that is later created with the same username | 未开始 | | |
+| X-d5c86588e8 | 高 | `cmd/uniterm-gateway/main.go:1420` | A deleted tenant's session token authenticates as the account that is later created with the same username | 已修复 | 9d1037e4 | 建号即打失效戳 |
 | F-5c96265669 | 高 | `frontend/src/components/RDPTabContent.vue:769` | Silent automatic downgrade to unencrypted Standard RDP Security after a server-controlled negotiation failure | 已修复 | 6bbe9db0 | 取消自动降级到Standard RDP Security |
 | X-bbe895fbef | 高 | `frontend/src/services/agent.ts:329` | Process substitution in a read-graded command is never classified, so the embedded command runs with no approval dialog | 已修复 | 4c27f45f | 前端同名修复 |
 | F-d5876fc4b9 | 高 | `frontend/src/services/agent.ts:493` | Risk classifier grades an assignment-headed command substitution as read, so a destructive command skips the approval dialog | 已修复 | 4c27f45f | 前端同名修复 |
@@ -4789,12 +4789,12 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | X-ff7b574e43 | 中 | `cmd/uniterm-gateway/main.go:251` | Gateway state-changing /api/auth routes have no Origin/Referer check; the map's csrf_origin line is the SameSite=Lax attribute | 未开始 | | |
 | F-2cc46fe0a5 | 中 | `cmd/uniterm-gateway/main.go:1123` | Per-account login lockout is wiped by username-spray, so password guessing is unbounded | 未开始 | | |
 | F-dd2aab87d8 | 中 | `cmd/uniterm-gateway/main.go:1145` | Gateway auth routes accept any Origin, so a cross-site form can sign a victim into the attacker's account | 未开始 | | |
-| X-396a1e8b9b | 中 | `cmd/uniterm-gateway/main.go:1226` | Logout never revokes the session token, and the same token is also accepted as a Bearer credential | 未开始 | | |
-| X-e18a298a09 | 中 | `cmd/uniterm-gateway/main.go:1226` | Logout only clears the browser cookie; the session token, its worker and its per-worker token stay valid until the 24 h expiry | 未开始 | | |
+| X-396a1e8b9b | 中 | `cmd/uniterm-gateway/main.go:1226` | Logout never revokes the session token, and the same token is also accepted as a Bearer credential | 已修复 | 9d1037e4 | 登出撤销sid+Bearer同样生效 |
+| X-e18a298a09 | 中 | `cmd/uniterm-gateway/main.go:1226` | Logout only clears the browser cookie; the session token, its worker and its per-worker token stay valid until the 24 h expiry | 已修复 | 9d1037e4 | 同上 |
 | F-c949d245b3 | 中 | `cmd/uniterm-gateway/main.go:1288` | Password change holds the global users mutex across bcrypt and a 60 s worker call, stalling every tenant's authentication | 未开始 | | |
 | X-bf4250b700 | 中 | `cmd/uniterm-gateway/main.go:1291` | The change-password route verifies the account password with no attempt counter, so a stolen session can be escalated to the vault master password by unlimited | 未开始 | | |
-| X-83de02c548 | 中 | `cmd/uniterm-gateway/main.go:1386` | Deleted account's session token is accepted again once an admin re-creates the same username, minting a worker and its per-worker tokens for a removed principal | 未开始 | | |
-| X-ad580d3cfb | 中 | `cmd/uniterm-gateway/main.go:1417` | Cached login password of a deleted tenant is never cleared, so a re-created account's worker unlocks the deleted tenant's credential vault | 未开始 | | |
+| X-83de02c548 | 中 | `cmd/uniterm-gateway/main.go:1386` | Deleted account's session token is accepted again once an admin re-creates the same username, minting a worker and its per-worker tokens for a removed principal | 已修复 | 9d1037e4 | 同上 |
+| X-ad580d3cfb | 中 | `cmd/uniterm-gateway/main.go:1417` | Cached login password of a deleted tenant is never cleared, so a re-created account's worker unlocks the deleted tenant's credential vault | 已修复 | 9d1037e4 | 删号清缓存密码 |
 | F-8d23f810e1 | 中 | `deeplink.go:105` | uniterm://open deep link starts a saved connection with no operator confirmation | 未开始 | | |
 | F-62299e48e8 | 中 | `frontend/src/App.vue:1141` | `uniterm://open` deep link dials a saved connection (and its automation) with no operator confirmation | 未开始 | | |
 | F-979ac79a5f | 中 | `frontend/src/components/BaseTerminal.vue:771` | OS file-drop path is written into the local shell stream unquoted and without the multi-line paste confirmation | 未开始 | | |
