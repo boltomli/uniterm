@@ -67,7 +67,7 @@ func (m *Manager) StartTelnetServer(cfg TelnetConfig) (string, error) {
 				continue
 			}
 			peer := peerHost(conn.RemoteAddr())
-			if guard.blocked(peer) {
+			if guard.Blocked(peer) {
 				m.log(ServiceTelnet, id, fmt.Sprintf("refused %s: too many failed logins", peer))
 				_ = conn.Close()
 				continue
@@ -156,13 +156,13 @@ func (m *Manager) handleTelnetConn(ctx context.Context, id string, conn net.Conn
 			// password prefix through response timing.
 			if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(line)), []byte(cfg.Password)) == 1 {
 				authenticated = true
-				guard.succeed(peer)
+				guard.Succeed(peer)
 				break
 			}
 			// The durable bound is the per-peer guard: the loop counter lives
 			// in this connection and resets when the peer reconnects
 			// (X-eeddbcf25c).
-			guard.fail(peer)
+			guard.Fail(peer)
 			fmt.Fprint(conn, "\r\nAccess denied.\r\n")
 			m.log(ServiceTelnet, id, fmt.Sprintf("auth denied for %s (attempt %d)", addr, attempt))
 			if attempt < telnetMaxPasswordAttempts {

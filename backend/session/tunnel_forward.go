@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ys-ll/uniterm/backend/utils"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/net/proxy"
 )
@@ -293,11 +295,26 @@ func (ts *TunnelService) startListener(t Tunnel, exit *ssh.Client) (net.Listener
 		go acceptLoop(ln, func(c net.Conn) {
 			// Bounded, optionally authenticated negotiation (see
 			// socks5Negotiate / validateSOCKSExposure).
-			target, err := socks5Negotiate(c, t.SOCKSUser, t.SOCKSPass)
-			if err != nil {
+			// The username/password gate is the only credential on an exposed
+			// dynamic tunnel, so failed attempts are counted per peer across
+			// connections (F-b13ea548b8).
+			peer := utils.PeerHost(c.RemoteAddr())
+			guard := socksAuthGuard()
+			if guard.Blocked(peer) {
 				c.Close()
 				return
 			}
+			target, err := socks5Negotiate(c, t.SOCKSUser, t.SOCKSPass)
+			if err != nil {
+				if errors.Is(err, errSocksAuthFailed) {
+					guard.Fail(peer)
+				} else {
+					guard.Succeed(peer)
+				}
+				c.Close()
+				return
+			}
+			guard.Succeed(peer)
 			remote, err := exit.Dial("tcp", target)
 			if err != nil {
 				socks5Reply(c, socks5HostUnreachable)
@@ -599,13 +616,31 @@ func dialHTTPConnectContext(ctx context.Context, proxyAddr string, up *SocksProx
 
 // --- accept / copy helpers ---
 
+// maxTunnelPairs bounds concurrent forwarded connections per listener. Every
+// accepted pair costs two copy goroutines and an SSH channel on the exit host,
+// and the listeners are reachable from the LAN when the bind host is not
+// loopback, so an unbounded accept loop is a memory and channel-exhaustion
+// primitive (F-3fc1bf9c06).
+const maxTunnelPairs = 128
+
 func acceptLoop(ln net.Listener, handle func(net.Conn)) {
+	sem := make(chan struct{}, maxTunnelPairs)
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		go handle(conn)
+		select {
+		case sem <- struct{}{}:
+		default:
+			// At the limit: refuse this peer instead of queueing it.
+			_ = conn.Close()
+			continue
+		}
+		go func(c net.Conn) {
+			defer func() { <-sem }()
+			handle(c)
+		}(conn)
 	}
 }
 
@@ -835,7 +870,7 @@ func socks5Authenticate(conn net.Conn, user, pass string) error {
 	if ok != 1 {
 		// Status 1 = failure; the client is expected to close.
 		_, _ = conn.Write([]byte{0x01, 0x01})
-		return fmt.Errorf("socks: authentication failed")
+		return errSocksAuthFailed
 	}
 	_, err := conn.Write([]byte{0x01, 0x00})
 	return err
@@ -888,4 +923,30 @@ func validateSOCKSExposure(t Tunnel) error {
 func socks5Reply(conn net.Conn, status byte) error {
 	_, err := conn.Write([]byte{0x05, status, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 	return err
+}
+
+// errSocksAuthFailed marks a rejected SOCKS5 username/password attempt, so the
+// listener can count it against the peer (F-b13ea548b8).
+var errSocksAuthFailed = errors.New("socks: authentication failed")
+
+// socksAuthGuard bounds failed SOCKS5 credentials per peer address: the
+// handshake has a per-connection deadline only and the listener accepts
+// connections without limit, so without this a LAN peer guesses the credential
+// in parallel.
+var (
+	socksAuthGuardOnce sync.Once
+	socksAuthGuardVal  *utils.PeerAuthGuard
+)
+
+const (
+	socksAuthFailureMax    = 5
+	socksAuthFailureWindow = 10 * time.Minute
+	socksAuthFailureHold   = 15 * time.Minute
+)
+
+func socksAuthGuard() *utils.PeerAuthGuard {
+	socksAuthGuardOnce.Do(func() {
+		socksAuthGuardVal = utils.NewPeerAuthGuard(socksAuthFailureMax, socksAuthFailureWindow, socksAuthFailureHold)
+	})
+	return socksAuthGuardVal
 }

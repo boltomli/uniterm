@@ -13,32 +13,32 @@ import (
 func TestPeerAuthGuardBlocksAcrossConnections(t *testing.T) {
 	g := newPeerAuthGuard(3, time.Minute, 10*time.Minute)
 	now := time.Now()
-	g.now = func() time.Time { return now }
+	g.Now = func() time.Time { return now }
 
 	const peer = "192.0.2.10"
 	for i := 0; i < 3; i++ {
-		if g.blocked(peer) {
+		if g.Blocked(peer) {
 			t.Fatalf("peer blocked after %d failures, want 3", i)
 		}
-		g.fail(peer)
+		g.Fail(peer)
 	}
-	if !g.blocked(peer) {
+	if !g.Blocked(peer) {
 		t.Fatal("peer not blocked after reaching the failure threshold")
 	}
 	// Another peer is unaffected.
-	if g.blocked("192.0.2.11") {
+	if g.Blocked("192.0.2.11") {
 		t.Fatal("a different peer inherited the block")
 	}
 	// A successful login clears the state of that peer.
-	g.succeed("192.0.2.11")
-	g.succeed(peer)
-	if g.blocked(peer) {
+	g.Succeed("192.0.2.11")
+	g.Succeed(peer)
+	if g.Blocked(peer) {
 		t.Fatal("successful authentication did not clear the block")
 	}
 
 	// The block expires after the cooldown.
 	now = now.Add(11 * time.Minute)
-	if g.blocked(peer) {
+	if g.Blocked(peer) {
 		t.Fatal("block did not expire after the cooldown")
 	}
 }
@@ -47,12 +47,12 @@ func TestPeerAuthGuardBlocksAcrossConnections(t *testing.T) {
 func TestPeerAuthGuardWindowSlides(t *testing.T) {
 	g := newPeerAuthGuard(2, time.Minute, time.Minute)
 	now := time.Now()
-	g.now = func() time.Time { return now }
+	g.Now = func() time.Time { return now }
 	const peer = "192.0.2.20"
-	g.fail(peer)
+	g.Fail(peer)
 	now = now.Add(2 * time.Minute) // window passed
-	g.fail(peer)
-	if g.blocked(peer) {
+	g.Fail(peer)
+	if g.Blocked(peer) {
 		t.Fatal("a stale failure counted toward the threshold")
 	}
 }

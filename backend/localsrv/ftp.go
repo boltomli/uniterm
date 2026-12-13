@@ -207,14 +207,14 @@ func (m *Manager) handleFTPConn(ctx context.Context, id string, conn net.Conn, r
 			} else if ftpSecretEqual(sess.username, cfg.Username) && ftpSecretEqual(arg, cfg.Password) {
 				sess.authed = true
 				sess.failedAuth = 0
-				m.ftpAuthGuard().succeed(peerIP)
+				m.ftpAuthGuard().Succeed(peerIP)
 				writeFTP("230 Login successful")
 			} else {
 				sess.failedAuth++
 				// The durable bound is the per-peer guard: the per-connection
 				// counter resets every time the peer reconnects
 				// (X-90e38d8084).
-				m.ftpAuthGuard().fail(peerIP)
+				m.ftpAuthGuard().Fail(peerIP)
 				if sess.failedAuth >= ftpMaxLoginAttempts {
 					writeFTP("421 Too many failed login attempts")
 					m.log(ServiceFTP, id, fmt.Sprintf("too many failed logins from %s, closing", remote))
