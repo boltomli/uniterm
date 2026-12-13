@@ -4772,9 +4772,9 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | X-f7e3aaf050 | 中 | `backend/session/spice_session.go:45` | SPICE session sends the stored password over a channel with no authentication or TLS requirement | 未开始 | | |
 | X-2aafffa301 | 中 | `backend/session/tunnel_forward.go:265` | Local SSH tunnel binds a non-loopback ListenHost with no exposure check, publishing the forwarded target to the LAN | 未开始 | | |
 | F-de364745e1 | 中 | `backend/session/webdav_session.go:367` | WebDAV GetContent buffers the whole remote response with no size cap | 已修复 | d1e43d26 | 改ReadStream+限流 |
-| X-7271fc1f88 | 中 | `backend/store/connection_store.go:266` | ResetCredentials leaves the plaintext login passwords in the connection store's password cache, so a wiped credential still authenticates | 未开始 | | |
-| F-465d591734 | 中 | `backend/store/identity_store.go:78` | IdentityStore.Load never re-encrypts legacy plaintext identity secrets, unlike every sibling secret store | 未开始 | | |
-| X-dc8d6e9216 | 中 | `backend/store/proxy_store.go:78` | ProxyStore.Load discards the DecryptResult, so legacy plaintext proxy passwords are never re-encrypted | 未开始 | | |
+| X-7271fc1f88 | 中 | `backend/store/connection_store.go:266` | ResetCredentials leaves the plaintext login passwords in the connection store's password cache, so a wiped credential still authenticates | 已修复 | 9158d7f2 | 重置清缓存+锁定时不回缓存 |
+| F-465d591734 | 中 | `backend/store/identity_store.go:78` | IdentityStore.Load never re-encrypts legacy plaintext identity secrets, unlike every sibling secret store | 已修复 | 9158d7f2 | Load时惰性重加密 |
+| X-dc8d6e9216 | 中 | `backend/store/proxy_store.go:78` | ProxyStore.Load discards the DecryptResult, so legacy plaintext proxy passwords are never re-encrypted | 已修复 | 9158d7f2 | Load时惰性重加密 |
 | F-3b54209ad7 | 中 | `backend/sync/crypto.go:191` | Hostile sync remote controls the format-version stamp that gates the legacy nil-AAD ciphertext fallback | 未开始 | | |
 | F-3b38f0ad19 | 中 | `backend/sync/git.go:339` | No size bound on objects accepted from the sync git remote; blobs are inflated fully into memory before any password check | 未开始 | | |
 | X-629d681344 | 中 | `backend/sync/snapshot_sync.go:98` | Snapshot sync silently adopts a replayed older remote snapshot, resurrecting deleted or rotated config | 未开始 | | |
