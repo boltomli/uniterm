@@ -4737,13 +4737,13 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-c39e4fe8c5 | 中 | `backend/importer/xshell.go:41` | parseXshell decompresses every ZIP entry without a size or count limit | 未开始 | | |
 | X-fdde44177a | 中 | `backend/k8s/exec.go:41` | The Kubernetes exec WebSocket has no read limit, so one frame from the cluster API is buffered whole | 未开始 | | |
 | F-da7ba6986d | 中 | `backend/k8s/exec.go:159` | Pod exec stdout is accumulated without a byte cap and the completion marker is re-scanned over the whole buffer on every frame | 未开始 | | |
-| F-403899c087 | 中 | `backend/localsrv/ftp.go:153` | FTP control connection reads an unbounded command line and spawns an unbounded number of connection goroutines | 未开始 | | |
-| X-90e38d8084 | 中 | `backend/localsrv/ftp.go:213` | FTP bounds failed passwords per control connection only, so a LAN peer can guess the shared credential without limit | 未开始 | | |
-| F-8b5516ec09 | 中 | `backend/localsrv/ftp.go:486` | FTP extended passive data listener binds every interface and accepts any peer | 未开始 | | |
-| X-61bd2c6f6b | 中 | `backend/localsrv/s3auth.go:106` | S3 SigV4 verification never hashes the received body, so one captured signature authorises a different body | 未开始 | | |
-| X-eeddbcf25c | 中 | `backend/localsrv/telnet.go:124` | Telnet password gate counts failures per connection only, so a LAN peer can guess the shell password without limit | 未开始 | | |
-| F-7a563b2805 | 中 | `backend/localsrv/telnet.go:356` | Telnet password prompt reads with no deadline, no length cap and no server-shutdown check | 未开始 | | |
-| F-a6c6784bf0 | 中 | `backend/localsrv/tftp.go:110` | TFTP starts one goroutine, one UDP socket and one file per request with no concurrency limit | 未开始 | | |
+| F-403899c087 | 中 | `backend/localsrv/ftp.go:153` | FTP control connection reads an unbounded command line and spawns an unbounded number of connection goroutines | 已修复 | 980b265c | 控制行上限+连接数上限 |
+| X-90e38d8084 | 中 | `backend/localsrv/ftp.go:213` | FTP bounds failed passwords per control connection only, so a LAN peer can guess the shared credential without limit | 已修复 | 980b265c | 跨连接per-peer失败计数 |
+| F-8b5516ec09 | 中 | `backend/localsrv/ftp.go:486` | FTP extended passive data listener binds every interface and accepts any peer | 已修复 | 980b265c | 数据连接必须来自控制连接对端 |
+| X-61bd2c6f6b | 中 | `backend/localsrv/s3auth.go:106` | S3 SigV4 verification never hashes the received body, so one captured signature authorises a different body | 已修复 | 980b265c | 校验请求体SHA256 |
+| X-eeddbcf25c | 中 | `backend/localsrv/telnet.go:124` | Telnet password gate counts failures per connection only, so a LAN peer can guess the shell password without limit | 已修复 | 980b265c | 跨连接per-peer失败计数 |
+| F-7a563b2805 | 中 | `backend/localsrv/telnet.go:356` | Telnet password prompt reads with no deadline, no length cap and no server-shutdown check | 已修复 | 980b265c | 行上限+密码读超时 |
+| F-a6c6784bf0 | 中 | `backend/localsrv/tftp.go:110` | TFTP starts one goroutine, one UDP socket and one file per request with no concurrency limit | 已修复 | 980b265c | 并发传输上限32 |
 | X-fbedf58863 | 中 | `backend/packetcap/capture_unix.go:21` | The in-process packet capture path decodes frames with no panic recovery, so one malformed frame kills the backend | 已修复 | 011ec958 | safeParseFrame兜底recover |
 | F-d19df25af6 | 中 | `backend/packetcap/decode.go:495` | DHCP decode slices a fixed field out of a shorter payload, panicking the backend on one crafted UDP packet | 已修复 | 011ec958 | 各字段按实际长度守卫 |
 | F-051225eff2 | 中 | `backend/packetcap/parse.go:126` | IPv4 total-length field smaller than the IHL makes ParseFrame slice out of range and kills the backend process | 已修复 | 011ec958 | total<IHL返回nil |
