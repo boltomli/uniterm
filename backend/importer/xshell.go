@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"path"
 	"strconv"
@@ -27,7 +28,17 @@ func parseXshell(data []byte) (*ImportResult, error) {
 	}
 	res := &ImportResult{}
 	pathMap := map[string]string{}
+	// A crafted export can declare thousands of entries and a decompressed
+	// size far beyond the file: bound both before decompressing anything
+	// (F-c39e4fe8c5).
+	if len(zr.File) > maxXshellZipEntries {
+		return nil, fmt.Errorf("xshell archive has too many entries (%d)", len(zr.File))
+	}
 	for _, f := range zr.File {
+		if f.UncompressedSize64 > maxXshellEntryBytes {
+			res.Warnings = append(res.Warnings, "skipped oversized archive entry: "+f.Name)
+			continue
+		}
 		// Chinese-locale Xshell writes ZIP entry names as GBK (the UTF-8 flag is
 		// unset), so recover the raw bytes and decode them rather than trusting f.Name.
 		name := decodeBytes([]byte(f.Name))
@@ -38,7 +49,7 @@ func parseXshell(data []byte) (*ImportResult, error) {
 		if err != nil {
 			continue
 		}
-		raw, err := io.ReadAll(rc)
+		raw, err := io.ReadAll(io.LimitReader(rc, maxXshellEntryBytes))
 		rc.Close()
 		if err != nil {
 			continue
@@ -177,3 +188,11 @@ func iniVal(text, section, key string) string {
 	}
 	return ""
 }
+
+const (
+	// maxXshellZipEntries bounds the entry count of an imported .zip.
+	maxXshellZipEntries = 5000
+	// maxXshellEntryBytes bounds one entry's decompressed size (a .xsh session
+	// file is a few KiB).
+	maxXshellEntryBytes = 4 << 20
+)

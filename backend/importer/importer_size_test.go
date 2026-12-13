@@ -1,6 +1,9 @@
 package importer
 
 import (
+	"archive/zip"
+	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,5 +48,46 @@ func TestParseReadsNormalFile(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "Host example") {
 		t.Fatalf("content = %q", data)
+	}
+}
+
+// Regression (2026-12-12 audit F-c39e4fe8c5): a zip bomb / entry flood must be
+// refused before anything is decompressed.
+func TestParseXshellRejectsEntryFlood(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for i := 0; i <= maxXshellZipEntries; i++ {
+		w, err := zw.Create(fmt.Sprintf("Xshell/Sessions/s%d.xsh", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte("[CONNECTION]\nHost=10.0.0.1\n"))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseXshell(buf.Bytes()); err == nil {
+		t.Fatal("an archive with an excessive entry count was parsed")
+	}
+
+	// An oversized entry is skipped (with a warning), not decompressed whole.
+	buf.Reset()
+	zw = zip.NewWriter(&buf)
+	w, err := zw.Create("Xshell/Sessions/big.xsh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.Write(bytes.Repeat([]byte("A"), maxXshellEntryBytes+1024))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	res, err := parseXshell(buf.Bytes())
+	if err != nil {
+		t.Fatalf("parseXshell(oversized entry): %v", err)
+	}
+	for _, c := range res.Connections {
+		if strings.Contains(c.Name, "big") {
+			t.Fatalf("an oversized entry produced a connection: %+v", c)
+		}
 	}
 }
