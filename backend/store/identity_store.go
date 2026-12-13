@@ -75,7 +75,7 @@ func (s *IdentityStore) save(data session.IdentityStoreData, force bool) error {
 // quarantine+error on corrupt JSON, decrypting the manifest secret fields
 // (filestore.go envelope).
 func (s *IdentityStore) Load() (session.IdentityStoreData, error) {
-	out, _, hash, existed, err := loadEncryptedFile[session.IdentityStoreData](identityStoreFileName, s.filePath(), s.passwordStore)
+	out, res, hash, existed, err := loadEncryptedFile[session.IdentityStoreData](identityStoreFileName, s.filePath(), s.passwordStore)
 	if !existed {
 		return session.IdentityStoreData{Identities: []session.Identity{}}, nil
 	}
@@ -86,6 +86,17 @@ func (s *IdentityStore) Load() (session.IdentityStoreData, error) {
 		out.Identities = []session.Identity{}
 	}
 	s.lastSavedHash = hash
+	if res.Plaintext > 0 && s.passwordStore != nil {
+		// Lazy re-encrypt of legacy plaintext, exactly like the sibling stores
+		// (connection_store.go, tunnel_store.go): forceWrite bypasses the
+		// hash-skip, and a clone keeps the caller's plaintext intact because
+		// the envelope encrypts in place. Best-effort (F-465d591734).
+		if clone, cErr := cloneJSON(out); cErr == nil {
+			if h, werr := saveEncryptedFile(identityStoreFileName, s.filePath(), &clone, s.passwordStore, forceWrite); werr == nil {
+				s.lastSavedHash = h
+			}
+		}
+	}
 	return out, nil
 }
 

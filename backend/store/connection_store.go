@@ -40,6 +40,18 @@ func NewConnectionStore(configDir string) (*ConnectionStore, error) {
 // are written encrypted and decrypted on load.
 func (s *ConnectionStore) SetPasswordStore(ps PasswordStore) {
 	s.passwordStore = ps
+	// A new vault invalidates any plaintext copy cached under the previous one.
+	s.ClearPasswordCache()
+}
+
+// ClearPasswordCache drops the plaintext password cache. Callers that wipe
+// credentials (ResetCredentials, a rekey, a store re-wire) must call it: a
+// cached value outliving the store it came from keeps a cleared credential
+// usable (X-7271fc1f88).
+func (s *ConnectionStore) ClearPasswordCache() {
+	s.pwdMu.Lock()
+	s.pwdCache = nil
+	s.pwdMu.Unlock()
 }
 
 // SetLegacyKeychain wires the pre-enc:v1 keychain so a connection that lacks
@@ -263,12 +275,37 @@ func (s *ConnectionStore) finishLoaded(data *session.ConnectionStoreData, res De
 // Load. On a cache miss it tries the legacy keychain (conn/<id>) so a connect
 // attempt can still recover a password that was never migrated into enc:v1.
 // Returns "" when there is no cached entry and no legacy keychain value.
-func (s *ConnectionStore) EnsurePassword(connID string) (string, error) {
+// unlockedPasswordStore is the optional capability a credential vault
+// exposes. A store that does not implement it (a test double, or a build
+// without a vault) is treated as unlocked.
+type unlockedPasswordStore interface{ Unlocked() bool }
+
+func (s *ConnectionStore) vaultUnlocked() bool {
+	u, ok := s.passwordStore.(unlockedPasswordStore)
+	if !ok {
+		return true
+	}
+	return u.Unlocked()
+}
+
+// cachedPassword returns the cache entry for connID, or "" when the vault is
+// locked: a plaintext copy must not outlive the unlock state that produced it.
+func (s *ConnectionStore) cachedPassword(connID string) (string, bool) {
+	if !s.vaultUnlocked() {
+		return "", false
+	}
 	s.pwdMu.RLock()
+	defer s.pwdMu.RUnlock()
 	pw, ok := s.pwdCache[connID]
-	s.pwdMu.RUnlock()
-	if ok {
+	return pw, ok
+}
+
+func (s *ConnectionStore) EnsurePassword(connID string) (string, error) {
+	if pw, ok := s.cachedPassword(connID); ok {
 		return pw, nil
+	}
+	if !s.vaultUnlocked() {
+		return "", nil
 	}
 	if s.legacy == nil {
 		return "", nil

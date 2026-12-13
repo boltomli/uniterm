@@ -595,3 +595,18 @@ func importPlainStore[T any](raw []byte, save func(T) error) error {
 	}
 	return save(data)
 }
+
+// cloneJSON round-trips data through JSON so the copy shares no backing arrays
+// or pointees with the original. Used by the lazy plaintext→ciphertext
+// migrations, which encrypt in place.
+func cloneJSON[T any](data T) (T, error) {
+	var out T
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return out, err
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}

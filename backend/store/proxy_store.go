@@ -71,7 +71,7 @@ func (s *ProxyStore) save(data session.ProxyStoreData, force bool) error {
 // quarantine+error on corrupt JSON, decrypting the manifest secret fields
 // (filestore.go envelope).
 func (s *ProxyStore) Load() (session.ProxyStoreData, error) {
-	out, _, hash, existed, err := loadEncryptedFile[session.ProxyStoreData](proxyStoreFileName, s.filePath(), s.passwordStore)
+	out, res, hash, existed, err := loadEncryptedFile[session.ProxyStoreData](proxyStoreFileName, s.filePath(), s.passwordStore)
 	if !existed {
 		return session.ProxyStoreData{Proxies: []session.Proxy{}}, nil
 	}
@@ -82,6 +82,16 @@ func (s *ProxyStore) Load() (session.ProxyStoreData, error) {
 		out.Proxies = []session.Proxy{}
 	}
 	s.lastSavedHash = hash
+	if res.Plaintext > 0 && s.passwordStore != nil {
+		// Lazy re-encrypt of legacy plaintext, like every sibling secret store
+		// (X-dc8d6e9216). Best-effort: without a usable cipher the file stays
+		// as-is and the migration retries on the next load.
+		if clone, cErr := cloneJSON(out); cErr == nil {
+			if h, werr := saveEncryptedFile(proxyStoreFileName, s.filePath(), &clone, s.passwordStore, forceWrite); werr == nil {
+				s.lastSavedHash = h
+			}
+		}
+	}
 	return out, nil
 }
 

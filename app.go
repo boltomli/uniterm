@@ -3969,6 +3969,12 @@ func (a *App) ResetCredentials() error {
 	}
 	// Clear all encrypted fields, delete meta + keychain cache.
 	a.clearEncryptedFields()
+	// The plaintext password cache must not outlive the wipe: otherwise a
+	// cleared credential still authenticates through EnsurePassword
+	// (X-7271fc1f88).
+	if a.connectionStore != nil {
+		a.connectionStore.ClearPasswordCache()
+	}
 	_ = cs.ClearKeychainCache()
 	_ = os.Remove(credentials.MetaPath(a.dataDir))
 	// Force re-setup on next launch.
