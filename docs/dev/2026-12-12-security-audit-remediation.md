@@ -4748,7 +4748,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-d19df25af6 | 中 | `backend/packetcap/decode.go:495` | DHCP decode slices a fixed field out of a shorter payload, panicking the backend on one crafted UDP packet | 已修复 | 011ec958 | 各字段按实际长度守卫 |
 | F-051225eff2 | 中 | `backend/packetcap/parse.go:126` | IPv4 total-length field smaller than the IHL makes ParseFrame slice out of range and kills the backend process | 已修复 | 011ec958 | total<IHL返回nil |
 | F-e760864795 | 中 | `backend/packetcap/remote_capture.go:169` | Remote pcap record length is bounded only by a value the same remote stream supplies, so one record header allocates up to 4 GiB | 未开始 | | |
-| F-0291969d19 | 中 | `backend/platform/mstsc_windows.go:43` | Imported RDP host, user and domain are written into the .rdp file unescaped, so an attacker-authored connection injects mstsc directives | 未开始 | | |
+| F-0291969d19 | 中 | `backend/platform/mstsc_windows.go:43` | Imported RDP host, user and domain are written into the .rdp file unescaped, so an attacker-authored connection injects mstsc directives | 已修复 | 8e8df499 | .rdp值剥离CR/LF/NUL |
 | F-ffb48b8dce | 中 | `backend/session/desktop_probe.go:447` | SPICE probe allocates a buffer sized by two attacker-supplied 32-bit cap counts | 已修复 | 562fe6c8 | cap word上限512 |
 | F-17fe4bbaf9 | 中 | `backend/session/ftp_session.go:783` | FTPSession.GetContent materializes a remote file with no size cap and no read deadline | 已修复 | d1e43d26 | readAllCapped限流 |
 | X-b0f4fed618 | 中 | `backend/session/hostkey.go:406` | Accepting a changed host key drops only the entry of the presented key type, so the superseded key of another type stays trusted | 已修复 | d151cbaf | 换键时清除该主机所有条目 |
@@ -4808,8 +4808,8 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-a6c26db363 | 中 | `frontend/src/components/firewall/FirewallTabContent.vue:311` | In-flight firewall probe/rule listing from a previously selected host is stored as the newly selected connection's rules | 未开始 | | |
 | F-510226438a | 中 | `frontend/src/components/ImageTransferDialog.vue:70` | Registry pull/push dialog enables TLS verification bypass by default | 未开始 | | |
 | F-43902a8a88 | 中 | `frontend/src/components/localsrv/LocalServices.vue:257` | Local FTP service defaults to anonymous access, publishing the chosen directory to every LAN host without credentials | 未开始 | | |
-| F-e2866f2af5 | 中 | `frontend/src/components/MCPApprovalDialog.vue:21` | MCP approval prompt renders attacker-chosen command text without stripping bidi and control characters | 未开始 | | |
-| F-e521c1fbef | 中 | `frontend/src/components/MCPApprovalDialog.vue:97` | Approval dialog answers a second queued MCP request on a repeated click | 未开始 | | |
+| F-e2866f2af5 | 中 | `frontend/src/components/MCPApprovalDialog.vue:21` | MCP approval prompt renders attacker-chosen command text without stripping bidi and control characters | 已修复 | 8e8df499 | 剥离bidi/控制字符 |
+| F-e521c1fbef | 中 | `frontend/src/components/MCPApprovalDialog.vue:97` | Approval dialog answers a second queued MCP request on a repeated click | 已修复 | 8e8df499 | 按请求id锁定答复 |
 | F-87ca6d8257 | 中 | `frontend/src/components/RegistryLoginDialog.vue:57` | Registry login skips TLS verification by default, sending the registry password over an unverified connection | 未开始 | | |
 | F-0cc4b7894e | 中 | `frontend/src/services/agent.ts:161` | A carriage return is not a separator in the risk splitter, so a second command behind it is graded read | 已修复 | 4c27f45f | CR加入分隔符 |
 | X-78a7338e29 | 中 | `frontend/src/services/agent.ts:571` | Attached short write options are not recognised by the read-only allowlist, so `sort -oFILE` grades read | 已修复 | 4c27f45f | 前端粘连短选项 |
