@@ -24,6 +24,7 @@ import (
 	"github.com/ys-ll/uniterm/backend/ai/mcp"
 	"github.com/ys-ll/uniterm/backend/log"
 	"github.com/ys-ll/uniterm/backend/recorder"
+	"github.com/ys-ll/uniterm/backend/serverpolicy"
 	"github.com/ys-ll/uniterm/backend/session"
 	"github.com/ys-ll/uniterm/backend/store"
 )
@@ -51,6 +52,14 @@ func (a *App) CreateSession(sessionType string, config session.ConnectionConfig)
 	// through wsl.exe, so both are disabled for the same reason.
 	if serverMode && (sessionType == "local" || sessionType == "local-file" || sessionType == "wsl-file") {
 		return nil, fmt.Errorf("local terminals are disabled in server mode")
+	}
+	// Server build: every tenant worker listens on the shared container
+	// loopback, so a session aimed at 127.0.0.1 would reach a neighbouring
+	// tenant's worker HTTP surface and drive its App bindings (X-0484996c73).
+	if serverMode {
+		if err := serverpolicy.CheckDialTarget(config.Host); err != nil {
+			return nil, err
+		}
 	}
 	// SQLite uses config.Host as a worker-local database file; confine it
 	// before the session manager opens it.

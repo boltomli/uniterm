@@ -4236,6 +4236,13 @@ func (a *App) GetLocalSubnet() (netscan.LocalSubnet, error) {
 // StartIPScan scans [startIP, endIP] for alive hosts (TCP liveness, service
 // ports, MAC from the ARP cache, reverse-DNS hostname). Returns the scan id.
 func (a *App) StartIPScan(startIP, endIP string) (string, error) {
+	if serverMode {
+		for _, ip := range []string{startIP, endIP} {
+			if err := serverpolicy.CheckDialTarget(ip); err != nil {
+				return "", err
+			}
+		}
+	}
 	return a.netscanManager.StartIPScan(startIP, endIP)
 }
 
@@ -4249,6 +4256,11 @@ func (a *App) StopIPScan(scanId string) {
 // workers caps the concurrent probes (<=0 uses the backend default).
 // Returns the scan id.
 func (a *App) StartPortScan(host string, commonOnly bool, startPort, endPort, workers int) (string, error) {
+	if serverMode {
+		if err := serverpolicy.CheckDialTarget(host); err != nil {
+			return "", err
+		}
+	}
 	return a.netscanManager.StartPortScan(host, commonOnly, startPort, endPort, workers)
 }
 
