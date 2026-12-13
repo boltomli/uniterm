@@ -43,7 +43,8 @@ type UserAccount struct {
 	Role         string    `json:"role"`         // "admin" | "user"
 	CreatedAt    time.Time `json:"createdAt"`
 	// PasswordChangedAt invalidates tokens issued before a password change;
-	// zero on accounts that never changed theirs.
+	// it is also stamped when the account is created, so a deleted tenant's
+	// token can never be re-bound to a later account of the same name.
 	PasswordChangedAt time.Time `json:"passwordChangedAt,omitempty"`
 	Disabled          bool      `json:"disabled,omitempty"`
 }
@@ -55,6 +56,10 @@ type SessionClaims struct {
 	Iat      int64  `json:"iat,omitempty"`
 	Exp      int64  `json:"exp"`
 	Epoch    string `json:"epoch,omitempty"`
+	// Sid identifies this one login. Logout revokes the id until the token
+	// would have expired, so a copied cookie or the same value used as a
+	// Bearer credential stops working (X-396a1e8b9b / X-e18a298a09).
+	Sid string `json:"sid,omitempty"`
 }
 
 // WorkerInstance tracks a per-user headless `uniterm-server` worker process.
@@ -103,6 +108,12 @@ type MultiUserGateway struct {
 
 	usersMu sync.RWMutex
 	users   map[string]UserAccount
+
+	// revoked holds logged-out session ids (sid → token expiry) so a token
+	// captured before logout cannot be replayed, neither as the cookie nor as
+	// an Authorization: Bearer credential.
+	revokedMu sync.Mutex
+	revoked   map[string]int64
 
 	// passwords caches tenant login passwords in gateway memory so respawned
 	// workers can silently re-unlock the master-password credential store.
@@ -193,6 +204,7 @@ func NewMultiUserGateway(dataRoot, workerBinary string, idleTimeout time.Duratio
 		baseWorkerPort:    19000,
 		users:             make(map[string]UserAccount),
 		passwords:         make(map[string]string),
+		revoked:           make(map[string]int64),
 		workers:           make(map[string]*WorkerInstance),
 		usedPorts:         make(map[int]bool),
 	}
@@ -1046,12 +1058,7 @@ func (gw *MultiUserGateway) verifyToken(token string) (*SessionClaims, error) {
 }
 
 func (gw *MultiUserGateway) authenticateRequest(r *http.Request) (*SessionClaims, error) {
-	var rawToken string
-	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
-		rawToken = c.Value
-	} else if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-		rawToken = strings.TrimPrefix(auth, "Bearer ")
-	}
+	rawToken := sessionTokenFromRequest(r)
 	if rawToken == "" {
 		return nil, errors.New("missing session token")
 	}
@@ -1061,6 +1068,11 @@ func (gw *MultiUserGateway) authenticateRequest(r *http.Request) (*SessionClaims
 	}
 	if claims.Epoch == "" || subtle.ConstantTimeCompare([]byte(claims.Epoch), []byte(gw.sessionEpoch)) != 1 {
 		return nil, errors.New("session belongs to a previous gateway process")
+	}
+	// Logout revokes the session id, so the same token stops working as a
+	// cookie and as a Bearer credential alike.
+	if claims.Sid != "" && gw.sessionRevoked(claims.Sid) {
+		return nil, errors.New("session revoked")
 	}
 	gw.usersMu.RLock()
 	user, exists := gw.users[claims.Username]
@@ -1192,6 +1204,7 @@ func (gw *MultiUserGateway) handleLogin(w http.ResponseWriter, r *http.Request) 
 		Iat:      time.Now().Unix(),
 		Exp:      time.Now().Add(24 * time.Hour).Unix(),
 		Epoch:    gw.sessionEpoch,
+		Sid:      newTransferID(),
 	})
 
 	// No MaxAge: this is a browser-session cookie, so closing the browser
@@ -1223,12 +1236,68 @@ func (gw *MultiUserGateway) handleLogin(w http.ResponseWriter, r *http.Request) 
 }
 
 func (gw *MultiUserGateway) handleLogout(w http.ResponseWriter, r *http.Request) {
+	// Revoke the token itself: clearing the cookie only removes it from THIS
+	// browser, while a copy of the value stays valid until its 24 h expiry —
+	// and the same value is also accepted as a Bearer credential.
+	if raw := sessionTokenFromRequest(r); raw != "" {
+		if claims, err := gw.verifyToken(raw); err == nil && claims.Sid != "" {
+			gw.revokeSession(claims.Sid, claims.Exp)
+		}
+	}
 	clearSessionCookie(w, r)
 	if r.Method == http.MethodGet {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
 	}
 	writeGatewayJSON(w, http.StatusOK, map[string]any{"status": "logged_out"})
+}
+
+// revokeSession records a logged-out session id until the token would have
+// expired. Expired entries are pruned on every call, so the map stays bounded
+// by the number of logouts inside one token lifetime.
+func (gw *MultiUserGateway) revokeSession(sid string, exp int64) {
+	if sid == "" {
+		return
+	}
+	now := time.Now().Unix()
+	gw.revokedMu.Lock()
+	defer gw.revokedMu.Unlock()
+	if gw.revoked == nil {
+		gw.revoked = make(map[string]int64)
+	}
+	for id, e := range gw.revoked {
+		if e <= now {
+			delete(gw.revoked, id)
+		}
+	}
+	gw.revoked[sid] = exp
+}
+
+// sessionRevoked reports whether the session id was logged out.
+func (gw *MultiUserGateway) sessionRevoked(sid string) bool {
+	gw.revokedMu.Lock()
+	defer gw.revokedMu.Unlock()
+	exp, ok := gw.revoked[sid]
+	if !ok {
+		return false
+	}
+	if exp <= time.Now().Unix() {
+		delete(gw.revoked, sid)
+		return false
+	}
+	return true
+}
+
+// sessionTokenFromRequest returns the session token from the cookie or the
+// Authorization: Bearer header, whichever the caller supplied.
+func sessionTokenFromRequest(r *http.Request) string {
+	if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
+		return c.Value
+	}
+	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+		return strings.TrimPrefix(auth, "Bearer ")
+	}
+	return ""
 }
 
 // cookieSecure reports whether the session cookie must carry the Secure
@@ -1388,6 +1457,11 @@ func (gw *MultiUserGateway) handleCreateUser(w http.ResponseWriter, r *http.Requ
 		PasswordHash: hashPassword(req.Password),
 		Role:         req.Role,
 		CreatedAt:    time.Now().UTC(),
+		// A re-created username must not accept a token issued to the previous
+		// holder of that name: stamping the invalidation boundary at creation
+		// rejects every token whose iat predates this account
+		// (X-d5c86588e8). A fresh login is issued after this point.
+		PasswordChangedAt: time.Now().UTC(),
 	}
 	if err := gw.saveUsersLocked(); err != nil {
 		writeGatewayJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
@@ -1415,6 +1489,14 @@ func (gw *MultiUserGateway) handleDeleteUser(w http.ResponseWriter, r *http.Requ
 	}
 	purge := r.URL.Query().Get("purge") == "true" || r.URL.Query().Get("purge") == "1"
 	gw.stopWorker(target)
+
+	// Drop any cached login password of the deleted tenant: the login password
+	// IS the vault master password, so a later account of the same name would
+	// otherwise spawn a worker that unlocks this tenant's credential vault
+	// (X-ad580d3cfb).
+	gw.passwordsMu.Lock()
+	delete(gw.passwords, target)
+	gw.passwordsMu.Unlock()
 
 	gw.usersMu.Lock()
 	delete(gw.users, target)
