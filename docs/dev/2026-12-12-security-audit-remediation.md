@@ -4723,7 +4723,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | X-0eb4518add | 中 | `app.go:2884` | Renderer-chosen settings directory is re-granted to every file binding on the next LoadSettings | 已修复 | f6b8c43b | 同上 |
 | X-12c4c50c90 | 中 | `app.go:2884` | SaveSettings then LoadSettings turns a renderer-chosen directory (a filesystem root included) into a grant for every raw file binding | 已修复 | f6b8c43b | 变更目录需dialog授权，否则不生效 |
 | X-c634703768 | 中 | `backend/ai/mcp/tools_job.go:486` | uniterm_send_key hardcodes RiskWrite for the typed text, so a destructive command typed into a live shell skips the dialog under confirm_dangerous | 已修复 | 94609ffe | 按输入文本分级风险 |
-| F-193e27bdb8 | 中 | `backend/ai/mcp/tools_job.go:540` | Cached background results are never reaped, so an agent token grows backend memory without bound | 未开始 | | |
+| F-193e27bdb8 | 中 | `backend/ai/mcp/tools_job.go:540` | Cached background results are never reaped, so an agent token grows backend memory without bound | 已修复 | 5a61ec81 | 缓存上限+TTL回收 |
 | F-daed4d7e51 | 中 | `backend/database/provider_gbase8s.go:687` | gbase8s provider runs every DDL statement and the table export with no deadline | 未开始 | | |
 | F-5f7ff1ef97 | 中 | `backend/database/provider_sqlserver.go:50` | SQL Server DSN turns transport encryption off by default | 未开始 | | |
 | F-dc1b74a9a6 | 中 | `backend/database/provider_sqlserver.go:1159` | SQL Server table export accumulates every server row in one in-memory string with no cap | 未开始 | | |
@@ -4747,7 +4747,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | X-fbedf58863 | 中 | `backend/packetcap/capture_unix.go:21` | The in-process packet capture path decodes frames with no panic recovery, so one malformed frame kills the backend | 已修复 | 011ec958 | safeParseFrame兜底recover |
 | F-d19df25af6 | 中 | `backend/packetcap/decode.go:495` | DHCP decode slices a fixed field out of a shorter payload, panicking the backend on one crafted UDP packet | 已修复 | 011ec958 | 各字段按实际长度守卫 |
 | F-051225eff2 | 中 | `backend/packetcap/parse.go:126` | IPv4 total-length field smaller than the IHL makes ParseFrame slice out of range and kills the backend process | 已修复 | 011ec958 | total<IHL返回nil |
-| F-e760864795 | 中 | `backend/packetcap/remote_capture.go:169` | Remote pcap record length is bounded only by a value the same remote stream supplies, so one record header allocates up to 4 GiB | 未开始 | | |
+| F-e760864795 | 中 | `backend/packetcap/remote_capture.go:169` | Remote pcap record length is bounded only by a value the same remote stream supplies, so one record header allocates up to 4 GiB | 已修复 | 5a61ec81 | 单条记录256KiB上限 |
 | F-0291969d19 | 中 | `backend/platform/mstsc_windows.go:43` | Imported RDP host, user and domain are written into the .rdp file unescaped, so an attacker-authored connection injects mstsc directives | 已修复 | 8e8df499 | .rdp值剥离CR/LF/NUL |
 | F-ffb48b8dce | 中 | `backend/session/desktop_probe.go:447` | SPICE probe allocates a buffer sized by two attacker-supplied 32-bit cap counts | 已修复 | 562fe6c8 | cap word上限512 |
 | F-17fe4bbaf9 | 中 | `backend/session/ftp_session.go:783` | FTPSession.GetContent materializes a remote file with no size cap and no read deadline | 已修复 | d1e43d26 | readAllCapped限流 |
