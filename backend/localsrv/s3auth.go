@@ -5,7 +5,10 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"hash"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -133,6 +136,15 @@ func verifyS3RequestAuth(r *http.Request, cfg S3Config) error {
 	if subtle.ConstantTimeCompare([]byte(want), []byte(strings.ToLower(signature))) != 1 {
 		return fmt.Errorf("signature does not match")
 	}
+	// Bind the body to the signature: the canonical request only carried the
+	// client-declared hash, so without this a captured signature authorises any
+	// body (X-61bd2c6f6b). Streaming payloads sign each chunk and
+	// UNSIGNED-PAYLOAD is an explicit opt-out, so both are left alone.
+	if !s3StreamingPayloadHash(payloadHash) && !strings.EqualFold(payloadHash, "UNSIGNED-PAYLOAD") {
+		if r.Body != nil {
+			r.Body = newS3BodyVerifier(r.Body, payloadHash)
+		}
+	}
 	return nil
 }
 
@@ -249,3 +261,51 @@ func s3SHA256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
+
+// errS3PayloadHashMismatch reports that the received body does not hash to the
+// value the client signed. AWS answers XAmzContentSHA256Mismatch (400).
+var errS3PayloadHashMismatch = errors.New("x-amz-content-sha256 does not match the request body")
+
+// s3StreamingPayloadHash reports whether the declared payload hash is one of
+// the SigV4 streaming sentinels, whose body is chunked and signed per chunk.
+func s3StreamingPayloadHash(v string) bool {
+	u := strings.ToUpper(strings.TrimSpace(v))
+	return strings.HasPrefix(u, "STREAMING-")
+}
+
+// s3BodyVerifier hashes the request body while it is consumed and fails the
+// read at EOF when the digest differs from the value in the signed
+// x-amz-content-sha256 header.
+//
+// verifyS3RequestAuth puts the *client-declared* hash into the canonical
+// request but never hashes the body, so on a plaintext LAN listener a captured
+// signature authorises a body of the attacker's choosing (X-61bd2c6f6b). The
+// verifier binds the bytes to the signature: the object is rejected (and the
+// partial file removed by the handler) instead of stored.
+type s3BodyVerifier struct {
+	rc   io.ReadCloser
+	h    hash.Hash
+	want string
+	done bool
+}
+
+func newS3BodyVerifier(rc io.ReadCloser, want string) io.ReadCloser {
+	return &s3BodyVerifier{rc: rc, h: sha256.New(), want: strings.ToLower(strings.TrimSpace(want))}
+}
+
+func (v *s3BodyVerifier) Read(p []byte) (int, error) {
+	n, err := v.rc.Read(p)
+	if n > 0 {
+		_, _ = v.h.Write(p[:n])
+	}
+	if err == io.EOF && !v.done {
+		v.done = true
+		got := hex.EncodeToString(v.h.Sum(nil))
+		if got != v.want {
+			return n, errS3PayloadHashMismatch
+		}
+	}
+	return n, err
+}
+
+func (v *s3BodyVerifier) Close() error { return v.rc.Close() }

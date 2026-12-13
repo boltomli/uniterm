@@ -52,6 +52,10 @@ func (m *Manager) StartTelnetServer(cfg TelnetConfig) (string, error) {
 		m.log(ServiceTelnet, id, "Telnet server started")
 
 		var wg sync.WaitGroup
+		// Each connection costs a goroutine and (after login) a local shell, and
+		// the listener binds every interface (X-eeddbcf25c).
+		sem := make(chan struct{}, maxTelnetConnections)
+		guard := m.telnetAuthGuard()
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
@@ -62,9 +66,23 @@ func (m *Manager) StartTelnetServer(cfg TelnetConfig) (string, error) {
 				}
 				continue
 			}
+			peer := peerHost(conn.RemoteAddr())
+			if guard.blocked(peer) {
+				m.log(ServiceTelnet, id, fmt.Sprintf("refused %s: too many failed logins", peer))
+				_ = conn.Close()
+				continue
+			}
+			select {
+			case sem <- struct{}{}:
+			default:
+				m.log(ServiceTelnet, id, fmt.Sprintf("refused %s: connection limit reached", peer))
+				_ = conn.Close()
+				continue
+			}
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
+				defer func() { <-sem }()
 				m.handleTelnetConn(ctx, id, conn, cfg)
 			}()
 		}
@@ -121,9 +139,15 @@ func (m *Manager) handleTelnetConn(ctx context.Context, id string, conn net.Conn
 		// otherwise double-display each keystroke AND leak it as cleartext.)
 		_, _ = conn.Write([]byte{0xFF, 0xFB, 0x01}) // IAC WILL ECHO
 		authenticated := false
+		peer := peerHost(conn.RemoteAddr())
+		guard := m.telnetAuthGuard()
 		for attempt := 1; attempt <= telnetMaxPasswordAttempts; attempt++ {
 			fmt.Fprint(conn, "Password: ")
+			// Bound the prompt read: an idle client must not hold this
+			// goroutine (and its shell slot) forever (F-7a563b2805).
+			_ = conn.SetReadDeadline(time.Now().Add(telnetPasswordReadTimeout))
 			line, err := readTelnetLine(conn, nil, &wantServerEcho, &sgaAccepted)
+			_ = conn.SetReadDeadline(time.Time{})
 			if err != nil {
 				m.log(ServiceTelnet, id, fmt.Sprintf("auth failed from %s: %v", addr, err))
 				return
@@ -132,8 +156,13 @@ func (m *Manager) handleTelnetConn(ctx context.Context, id string, conn net.Conn
 			// password prefix through response timing.
 			if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(line)), []byte(cfg.Password)) == 1 {
 				authenticated = true
+				guard.succeed(peer)
 				break
 			}
+			// The durable bound is the per-peer guard: the loop counter lives
+			// in this connection and resets when the peer reconnects
+			// (X-eeddbcf25c).
+			guard.fail(peer)
 			fmt.Fprint(conn, "\r\nAccess denied.\r\n")
 			m.log(ServiceTelnet, id, fmt.Sprintf("auth denied for %s (attempt %d)", addr, attempt))
 			if attempt < telnetMaxPasswordAttempts {
@@ -404,6 +433,9 @@ func readTelnetLine(conn net.Conn, echo *bool, echoReq *bool, sga *bool) (string
 					_, _ = conn.Write([]byte{'\r', '\n'})
 				}
 				b.Write(line)
+				if b.Len() > maxTelnetLine {
+					return "", errLineTooLong
+				}
 				// keep anything after the terminator for the next call
 				buf = append(buf[:0], buf[idx+next:]...)
 				return b.String(), nil
@@ -416,6 +448,9 @@ func readTelnetLine(conn net.Conn, echo *bool, echoReq *bool, sga *bool) (string
 			}
 			b.Write(buf)
 			buf = buf[:0]
+			if b.Len() > maxTelnetLine {
+				return "", errLineTooLong
+			}
 			continue
 		}
 		if err != nil {
@@ -761,3 +796,12 @@ func (o *telnetOutputProcessor) emitCR(out *[]byte, b byte) {
 	}
 	*out = append(*out, b)
 }
+
+// maxTelnetLine bounds one line of client input (a password or a command typed
+// at the prompt). Without it a peer that never sends a terminator grows the
+// backend's memory without bound (F-7a563b2805).
+const maxTelnetLine = 4 << 10
+
+// telnetPasswordReadTimeout bounds one password-prompt read, so an idle client
+// cannot pin a connection slot and its eventual shell forever.
+const telnetPasswordReadTimeout = 60 * time.Second

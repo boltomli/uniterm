@@ -3,6 +3,7 @@ package localsrv
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -472,6 +473,14 @@ func (m *Manager) handlePutObject(w http.ResponseWriter, r *http.Request, bd, ke
 	defer f.Close()
 	// Plain body (S3 also allows multipart form uploads; unsupported here).
 	if _, err := io.Copy(f, r.Body); err != nil {
+		// A body that does not match the signed x-amz-content-sha256 must not
+		// be left behind as a partial object (X-61bd2c6f6b).
+		_ = f.Close()
+		_ = os.Remove(obj)
+		if errors.Is(err, errS3PayloadHashMismatch) {
+			writeXMLError(w, http.StatusBadRequest, "XAmzContentSHA256Mismatch", err.Error())
+			return
+		}
 		writeXMLError(w, http.StatusInternalServerError, "InternalError", err.Error())
 		return
 	}

@@ -17,6 +17,11 @@ type Manager struct {
 	servers map[string]*runningServer
 	counter atomic.Uint64
 	emitter Emitter
+
+	// guards bound failed credentials per peer address across connections.
+	guardMu    sync.Mutex
+	ftpAuth    *peerAuthGuard
+	telnetAuth *peerAuthGuard
 }
 
 // runningServer pairs a server's cancel func with a stop func that closes the
@@ -144,4 +149,34 @@ func (m *Manager) startTimeout(id string, service Service, seconds int) {
 		m.log(service, id, fmt.Sprintf("Auto-stop after %d seconds timeout", seconds))
 		m.Stop(id)
 	})
+}
+
+// Local-service connection caps. Each accepted connection costs one goroutine
+// (and, for telnet/ssh, a shell process), and the listeners bind every
+// interface, so a LAN peer must not be able to open them without limit
+// (F-403899c087, X-eeddbcf25c).
+const (
+	maxFTPConnections    = 64
+	maxTelnetConnections = 32
+	maxTFTPTransfers     = 32
+)
+
+// ftpAuthGuard returns (lazily creating) the FTP peer-failure guard.
+func (m *Manager) ftpAuthGuard() *peerAuthGuard {
+	m.guardMu.Lock()
+	defer m.guardMu.Unlock()
+	if m.ftpAuth == nil {
+		m.ftpAuth = newPeerAuthGuard(peerAuthMaxFailures, peerAuthWindow, peerAuthCooldown)
+	}
+	return m.ftpAuth
+}
+
+// telnetAuthGuard returns (lazily creating) the Telnet peer-failure guard.
+func (m *Manager) telnetAuthGuard() *peerAuthGuard {
+	m.guardMu.Lock()
+	defer m.guardMu.Unlock()
+	if m.telnetAuth == nil {
+		m.telnetAuth = newPeerAuthGuard(peerAuthMaxFailures, peerAuthWindow, peerAuthCooldown)
+	}
+	return m.telnetAuth
 }

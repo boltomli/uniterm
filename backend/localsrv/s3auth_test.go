@@ -1,6 +1,7 @@
 package localsrv
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -58,23 +59,35 @@ func TestResolveWithinRoot(t *testing.T) {
 
 // signS3 fills in the SigV4 headers of req using an independent canonical
 // request implementation (deliberately duplicated so a regression in the
-// production canonicalisation is caught). Bodies are signed with the empty
-// payload hash; the server authenticates on the header signature.
+// production canonicalisation is caught). The body is hashed into
+// x-amz-content-sha256 like a real client does (mc/aws-cli), so the signature
+// binds the payload — the server verifies that binding.
 func signS3(t *testing.T, req *http.Request, accessKey, secret, region string) {
 	t.Helper()
 	now := time.Now().UTC()
 	amzDate := now.Format("20060102T150405Z")
 	date := now.Format("20060102")
-	const emptyHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+	bodyHash := sha256.Sum256(nil)
+	if req.Body != nil && req.Body != http.NoBody {
+		data, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatalf("read request body: %v", err)
+		}
+		req.Body = io.NopCloser(bytes.NewReader(data))
+		req.ContentLength = int64(len(data))
+		bodyHash = sha256.Sum256(data)
+	}
+	payloadHash := hex.EncodeToString(bodyHash[:])
 
 	req.Header.Set("X-Amz-Date", amzDate)
-	req.Header.Set("X-Amz-Content-Sha256", emptyHash)
+	req.Header.Set("X-Amz-Content-Sha256", payloadHash)
 
 	// Real clients (mc, aws-cli) sign content-length too; Go promotes it out
 	// of r.Header, so this also covers the server's special case.
 	headers := map[string]string{
 		"host":                 req.Host,
-		"x-amz-content-sha256": emptyHash,
+		"x-amz-content-sha256": payloadHash,
 		"x-amz-date":           amzDate,
 	}
 	signed := []string{"host", "x-amz-content-sha256", "x-amz-date"}
@@ -96,7 +109,7 @@ func signS3(t *testing.T, req *http.Request, accessKey, secret, region string) {
 		"",
 		canonicalHeaders.String(),
 		signedHeaders,
-		emptyHash,
+		payloadHash,
 	}, "\n")
 
 	sum := sha256.Sum256([]byte(canonicalRequest))
@@ -243,5 +256,42 @@ func TestS3SymlinkBucketRefused(t *testing.T) {
 	port := startTestS3(t, root, S3Config{})
 	if got := s3Request(t, http.MethodGet, port, "/evil/secret.txt", S3Config{}); got == http.StatusOK {
 		t.Fatal("object outside the root was served through a symlinked bucket")
+	}
+}
+
+// Regression (2026-12-12 audit X-61bd2c6f6b): the signature must bind the body.
+// A request whose x-amz-content-sha256 was signed for different bytes is
+// refused, and the partial object is not left behind.
+func TestS3SignatureBindsBody(t *testing.T) {
+	root := t.TempDir()
+	cfg := S3Config{AccessKey: "uniterm", SecretKey: "s3cr3t"}
+	port := startTestS3(t, root, cfg)
+	if got := s3Request(t, http.MethodPut, port, "/bucket", cfg); got != http.StatusOK {
+		t.Fatalf("create bucket: status %d", got)
+	}
+
+	// Sign the request for one body, then send a different body of the same
+	// length: the header signature still matches what the client signed, but the
+	// bytes do not hash to it.
+	req, err := http.NewRequest(http.MethodPut,
+		fmt.Sprintf("http://127.0.0.1:%d/bucket/a.txt", port), strings.NewReader("signed-payload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signS3(t, req, cfg.AccessKey, cfg.SecretKey, "us-east-1")
+	req.Body = io.NopCloser(strings.NewReader("attack-payload"))
+	req.GetBody = nil
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("PUT: %v", err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("body mismatch: status %d, want 400", resp.StatusCode)
+	}
+	if _, err := os.Stat(filepath.Join(root, "bucket", "a.txt")); !os.IsNotExist(err) {
+		t.Fatalf("a body that failed verification was stored (stat err=%v)", err)
 	}
 }

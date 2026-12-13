@@ -80,6 +80,10 @@ func (m *Manager) StartTFTPServer(cfg TFTPConfig) (string, error) {
 		m.log(ServiceTFTP, id, "TFTP server started")
 
 		buf := make([]byte, 65535)
+		// Each request costs a goroutine, a UDP socket and an open file; refuse
+		// beyond the cap instead of letting one peer spawn them without limit
+		// (F-a6c6784bf0).
+		sem := make(chan struct{}, maxTFTPTransfers)
 		for {
 			select {
 			case <-ctx.Done():
@@ -107,7 +111,14 @@ func (m *Manager) StartTFTPServer(cfg TFTPConfig) (string, error) {
 				// Copy: buf is reused by the read loop, and the handler now owns
 				// the packet for the whole transfer.
 				pkt := append([]byte(nil), buf[:n]...)
+				select {
+				case sem <- struct{}{}:
+				default:
+					m.log(ServiceTFTP, id, fmt.Sprintf("refused %s: transfer limit reached", peerHost(addr)))
+					continue
+				}
 				go func() {
+					defer func() { <-sem }()
 					// A malformed request must never take the whole app down:
 					// panics in a bare goroutine are not recovered by net/http.
 					defer func() {

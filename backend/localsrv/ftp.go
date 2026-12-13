@@ -207,9 +207,14 @@ func (m *Manager) handleFTPConn(ctx context.Context, id string, conn net.Conn, r
 			} else if ftpSecretEqual(sess.username, cfg.Username) && ftpSecretEqual(arg, cfg.Password) {
 				sess.authed = true
 				sess.failedAuth = 0
+				m.ftpAuthGuard().succeed(peerIP)
 				writeFTP("230 Login successful")
 			} else {
 				sess.failedAuth++
+				// The durable bound is the per-peer guard: the per-connection
+				// counter resets every time the peer reconnects
+				// (X-90e38d8084).
+				m.ftpAuthGuard().fail(peerIP)
 				if sess.failedAuth >= ftpMaxLoginAttempts {
 					writeFTP("421 Too many failed login attempts")
 					m.log(ServiceFTP, id, fmt.Sprintf("too many failed logins from %s, closing", remote))
@@ -588,7 +593,18 @@ func (sess *ftpSession) openData() (net.Conn, error) {
 		}
 		conn, err := ln.Accept()
 		ln.Close()
-		return conn, err
+		if err != nil {
+			return nil, err
+		}
+		// The passive listener may bind every interface (EPSV), so the first
+		// peer to reach the freshly announced port could hijack the transfer:
+		// the data connection must come from the control connection's peer
+		// (F-8b5516ec09).
+		if got := peerHost(conn.RemoteAddr()); sess.peerIP != "" && got != sess.peerIP {
+			_ = conn.Close()
+			return nil, fmt.Errorf("passive data connection from %s, expected %s", got, sess.peerIP)
+		}
+		return conn, nil
 	}
 	return nil, fmt.Errorf("no data connection")
 }
@@ -723,3 +739,8 @@ func (m *Manager) ftpStor(ctx context.Context, id string, sess *ftpSession, arg 
 	m.log(ServiceFTP, id, fmt.Sprintf("received %d bytes", n))
 	writeFTP("226 Transfer complete")
 }
+
+// maxFTPControlLine bounds one FTP control line. RFC 959 sets no limit, but a
+// peer that never sends a newline would otherwise grow the backend's memory
+// without bound (F-403899c087); 8 KiB is far beyond any path we serve.
+const maxFTPControlLine = 8 << 10
