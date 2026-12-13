@@ -528,18 +528,23 @@ func (s *SFTPSession) loadUserGroupMaps() {
 }
 
 // readRemoteText reads a small remote file over SFTP, returning nil on failure.
+// The read is capped: the caller only wants /etc/passwd-style name maps, and
+// the size is chosen by the remote endpoint (F-b06b727edc).
 func (s *SFTPSession) readRemoteText(p string) []byte {
 	f, err := s.sftpClient.Open(p)
 	if err != nil {
 		return nil
 	}
 	defer f.Close()
-	data, err := io.ReadAll(f)
+	data, err := io.ReadAll(io.LimitReader(f, maxRemoteTextBytes))
 	if err != nil {
 		return nil
 	}
 	return data
 }
+
+// maxRemoteTextBytes bounds a remote text file read for name maps.
+const maxRemoteTextBytes = 4 << 20
 
 // parseLinuxNameMap parses `/etc/passwd`-style lines (`name:x:<id>:...`) into
 // an id->name map. `idIndex` points at the numeric id field.

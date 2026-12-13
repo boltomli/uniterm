@@ -271,6 +271,12 @@ func (t *screenLineTracker) Feed(text string) {
 }
 
 func (t *screenLineTracker) put(r rune) {
+	if t.col >= maxScreenLineRunes {
+		// A remote that keeps printing on one line must not grow this buffer
+		// without bound (F-f108edcf34); the overflow is counted but not stored.
+		t.col++
+		return
+	}
 	if t.col < len(t.line) {
 		t.line[t.col] = r
 	} else {
@@ -281,6 +287,11 @@ func (t *screenLineTracker) put(r rune) {
 	}
 	t.col++
 }
+
+// maxScreenLineRunes bounds the tracked current line. A prompt line is a few
+// hundred characters; anything longer is remote output that happens to contain
+// no newline.
+const maxScreenLineRunes = 4096
 
 func (t *screenLineTracker) applyCSI(final rune, params string) {
 	switch final {
@@ -304,6 +315,11 @@ func (t *screenLineTracker) applyCSI(final rune, params string) {
 			n = 1
 		}
 		t.col = n - 1
+		if t.col > maxScreenLineRunes {
+			// A remote-chosen cursor column must not make the next put()
+			// allocate a line of that size.
+			t.col = maxScreenLineRunes
+		}
 	case 'D': // cursor back
 		n, _ := strconv.Atoi(params)
 		if n < 1 {

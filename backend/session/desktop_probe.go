@@ -457,6 +457,12 @@ func probeSPICE(config ConnectionConfig) (string, error) {
 	// servers degrade to a validated link handshake.
 	commonCapWords := int(binary.LittleEndian.Uint32(head[20:24]))
 	channelCapWords := int(binary.LittleEndian.Uint32(head[24:28]))
+	// Both counts are chosen by the remote endpoint: cap them so one reply
+	// cannot make this probe allocate gigabytes (F-ffb48b8dce). A real SPICE
+	// server advertises a few dozen cap words.
+	if commonCapWords < 0 || channelCapWords < 0 || commonCapWords+channelCapWords > maxSpiceCapWords {
+		return "", fmt.Errorf("spice: %s advertised an implausible capability set (%d+%d words)", addr, commonCapWords, channelCapWords)
+	}
 	capsBytes := make([]byte, (commonCapWords+channelCapWords)*4)
 	if _, err := readFull(conn, capsBytes); err != nil {
 		return "", fmt.Errorf("spice: %w", err)
@@ -599,3 +605,8 @@ func probeX11Desktop(config ConnectionConfig) (string, error) {
 
 	return fmt.Sprintf("x11-desktop: ssh %s@%s OK, %s available on the remote host", config.User, config.Host, strings.Join(bins, ", ")), nil
 }
+
+// maxSpiceCapWords bounds the capability words a SPICE link reply may declare
+// (common + channel). Real servers advertise a few dozen; the field itself is
+// attacker-controlled 32-bit.
+const maxSpiceCapWords = 512

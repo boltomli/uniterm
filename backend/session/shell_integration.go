@@ -428,16 +428,22 @@ func sshRunCommand(client *ssh.Client, cmd, stdin string, timeout time.Duration)
 	// ssh.ExitError carries no Stderr — without this buffer a failed command
 	// surfaces as a bare "exit status 1" (tmux writes "duplicate session: x"
 	// and "tmux: not found" to stderr).
-	var stderr bytes.Buffer
-	sess.Stderr = &stderr
+	//
+	// Both streams are capped: the remote chooses how much output to produce,
+	// and this is a one-shot helper on the session's hot path
+	// (F-b718622fa8).
+	stderr := newCappedBuffer(maxSSHRunStderrBytes)
+	stdout := newCappedBuffer(maxSSHRunStdoutBytes)
+	sess.Stderr = stderr
+	sess.Stdout = stdout
 	type result struct {
 		out []byte
 		err error
 	}
 	done := make(chan result, 1)
 	go func() {
-		out, err := sess.Output(cmd)
-		done <- result{out, err}
+		err := sess.Run(cmd)
+		done <- result{[]byte(stdout.String()), err}
 	}()
 	select {
 	case r := <-done:
