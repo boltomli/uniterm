@@ -13,10 +13,14 @@ import (
 	"github.com/ys-ll/uniterm/backend/session"
 )
 
+// setTenantHome points the tenant home at a temp dir. Both HOME and
+// USERPROFILE are set because os.UserHomeDir prefers USERPROFILE on Windows —
+// setting only HOME made the confinement roots point at the real profile there.
 func setTenantHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	return home
 }
 
@@ -170,5 +174,40 @@ func TestServerSftpListLocalEmptyDirUsesTenantHome(t *testing.T) {
 	// Other confined methods still reject an empty path.
 	if _, err := a.ReadFileBase64(""); !errors.Is(err, serverpolicy.ErrPathDenied) {
 		t.Fatalf("ReadFileBase64(\"\") error = %v, want ErrPathDenied", err)
+	}
+}
+
+// Regression (2026-12-12 audit X-f739ddf6b6): a local-service root must satisfy
+// the grant model AND, in the server build, the tenant confinement.
+func TestServerLocalServiceRootConfined(t *testing.T) {
+	home := setTenantHome(t)
+	a := &App{}
+
+	outside := filepath.Join(t.TempDir(), "share")
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fileGrants.addDir(outside) // the dialog granted it, but it is outside the sandbox
+	t.Cleanup(func() {
+		fileGrants.mu.Lock()
+		delete(fileGrants.dirs, filepath.Clean(outside))
+		fileGrants.mu.Unlock()
+	})
+	if err := a.requireLocalServiceRoot(outside); !errors.Is(err, serverpolicy.ErrPathDenied) {
+		t.Fatalf("requireLocalServiceRoot(outside) error = %v, want ErrPathDenied", err)
+	}
+
+	inside := filepath.Join(home, "share")
+	if err := os.MkdirAll(inside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fileGrants.addDir(inside)
+	t.Cleanup(func() {
+		fileGrants.mu.Lock()
+		delete(fileGrants.dirs, filepath.Clean(inside))
+		fileGrants.mu.Unlock()
+	})
+	if err := a.requireLocalServiceRoot(inside); err != nil {
+		t.Fatalf("requireLocalServiceRoot(inside) rejected a tenant path: %v", err)
 	}
 }

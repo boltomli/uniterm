@@ -443,7 +443,7 @@ func truncateForError(body []byte) string {
 // arbitrary-directory file server driven by the renderer (the F-04 model used
 // by the SFTP local pane).
 func (a *App) StartHTTPServer(rootDir string, port int, listDir bool, timeoutSeconds int) (string, error) {
-	if err := requireDirGrant(rootDir); err != nil {
+	if err := a.requireLocalServiceRoot(rootDir); err != nil {
 		return "", err
 	}
 	return a.localsrvManager.StartHTTPServer(localsrv.HTTPConfig{
@@ -457,7 +457,7 @@ func (a *App) StartHTTPServer(rootDir string, port int, listDir bool, timeoutSec
 // StartTFTPServer starts a TFTP server serving rootDir on UDP port.
 // blockSize overrides the default 512-byte block size. Returns the server id.
 func (a *App) StartTFTPServer(rootDir string, port, blockSize int, timeoutSeconds int) (string, error) {
-	if err := requireDirGrant(rootDir); err != nil {
+	if err := a.requireLocalServiceRoot(rootDir); err != nil {
 		return "", err
 	}
 	return a.localsrvManager.StartTFTPServer(localsrv.TFTPConfig{
@@ -472,7 +472,7 @@ func (a *App) StartTFTPServer(rootDir string, port, blockSize int, timeoutSecond
 // local shell plus an SFTP subsystem restricted to rootDir. Authentication is
 // by username/password; both are required. Returns the server id.
 func (a *App) StartSSHServer(rootDir string, port int, username, password string, timeoutSeconds int) (string, error) {
-	if err := requireDirGrant(rootDir); err != nil {
+	if err := a.requireLocalServiceRoot(rootDir); err != nil {
 		return "", err
 	}
 	return a.localsrvManager.StartSSHServer(localsrv.SSHConfig{
@@ -487,7 +487,7 @@ func (a *App) StartSSHServer(rootDir string, port int, username, password string
 // StartFTPServer starts an FTP server serving rootDir on port.
 // When anonymous is true, any login is accepted. Returns the server id.
 func (a *App) StartFTPServer(rootDir string, port int, username, password string, anonymous, utf8 bool, timeoutSeconds int) (string, error) {
-	if err := requireDirGrant(rootDir); err != nil {
+	if err := a.requireLocalServiceRoot(rootDir); err != nil {
 		return "", err
 	}
 	return a.localsrvManager.StartFTPServer(localsrv.FTPConfig{
@@ -530,7 +530,7 @@ func (a *App) StartNFSServer(port int, timeoutSeconds int) (string, error) {
 // must be signed with SigV4; leave both empty for the anonymous
 // `--no-sign-request` mode. Returns the server id.
 func (a *App) StartS3Server(rootDir string, port int, accessKey, secretKey string, timeoutSeconds int) (string, error) {
-	if err := requireDirGrant(rootDir); err != nil {
+	if err := a.requireLocalServiceRoot(rootDir); err != nil {
 		return "", err
 	}
 	return a.localsrvManager.StartS3Server(localsrv.S3Config{
@@ -540,4 +540,17 @@ func (a *App) StartS3Server(rootDir string, port int, accessKey, secretKey strin
 		SecretKey:      secretKey,
 		TimeoutSeconds: timeoutSeconds,
 	})
+}
+
+// requireLocalServiceRoot gates a local-service root directory: it must be a
+// directory the operator picked through the native dialog (the services bind
+// every interface, so an un-granted root would be an arbitrary-directory file
+// server driven by the renderer), and in the server build it must also sit
+// inside the tenant's roots (X-f739ddf6b6).
+func (a *App) requireLocalServiceRoot(rootDir string) error {
+	if err := requireDirGrant(rootDir); err != nil {
+		return err
+	}
+	_, err := a.confineLocalPath(rootDir)
+	return err
 }
