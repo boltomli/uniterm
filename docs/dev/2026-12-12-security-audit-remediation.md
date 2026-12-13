@@ -4753,7 +4753,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-17fe4bbaf9 | 中 | `backend/session/ftp_session.go:783` | FTPSession.GetContent materializes a remote file with no size cap and no read deadline | 已修复 | d1e43d26 | readAllCapped限流 |
 | X-b0f4fed618 | 中 | `backend/session/hostkey.go:406` | Accepting a changed host key drops only the entry of the presented key type, so the superseded key of another type stays trusted | 已修复 | d151cbaf | 换键时清除该主机所有条目 |
 | X-6b058e722f | 中 | `backend/session/hostkey.go:513` | Startup legacy known_hosts.json migration re-adds a host key the operator already replaced, so a superseded key authenticates silently after a restart | 已修复 | d151cbaf | 迁移跳过已有pin并改名 |
-| X-96b5a628fd | 中 | `backend/session/local_admin_broker_windows.go:193` | Elevated broker starts cmd/PowerShell/bash without profile or AutoRun suppression, so user-writable startup files run as administrator | 未开始 | | |
+| X-96b5a628fd | 中 | `backend/session/local_admin_broker_windows.go:193` | Elevated broker starts cmd/PowerShell/bash without profile or AutoRun suppression, so user-writable startup files run as administrator | 已修复 | 45deaaf2 | 提权shell追加/profile抑制标志 |
 | F-697b26a88b | 中 | `backend/session/mongodb_session.go:259` | MongoDB Find loads an unbounded number of documents into memory | 已修复 | edf51c2a | Find页大小上限5000 |
 | F-fe832495af | 中 | `backend/session/monitor_session.go:651` | Monitor polls and hardware probes read the whole remote reply with no size cap and no local deadline | 未开始 | | |
 | F-f108edcf34 | 中 | `backend/session/password_prompt.go:273` | screenLineTracker keeps the current terminal line with no size cap, so remote output grows it without bound | 已修复 | 562fe6c8 | 行缓冲上限4096+列钳制 |
