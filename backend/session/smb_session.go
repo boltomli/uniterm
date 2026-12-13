@@ -876,14 +876,29 @@ func (s *SMBSession) ResumeTransfer(taskID string) error {
 
 // calcSmbRemoteDirSize recursively sums up all file sizes under a remote SMB directory.
 func (s *SMBSession) calcSmbRemoteDirSize(share smbShare, remoteDir string) (int64, error) {
+	return s.calcSmbRemoteDirSizeWalk(share, remoteDir, 0, &walkBudget{})
+}
+
+func (s *SMBSession) calcSmbRemoteDirSizeWalk(share smbShare, remoteDir string, depth int, budget *walkBudget) (int64, error) {
+	if err := checkWalkDepth(depth); err != nil {
+		return 0, err
+	}
 	var total int64
 	entries, err := share.ReadDir(remoteDir)
 	if err != nil {
 		return 0, err
 	}
+	if err := budget.spend(len(entries)); err != nil {
+		return 0, err
+	}
 	for _, e := range entries {
+		// The listing name is server-controlled; only a plain component may be
+		// joined onto the walked directory and recursed into (F-6e2c59c929).
+		if err := checkWalkChildName(e.Name()); err != nil {
+			continue
+		}
 		if e.IsDir() {
-			sub, err := s.calcSmbRemoteDirSize(share, smbJoin(remoteDir, e.Name()))
+			sub, err := s.calcSmbRemoteDirSizeWalk(share, smbJoin(remoteDir, e.Name()), depth+1, budget)
 			if err != nil {
 				return 0, err
 			}

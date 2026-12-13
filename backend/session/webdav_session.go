@@ -573,18 +573,33 @@ func (s *WebDAVSession) ResumeTransfer(taskID string) error {
 
 // calcWebdavRemoteDirSize recursively sums up all file sizes under a remote WebDAV directory.
 func (s *WebDAVSession) calcWebdavRemoteDirSize(client webdavClient, remoteDir string) (int64, error) {
+	return s.calcWebdavRemoteDirSizeWalk(client, remoteDir, 0, &walkBudget{})
+}
+
+func (s *WebDAVSession) calcWebdavRemoteDirSizeWalk(client webdavClient, remoteDir string, depth int, budget *walkBudget) (int64, error) {
+	if err := checkWalkDepth(depth); err != nil {
+		return 0, err
+	}
 	var total int64
 	entries, err := client.ReadDir(remoteDir)
 	if err != nil {
 		return 0, err
 	}
+	if err := budget.spend(len(entries)); err != nil {
+		return 0, err
+	}
 	for _, e := range entries {
 		// Servers may list "." and ".."; recursing on them never terminates.
+		// Any other non-component name is refused for the same reason
+		// (F-788caa935a).
 		if name := e.Name(); name == "." || name == ".." {
 			continue
 		}
+		if err := checkWalkChildName(e.Name()); err != nil {
+			continue
+		}
 		if e.IsDir() {
-			sub, err := s.calcWebdavRemoteDirSize(client, path.Join(remoteDir, e.Name()))
+			sub, err := s.calcWebdavRemoteDirSizeWalk(client, path.Join(remoteDir, e.Name()), depth+1, budget)
 			if err != nil {
 				return 0, err
 			}

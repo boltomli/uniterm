@@ -2,7 +2,6 @@ package session
 
 import (
 	"bufio"
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -228,8 +227,13 @@ func (s *SCPSession) runCommand(cmd string, timeout time.Duration) (string, erro
 	}
 	ch := make(chan execOutcome, 1)
 	go func() {
-		out, runErr := sess.Output(cmd)
-		ch <- execOutcome{out: string(out), err: runErr}
+		// The remote chooses how much output to produce; cap it so a one-shot
+		// listing helper cannot buffer without bound
+		// (F-8ef71d8ecf).
+		out := newCappedBuffer(maxSCPRunCommandBytes)
+		sess.Stdout = out
+		runErr := sess.Run(cmd)
+		ch <- execOutcome{out: out.String(), err: runErr}
 	}()
 	select {
 	case oc := <-ch:
@@ -1190,17 +1194,36 @@ func sanitizeScpName(name string) string {
 // --- Local size helpers ---
 
 // dirStatsRemote returns the recursive byte total and file count of a remote
-// directory tree (one `ls -la` round trip per directory).
+// directory tree (one `ls -la` round trip per directory). The walk is bounded:
+// depth, entry count and listed names come from the remote endpoint
+// (F-7d3ffd8605).
 func (s *SCPSession) dirStatsRemote(dir string) (int64, int, error) {
+	return s.dirStatsRemoteWalk(dir, 0, &walkBudget{})
+}
+
+func (s *SCPSession) dirStatsRemoteWalk(dir string, depth int, budget *walkBudget) (int64, int, error) {
+	if err := checkWalkDepth(depth); err != nil {
+		return 0, 0, err
+	}
 	out, err := s.runCommand("ls -la "+shellEscape(dir), 25*time.Second)
 	if err != nil {
 		return 0, 0, err
 	}
+	entries := parseLsLongListing(out)
+	if err := budget.spend(len(entries)); err != nil {
+		return 0, 0, err
+	}
 	var total int64
 	var files int
-	for _, e := range parseLsLongListing(out) {
+	for _, e := range entries {
+		// Only a plain single component may be joined and recursed into: a
+		// listing name like "x/.." would resolve back to this directory and
+		// re-walk it forever (F-7d3ffd8605).
+		if err := checkWalkChildName(e.Name); err != nil {
+			continue
+		}
 		if strings.HasPrefix(e.Mode, "d") {
-			sz, n, err := s.dirStatsRemote(path.Join(dir, e.Name))
+			sz, n, err := s.dirStatsRemoteWalk(path.Join(dir, e.Name), depth+1, budget)
 			if err != nil {
 				return 0, 0, err
 			}
@@ -1505,9 +1528,12 @@ func (s *SCPSession) GetContent(remotePath string) ([]byte, error) {
 	}
 	ch := make(chan outcome, 1)
 	go func() {
-		var buf bytes.Buffer
-		err := s.scpFetchFile(rp, &buf, nil, nil, nil)
-		ch <- outcome{b: buf.Bytes(), err: err}
+		// capWriter stops the fetch once the file passes the editor limit, so
+		// a server-declared size cannot grow this buffer without bound
+		// (F-8ef71d8ecf).
+		buf := newCappedBuffer(maxEditorFileBytes)
+		err := s.scpFetchFile(rp, buf, nil, nil, nil)
+		ch <- outcome{b: []byte(buf.String()), err: err}
 	}()
 	select {
 	case out := <-ch:
@@ -1601,3 +1627,7 @@ func (s *SCPSession) ResumeTransfer(taskID string) error {
 	s.emitTransferResumed(task)
 	return nil
 }
+
+// maxSCPRunCommandBytes bounds a one-shot `ls -la` helper's stdout (a listing
+// of one directory; F-8ef71d8ecf).
+const maxSCPRunCommandBytes = 4 << 20

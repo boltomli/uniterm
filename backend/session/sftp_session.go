@@ -1426,6 +1426,13 @@ func copyLocalFileContents(src, dst string, mode os.FileMode) error {
 }
 
 func (s *SFTPSession) rmRecursive(p string) error {
+	return s.rmRecursiveWalk(p, 0, &walkBudget{})
+}
+
+func (s *SFTPSession) rmRecursiveWalk(p string, depth int, budget *walkBudget) error {
+	if err := checkWalkDepth(depth); err != nil {
+		return err
+	}
 	// Lstat, not Stat: a symlink to a directory must be removed as a link,
 	// never recursed into — Stat follows it and deleting through it wipes the
 	// link target's contents (security.md: "shared -> /srv/data").
@@ -1438,9 +1445,15 @@ func (s *SFTPSession) rmRecursive(p string) error {
 		if err != nil {
 			return err
 		}
+		if err := budget.spend(len(infos)); err != nil {
+			return err
+		}
 		for _, info := range infos {
+			if err := checkWalkChildName(info.Name()); err != nil {
+				continue
+			}
 			childPath := joinRemotePath(p, info.Name())
-			if err := s.rmRecursive(childPath); err != nil {
+			if err := s.rmRecursiveWalk(childPath, depth+1, budget); err != nil {
 				return err
 			}
 		}
@@ -1450,14 +1463,27 @@ func (s *SFTPSession) rmRecursive(p string) error {
 }
 
 func (s *SFTPSession) dirSizeRemote(dir string) (int64, error) {
+	return s.dirSizeRemoteWalk(dir, 0, &walkBudget{})
+}
+
+func (s *SFTPSession) dirSizeRemoteWalk(dir string, depth int, budget *walkBudget) (int64, error) {
+	if err := checkWalkDepth(depth); err != nil {
+		return 0, err
+	}
 	infos, err := s.sftpClient.ReadDir(dir)
 	if err != nil {
 		return 0, err
 	}
+	if err := budget.spend(len(infos)); err != nil {
+		return 0, err
+	}
 	var total int64
 	for _, fi := range infos {
+		if err := checkWalkChildName(fi.Name()); err != nil {
+			continue
+		}
 		if fi.IsDir() {
-			sz, err := s.dirSizeRemote(joinRemotePath(dir, fi.Name()))
+			sz, err := s.dirSizeRemoteWalk(joinRemotePath(dir, fi.Name()), depth+1, budget)
 			if err != nil {
 				return 0, err
 			}
