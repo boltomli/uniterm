@@ -4734,7 +4734,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-de3987ea13 | 中 | `backend/importer/group.go:40` | groupPathFor has no cycle guard, so a .utm export whose group ParentId values form a loop hangs the import and grows memory without bound | 已修复 | a14898c3 | groupPathFor加visited集 |
 | X-fd5d4ad9a7 | 中 | `backend/importer/sanitize.go:13` | An imported .utm connection keeps ftpSkipVerify and ftpEncryption, so an import silently disables FTPS certificate verification | 已修复 | a14898c3 | 清空各skipVerify(保留ftpEncryption) |
 | X-e8128d2f8a | 中 | `backend/importer/sanitize.go:16` | Imported .utm connection keeps x11Forwarding, so opening it lends the operator's X display to the host the file chose | 已修复 | a14898c3 | 清空X11/agent转发 |
-| F-c39e4fe8c5 | 中 | `backend/importer/xshell.go:41` | parseXshell decompresses every ZIP entry without a size or count limit | 未开始 | | |
+| F-c39e4fe8c5 | 中 | `backend/importer/xshell.go:41` | parseXshell decompresses every ZIP entry without a size or count limit | 已修复 | 23fe74b4 | 条目数/大小上限 |
 | X-fdde44177a | 中 | `backend/k8s/exec.go:41` | The Kubernetes exec WebSocket has no read limit, so one frame from the cluster API is buffered whole | 已修复 | 73029112 | WS帧4MiB读限 |
 | F-da7ba6986d | 中 | `backend/k8s/exec.go:159` | Pod exec stdout is accumulated without a byte cap and the completion marker is re-scanned over the whole buffer on every frame | 已修复 | 73029112 | exec输出8MiB上限 |
 | F-403899c087 | 中 | `backend/localsrv/ftp.go:153` | FTP control connection reads an unbounded command line and spawns an unbounded number of connection goroutines | 已修复 | 980b265c | 控制行上限+连接数上限 |
