@@ -39,13 +39,15 @@ func LaunchMstsc(opts MstscOptions) error {
 
 	var b strings.Builder
 	// "full address" without the port plus a separate "server port" entry is
-	// the pair mstsc itself writes for non-default ports.
-	fmt.Fprintf(&b, "full address:s:%s\r\n", opts.Host)
+	// the pair mstsc itself writes for non-default ports. Every value is
+	// sanitised: the .rdp file is line-oriented, so a newline in an imported
+	// connection would inject further mstsc directives (F-0291969d19).
+	fmt.Fprintf(&b, "full address:s:%s\r\n", rdpFileValue(opts.Host))
 	fmt.Fprintf(&b, "server port:i:%d\r\n", port)
-	if user != "" {
+	if user := rdpFileValue(user); user != "" {
 		fmt.Fprintf(&b, "username:s:%s\r\n", user)
 	}
-	if domain != "" {
+	if domain := rdpFileValue(domain); domain != "" {
 		fmt.Fprintf(&b, "domain:s:%s\r\n", domain)
 	}
 	if opts.Admin {
@@ -61,4 +63,15 @@ func LaunchMstsc(opts MstscOptions) error {
 	// As a GUI program mstsc never opens a console window anyway.
 	cmd := exec.Command("mstsc.exe", path)
 	return cmd.Start()
+}
+
+// rdpFileValue sanitises one .rdp directive value. The file is line-oriented
+// ("key:s:value\r\n"), so CR/LF (and the NUL byte some parsers stop at) would
+// let an attacker-authored connection inject further mstsc directives such as
+// "alternate shell" or "shell working directory" (F-0291969d19).
+func rdpFileValue(v string) string {
+	v = strings.TrimSpace(v)
+	v = strings.ReplaceAll(v, "\r", "")
+	v = strings.ReplaceAll(v, "\n", "")
+	return strings.ReplaceAll(v, "\x00", "")
 }
