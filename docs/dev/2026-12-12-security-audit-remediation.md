@@ -4762,8 +4762,8 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-aab692465e | 中 | `backend/session/redis_session.go:424` | parseScanReply panics on a SCAN reply whose second element is not an array | 已修复 | 011ec958 | 非数组返回error |
 | F-c0149ad603 | 中 | `backend/session/s3_session.go:648` | S3 GetContent reads the whole object into memory with no size limit and no timeout | 已修复 | d1e43d26 | readAllCapped限流 |
 | F-a5d771a93b | 中 | `backend/session/s3_session.go:913` | S3 listing accumulates every page of a hostile endpoint with no cap on keys or pages | 已修复 | edf51c2a | 分页500页/10万条上限 |
-| F-7d3ffd8605 | 中 | `backend/session/scp_session.go:1203` | SCP recursive download size scan recurses on server-supplied names with no depth limit and no name check | 未开始 | | |
-| F-8ef71d8ecf | 中 | `backend/session/scp_session.go:1494` | SCP content read buffers the server-declared size and keeps reading after the caller times out | 未开始 | | |
+| F-7d3ffd8605 | 中 | `backend/session/scp_session.go:1203` | SCP recursive download size scan recurses on server-supplied names with no depth limit and no name check | 已修复 | 2defe303 | 深度64/20万条上限+名单检查 |
+| F-8ef71d8ecf | 中 | `backend/session/scp_session.go:1494` | SCP content read buffers the server-declared size and keeps reading after the caller times out | 已修复 | 2defe303 | cappedBuffer限流 |
 | F-54c69dcdb6 | 中 | `backend/session/sftp_session.go:270` | SFTP exec fallback skips login noise with an unbounded, deadline-free read | 已修复 | edf51c2a | 扫描上限256KiB+30s定时器 |
 | F-b06b727edc | 中 | `backend/session/sftp_session.go:537` | SFTP connect reads remote /etc/passwd and /etc/group with no size bound | 已修复 | 562fe6c8 | 远程文本读取限4MiB |
 | F-05b7a43870 | 中 | `backend/session/sftp_session.go:1023` | SFTP GetContent buffers a whole remote file in memory with no cap, unlike its local and WSL siblings | 已修复 | d1e43d26 | readAllCapped限流 |
@@ -4871,12 +4871,12 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-36354939ff | 低 | `backend/session/redis_session.go:713` | Uncapped Redis reads let a hostile server drive unbounded memory in the backend | 未开始 | | |
 | F-1819568034 | 低 | `backend/session/s3_session.go:1325` | S3 ranged download follows redirects from the endpoint to arbitrary URLs | 未开始 | | |
 | F-77f955274b | 低 | `backend/session/scp_session.go:960` | SCP tree download writes each file directly under its final name instead of staging through .part | 未开始 | | |
-| F-1891c98281 | 低 | `backend/session/sftp_session.go:1436` | Recursive SFTP download pre-walks the whole remote tree with no depth, count or time bound | 未开始 | | |
-| F-6e2c59c929 | 低 | `backend/session/smb_session.go:885` | SMB directory-size walk recurses on server-controlled listings with no depth or cycle limit | 未开始 | | |
+| F-1891c98281 | 低 | `backend/session/sftp_session.go:1436` | Recursive SFTP download pre-walks the whole remote tree with no depth, count or time bound | 已修复 | 2defe303 | 同上 |
+| F-6e2c59c929 | 低 | `backend/session/smb_session.go:885` | SMB directory-size walk recurses on server-controlled listings with no depth or cycle limit | 已修复 | 2defe303 | 同上 |
 | X-00fbe152ca | 低 | `backend/session/tunnel_forward.go:537` | Upstream SOCKS5 negotiation for the first SSH hop has no deadline or cancel-close in this repository, so a hostile proxy stalls WebProxyStart indefinitely | 未开始 | | |
 | F-3fc1bf9c06 | 低 | `backend/session/tunnel_forward.go:602` | Tunnel accept loop and pipe bound neither concurrent connections nor connection lifetime | 未开始 | | |
 | F-b13ea548b8 | 低 | `backend/session/tunnel_forward.go:834` | No limit on failed SOCKS5 username/password attempts on an exposed dynamic tunnel | 未开始 | | |
-| F-788caa935a | 低 | `backend/session/webdav_session.go:580` | WebDAV recursive download follows the server's directory tree with no depth or cycle bound | 未开始 | | |
+| F-788caa935a | 低 | `backend/session/webdav_session.go:580` | WebDAV recursive download follows the server's directory tree with no depth or cycle bound | 已修复 | 2defe303 | 同上 |
 | F-9f3f34b004 | 低 | `backend/store/filestore.go:94` | Credential reset silently skips a legacy array-shaped connections.json, leaving its secrets on disk | 未开始 | | |
 | X-b20f57a13f | 低 | `backend/store/skills_store.go:966` | A skill bundle import replaces a same-named skill even when it is locked, with no collision check | 未开始 | | |
 | F-6a36f642c6 | 低 | `backend/store/terminal_history_store.go:113` | Terminal history cap is applied after a quadratic dedup over the caller-supplied entry list | 未开始 | | |
