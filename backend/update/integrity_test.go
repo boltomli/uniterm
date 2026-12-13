@@ -482,3 +482,59 @@ func TestApplyBinaryRejectsTamperedExtractedBinary(t *testing.T) {
 		t.Error("rejected apply left a backup next to the running executable")
 	}
 }
+
+// Regression (2026-12-12 audit F-9f045d1db5): the signature asset must obey the
+// same release-host allow-list as the checksums it signs, otherwise the release
+// metadata turns the fetch into an SSRF primitive.
+func TestFetchChecksumsRejectsOffHostSignatureURL(t *testing.T) {
+	validSums := []byte(strings.Repeat("a", 64) + "  uniterm-linux-amd64-v1.tar.gz\n")
+	key := withTestKey(t)
+	validSig, err := SignChecksums(validSums, key)
+	if err != nil {
+		t.Fatalf("SignChecksums: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/valid.txt":
+			_, _ = w.Write(validSums)
+		case "/valid.txt.sig":
+			_, _ = w.Write([]byte(validSig))
+		default:
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("UNITERM_UPDATE_API_BASE", srv.URL)
+
+	// A hostile signature URL must fail closed: no checksums, and an error.
+	sums, err := fetchChecksums(&release{Assets: []releaseAsset{
+		{Name: "checksums.txt", BrowserDownloadURL: srv.URL + "/valid.txt"},
+		{Name: "checksums.txt.sig", BrowserDownloadURL: "https://evil.example/checksums.txt.sig"},
+	}})
+	if err == nil {
+		t.Fatal("off-host signature URL was accepted")
+	}
+	if len(sums) != 0 {
+		t.Fatalf("off-host signature URL still produced checksums: %v", sums)
+	}
+}
+
+// Regression (2026-12-12 audit X-f268af2008): the anti-downgrade floor the
+// download path applies.
+func TestVersionGreaterForDowngradeFloor(t *testing.T) {
+	cases := []struct {
+		latest, current string
+		want            bool
+	}{
+		{"v1.10.0", "v1.9.0", true},
+		{"1.9.1", "1.9.0", true},
+		{"v1.9.0", "v1.9.0", false},     // equal is not an update
+		{"v1.8.0", "v1.9.0", false},     // replayed older release
+		{"v1.9.0-rc1", "v1.9.0", false}, // pre-release is lower
+	}
+	for _, c := range cases {
+		if got := VersionGreater(c.latest, c.current); got != c.want {
+			t.Errorf("VersionGreater(%q, %q) = %v, want %v", c.latest, c.current, got, c.want)
+		}
+	}
+}

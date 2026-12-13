@@ -3583,6 +3583,14 @@ func (a *App) DownloadUpdate() error {
 	if len(info.Assets) == 0 {
 		return errors.New("no update assets available")
 	}
+	// Anti-downgrade floor: the checksums signature proves the bytes came from
+	// a release we published, not that the release is newer than the one
+	// running. A replayed (older) signed release would otherwise stage and
+	// install cleanly, so only a strictly newer version may be staged
+	// (X-f268af2008).
+	if !update.VersionGreater(info.Latest, Version) {
+		return fmt.Errorf("refusing to install %s: it is not newer than the running %s", info.Latest, Version)
+	}
 	_, err := updateManager.Download(info.Assets, a.emitUpdateProgress)
 	return err
 }

@@ -441,6 +441,14 @@ func fetchChecksums(rel *release) (map[string]string, error) {
 		log.Writef("[update] release has no checksums.txt.sig; refusing unsigned checksums (fail closed)")
 		return map[string]string{}, nil
 	}
+	// The signature asset gets the same transport policy as the checksums it
+	// signs: without it the release metadata could point the fetch at any
+	// scheme/host (a metadata-driven SSRF) while the signature itself is still
+	// required to verify (F-9f045d1db5).
+	if err := validateAssetURL(sigURL); err != nil {
+		log.Writef("[update] skipping checksums.txt.sig: %v (fail closed)", err)
+		return map[string]string{}, err
+	}
 	sig, err := fetchReleaseAsset(ctx, sigURL, "checksums.txt.sig")
 	if err != nil {
 		log.Writef("[update] checksums signature fetch failed: %v (fail closed)", err)
@@ -650,4 +658,13 @@ func Check(currentVersion, source string) (*UpdateInfo, error) {
 	log.Writef("[update] %d candidate asset(s) for channel %s", len(result.Assets), DetectChannel())
 
 	return &result, nil
+}
+
+// VersionGreater reports whether latest is strictly newer than current, using
+// the same SemVer precedence the update check uses. Exported so the download
+// path can enforce an anti-downgrade floor: a signature proves the bytes come
+// from a release we published, not that the release is newer than the running
+// one (X-f268af2008).
+func VersionGreater(latest, current string) bool {
+	return versionGreater(latest, current)
 }
