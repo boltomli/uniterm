@@ -4779,8 +4779,8 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-3b38f0ad19 | 中 | `backend/sync/git.go:339` | No size bound on objects accepted from the sync git remote; blobs are inflated fully into memory before any password check | 未开始 | | |
 | X-629d681344 | 中 | `backend/sync/snapshot_sync.go:98` | Snapshot sync silently adopts a replayed older remote snapshot, resurrecting deleted or rotated config | 未开始 | | |
 | X-0e9891b53e | 中 | `backend/sync/webdav.go:66` | WebDAV sync fetch reads the whole remote body into memory with no size cap | 未开始 | | |
-| F-9f045d1db5 | 中 | `backend/update/checker.go:444` | checksums.txt.sig URL is fetched without the release-host allow-list (SSRF from release metadata) | 未开始 | | |
-| X-f268af2008 | 中 | `backend/update/checker.go:449` | Signature-verified checksums are not bound to a release, so any earlier signed release can be replayed as the newest update and installed | 未开始 | | |
+| F-9f045d1db5 | 中 | `backend/update/checker.go:444` | checksums.txt.sig URL is fetched without the release-host allow-list (SSRF from release metadata) | 已修复 | e9edc6a0 | sig URL走同一白名单 |
+| X-f268af2008 | 中 | `backend/update/checker.go:449` | Signature-verified checksums are not bound to a release, so any earlier signed release can be replayed as the newest update and installed | 已修复 | e9edc6a0 | 下载前拒绝非更新版本(反降级) |
 | X-91402d98f7 | 中 | `backend/webproxy/webproxy.go:161` | A proxied page can start an unbounded number of backend web proxies and SSH exit chains, one per forged popup message | 已修复 | c984c413 | 并发代理上限32 |
 | F-34a48da383 | 中 | `backend/webproxy/webproxy.go:216` | Loopback web proxy forwards any local request into the tunnelled target: no per-listen token and no Host/Origin check | 未开始 | | |
 | F-b85fc96ef2 | 中 | `build/android/app/src/main/AndroidManifest.xml:28` | Android backup includes the uniTerm data directory, so terminal recordings, connection metadata and known_hosts leave the app sandbox | 未开始 | | |
