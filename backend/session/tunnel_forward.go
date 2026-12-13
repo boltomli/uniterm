@@ -547,11 +547,28 @@ func dialFirstHopContext(ctx context.Context, addr string, upstream *SocksProxy)
 		if upstream.User != "" {
 			auth = &proxy.Auth{User: upstream.User, Password: upstream.Pass}
 		}
-		d, err := proxy.SOCKS5("tcp", proxyAddr, auth, &net.Dialer{Timeout: 30 * time.Second})
+		// The SOCKS5 negotiation is NOT covered by the dialer timeout: x/net/proxy
+		// performs it on the dialed connection with no deadline of its own, so a
+		// hostile proxy stalls the caller (WebProxyStart, session start) forever
+		// (X-00fbe152ca). The connection carries a deadline through the
+		// handshake, and the whole dial is bounded by a context too.
+		dialCtx, cancel := context.WithTimeout(ctx, firstHopDialTimeout)
+		defer cancel()
+		d, err := proxy.SOCKS5("tcp", proxyAddr, auth, &deadlineDialer{
+			inner:    &net.Dialer{Timeout: firstHopDialTimeout},
+			deadline: time.Now().Add(firstHopDialTimeout),
+		})
 		if err != nil {
 			return nil, err
 		}
-		return d.(proxy.ContextDialer).DialContext(ctx, "tcp", addr)
+		conn, err := d.(proxy.ContextDialer).DialContext(dialCtx, "tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+		// The deadline was only for the negotiation; the caller uses the
+		// connection for a long-lived SSH session.
+		_ = conn.SetDeadline(time.Time{})
+		return conn, nil
 	case "http":
 		return dialHTTPConnectContext(ctx, proxyAddr, upstream, addr)
 	default:
@@ -949,4 +966,25 @@ func socksAuthGuard() *utils.PeerAuthGuard {
 		socksAuthGuardVal = utils.NewPeerAuthGuard(socksAuthFailureMax, socksAuthFailureWindow, socksAuthFailureHold)
 	})
 	return socksAuthGuardVal
+}
+
+// firstHopDialTimeout bounds dialing the chain's first hop, including the
+// upstream proxy negotiation.
+const firstHopDialTimeout = 30 * time.Second
+
+// deadlineDialer applies a read/write deadline to every connection it returns,
+// so a proxy handshake performed on that connection cannot stall. Callers clear
+// the deadline once the negotiation completed.
+type deadlineDialer struct {
+	inner    *net.Dialer
+	deadline time.Time
+}
+
+func (d *deadlineDialer) Dial(network, addr string) (net.Conn, error) {
+	conn, err := d.inner.Dial(network, addr)
+	if err != nil {
+		return nil, err
+	}
+	_ = conn.SetDeadline(d.deadline)
+	return conn, nil
 }

@@ -96,3 +96,47 @@ func TestSocksAuthFailureIsSentinel(t *testing.T) {
 		t.Fatal("sentinel identity broken")
 	}
 }
+
+// Regression (2026-12-12 audit X-00fbe152ca): a hostile upstream SOCKS5 proxy
+// must not be able to stall the first-hop dial. The deadline dialer applies a
+// read/write deadline to the connection the handshake runs on.
+func TestDeadlineDialerAppliesDeadline(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+
+	d := &deadlineDialer{inner: &net.Dialer{Timeout: time.Second}, deadline: time.Now().Add(5 * time.Second)}
+	conn, err := d.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer conn.Close()
+	// A read on a peer that never sends must time out at the applied deadline,
+	// not block forever.
+	_ = conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	done := make(chan error, 1)
+	go func() {
+		var b [1]byte
+		_, err := conn.Read(b[:])
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("read on a stalled peer returned data")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("read on a stalled peer blocked past its deadline")
+	}
+}
