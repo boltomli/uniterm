@@ -707,6 +707,10 @@ watch(sessionId, async (sid) => {
 watch([files, cwd], () => {
   const pid = companionStore.activeFilesPanelId
   if (!pid) return
+  // Only cache a listing that belongs to the panel's CURRENT session: a
+  // response that resolved after the sidebar switched connections would
+  // otherwise show one host's directory under another (F-7619024f71).
+  if (panelStore.getPanel(pid)?.sessionId !== sessionId.value) return
   companionStore.setFileViewCache(pid, { cwd: cwd.value, files: files.value })
 })
 

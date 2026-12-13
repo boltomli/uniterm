@@ -309,12 +309,17 @@ async function loadRules() {
   loading.value = true
   try {
     const persisted = (await withSshAuthRetry<any[]>((cred) => FirewallListRules(connId, cred.user, cred.password))) || []
+    // A listing that resolved after the selection moved on belongs to the
+    // previous host; assigning it would show one host's rules under another
+    // (F-a6c26db363).
+    if (selectedRemoteConn.value !== connId) return
     savedRules.value = persisted.map(rule => ({ ...rule }))
     rules.value = persisted.map(rule => ({ ...rule }))
   } catch (e: any) {
+    if (selectedRemoteConn.value !== connId) return
     if (e?.message !== 'cancel') classifyError(e)
   } finally {
-    loading.value = false
+    if (selectedRemoteConn.value === connId) loading.value = false
   }
 }
 

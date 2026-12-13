@@ -348,8 +348,14 @@ const activeMode = ref<'remote' | 'local'>(props.mode || 'remote')
 
 const isLocal = computed(() => activeMode.value === 'local')
 
+// The dialog belongs to the session it was opened from: if the sidebar switches
+// connection while a read or a save is in flight, the result must not be applied
+// to (or written through) the new session (X-9d3889936a).
+const ownerSession = ref('')
+
 async function open(path: string, title: string, mode?: 'remote' | 'local') {
   activeMode.value = mode ?? props.mode ?? 'remote'
+  ownerSession.value = props.sessionId || ''
   editorPath.value = path
   editorTitle.value = title
   editorContent.value = ''
@@ -364,6 +370,9 @@ async function open(path: string, title: string, mode?: 'remote' | 'local') {
     const rawB64 = isLocal.value
       ? await SftpLocalGetContent(sid, path)
       : await SftpGetContent(sid, path)
+    // A read that resolved after the connection switched belongs to the old
+    // session; drop it instead of showing one host's file in the new tab.
+    if (ownerSession.value !== sid || !editorVisibleInternal) return
     const bytes = fromBase64(rawB64)
     if (isBinaryContent(bytes)) {
       close()
@@ -454,6 +463,10 @@ async function onExternal() {
 async function onSave(closeAfter: boolean) {
   const sid = props.sessionId
   if (!sid || !editorPath.value) return
+  if (ownerSession.value && ownerSession.value !== sid) {
+    msg.error(t('sftp.edit.sessionChanged'))
+    return
+  }
   saving.value = true
   try {
     flushEditorContent()

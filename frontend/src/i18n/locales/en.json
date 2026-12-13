@@ -495,6 +495,7 @@
   "sftp.dialog.newFileEmpty": "File name cannot be empty",
   "sftp.dialog.newFileInvalid": "File name cannot contain / or \\",
   "sftp.edit.binaryFile": "Cannot edit binary file",
+  "sftp.edit.sessionChanged": "The connection changed; reopen the file from the current session.",
   "sftp.edit.fileTooLarge": "File is too large to edit (>10 MB)",
   "sftp.edit.wrap": "Word wrap",
   "sftp.edit.fileLargeWarning": "File is large ({size}), open anyway?",

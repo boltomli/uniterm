@@ -224,9 +224,13 @@ function applySpaUrl(path: string) {
 }
 
 // Ask the SOURCE page (this tab's iframe) for its localStorage/sessionStorage
-// snapshot so a popup on a fresh origin can inherit the site session. The
-// injected script answers via postMessage; timeout guards against pages
-// where the script is not live.
+// snapshot.
+//
+// Retained but intentionally unused: the cross-origin popup path no longer
+// hands the source page's storage to a host the page chose
+// (F-0c4d484448). Same-origin popups share the source proxy, so they inherit
+// the session through the browser itself.
+//
 function requestStorageSnapshot(): Promise<{ local: Record<string, string>; session: Record<string, string> } | null> {
   return new Promise((resolve) => {
     const frame = frameRef.value
@@ -311,7 +315,14 @@ async function openProxiedTab(href: string, path: string) {
     // Capture the source page's storage snapshot BEFORE creating the popup —
     // cross-origin popups start on a fresh origin and the site's session
     // (localStorage keys like sid/username) lives only in the source origin.
-    const handoff = inherit ? null : await requestStorageSnapshot()
+    // Only a same-origin popup (which shares the source proxy anyway) may
+    // receive the source page's storage. A cross-origin popup is a host the
+    // page chose, so handing it the source tab's localStorage/sessionStorage
+    // would ship that session to an arbitrary target (F-0c4d484448).
+    // Nothing is handed to a popup: cross-origin targets are chosen by the
+    // page, and same-origin ones share the source proxy (F-0c4d484448).
+    void requestStorageSnapshot
+    const handoff: { local?: Record<string, string>; session?: Record<string, string> } | null = null
     const newPanel = panelStore.createPanel(config, 'web')
     // Popup tabs share the source tab's running proxy: same loopback origin
     // = same cookies + localStorage, so the site's session carries over and

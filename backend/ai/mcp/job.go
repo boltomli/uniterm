@@ -1308,10 +1308,18 @@ func (s *Screen) Text() string {
 	return strings.TrimRight(strings.Join(s.Lines(), "\n"), "\n")
 }
 
+// maxScreenTailLines bounds a head/tail request. The count arrives from an agent
+// tool argument and becomes a slice capacity, so an absurd value is clamped here
+// instead of trusted (X-a610341e66).
+const maxScreenTailLines = 10000
+
 // Tail returns at most the last n non-blank lines joined with "\n".
 func (s *Screen) Tail(n int) string {
 	if n <= 0 {
 		return ""
+	}
+	if n > maxScreenTailLines {
+		n = maxScreenTailLines
 	}
 	lines := s.Lines()
 	kept := make([]string, 0, n)

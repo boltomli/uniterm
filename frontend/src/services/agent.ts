@@ -727,12 +727,17 @@ function positiveMilliseconds(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
 }
 
+// MAX_TAIL_LINES mirrors the backend's maxScreenTailLines: the model chooses this
+// number and it becomes a Go slice capacity, so it is clamped on both sides
+// (X-a610341e66).
+const MAX_TAIL_LINES = 10000
+
 function nonNegativeLines(value: unknown, fallback: number, name: string): number {
   if (value === undefined || value === null) return fallback
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
     throw new InputValidationError(`${name} must be a non-negative integer`)
   }
-  return value
+  return Math.min(value, MAX_TAIL_LINES)
 }
 
 interface ExecuteCommandInput {
