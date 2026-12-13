@@ -103,7 +103,14 @@ type Options struct {
 // Proxy is one loopback reverse proxy instance. Create via Manager.
 type Proxy struct {
 	ID       string
-	LocalURL string // https://127.0.0.1:<port>
+	LocalURL string // https://127.0.0.<slot>:<port> — one address per proxy
+
+	// hostSlot is the last octet of the proxy's own loopback address. Each
+	// proxy gets its own 127.0.0.x so the browser scopes cookies per proxy:
+	// cookies are host-scoped, never port-scoped, so a shared 127.0.0.1 would
+	// let one web tab's session cookie reach another tab's target
+	// (F-30117ec765).
+	hostSlot int
 
 	// dial is written once in newProxy before Serve starts and never
 	// mutated afterwards, so no lock is needed to read it.
@@ -151,16 +158,67 @@ type Manager struct {
 	mu      sync.Mutex
 	proxies map[string]*Proxy
 	counter int
+	nextIP  int
+	usedIP  map[int]bool
 }
 
+const (
+	// webProxyIPFirst/webProxyIPLast bound the per-proxy loopback addresses:
+	// every 127.0.0.0/8 address is local, and the certificate carries SANs for
+	// this range (see InitTLS).
+	webProxyIPFirst = 2
+	webProxyIPLast  = 254
+	// webProxyMaxLive caps concurrently live proxies. A proxied page can ask
+	// for popups without a user gesture, and every popup costs a listener, a
+	// goroutine set and (on a tunnelled connection) a fresh SSH login chain on
+	// the jump host — X-91402d98f7.
+	webProxyMaxLive = 32
+)
+
 func NewManager() *Manager {
-	return &Manager{proxies: make(map[string]*Proxy)}
+	return &Manager{
+		proxies: make(map[string]*Proxy),
+		nextIP:  webProxyIPFirst,
+		usedIP:  make(map[int]bool),
+	}
+}
+
+// allocIPLocked returns the next free per-proxy loopback slot. Caller holds m.mu.
+func (m *Manager) allocIPLocked() (int, bool) {
+	for i := 0; i <= webProxyIPLast-webProxyIPFirst; i++ {
+		slot := webProxyIPFirst + (m.nextIP-webProxyIPFirst+i)%(webProxyIPLast-webProxyIPFirst+1)
+		if m.usedIP[slot] {
+			continue
+		}
+		m.nextIP = slot + 1
+		if m.nextIP > webProxyIPLast {
+			m.nextIP = webProxyIPFirst
+		}
+		m.usedIP[slot] = true
+		return slot, true
+	}
+	return 0, false
 }
 
 // Start creates and launches a new proxy for opts.
 func (m *Manager) Start(opts Options) (*Proxy, error) {
-	p, err := newProxy(opts)
+	m.mu.Lock()
+	if len(m.proxies) >= webProxyMaxLive {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("too many open web tabs (%d); close one and retry", webProxyMaxLive)
+	}
+	slot, ok := m.allocIPLocked()
+	if !ok {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("no free loopback address for a web tab")
+	}
+	m.mu.Unlock()
+
+	p, err := newProxy(opts, slot)
 	if err != nil {
+		m.mu.Lock()
+		delete(m.usedIP, slot)
+		m.mu.Unlock()
 		return nil, err
 	}
 	m.mu.Lock()
@@ -186,6 +244,7 @@ func (m *Manager) Stop(id string) bool {
 	p, ok := m.proxies[id]
 	if ok {
 		delete(m.proxies, id)
+		delete(m.usedIP, p.hostSlot)
 	}
 	m.mu.Unlock()
 	if ok {
@@ -208,20 +267,21 @@ func (m *Manager) StopAll() {
 	}
 }
 
-func newProxy(opts Options) (*Proxy, error) {
+func newProxy(opts Options, hostSlot int) (*Proxy, error) {
 	tgt, err := normalizeTarget(opts.Target)
 	if err != nil {
 		return nil, err
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.%d:0", hostSlot))
 	if err != nil {
 		return nil, fmt.Errorf("listen: %w", err)
 	}
 	p := &Proxy{
-		target:  tgt,
-		ln:      ln,
-		cleanup: opts.Cleanup,
-		dial:    opts.Dial,
+		target:   tgt,
+		ln:       ln,
+		cleanup:  opts.Cleanup,
+		dial:     opts.Dial,
+		hostSlot: hostSlot,
 	}
 
 	// One-shot storage handoff for popup tabs (consumed by the first HTML
@@ -364,7 +424,7 @@ func InitTLS() {
 			BasicConstraintsValid: true,
 			IsCA:                  true,
 			DNSNames:              []string{"localhost"},
-			IPAddresses:           []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
+			IPAddresses:           loopbackSANs(),
 		}
 		der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &key.PublicKey, key)
 		if err != nil {
@@ -643,10 +703,12 @@ func (p *Proxy) Current() string {
 
 // rewriteSetCookies drops the cookie attributes that cannot survive the
 // origin swap: Domain names the real host (the browser would reject the
-// cookie for 127.0.0.1), Secure requires https, and SameSite=None requires
-// Secure (an unpaired None gets the cookie dropped entirely). Cookies become
-// host-only for the loopback origin, which is exactly what we want: the
-// browser holds the jar, scoped per tab-proxy port.
+// cookie for a loopback address), Secure requires https, and SameSite=None
+// requires Secure (an unpaired None gets the cookie dropped entirely).
+// Cookies become host-only for the proxy's own loopback address. That host
+// scoping is what keeps two web tabs apart: cookies are never port-scoped, so
+// a shared host would send one tab's session cookie to another tab's target
+// (F-30117ec765 — every proxy therefore listens on its own 127.0.0.<slot>).
 // rewriteSetCookies rewrites each Set-Cookie so it survives in the embedded
 // browser. The iframe is a THIRD-PARTY context relative to the app window's
 // origin, and the browser drops plain cookies set in third-party contexts —
@@ -655,10 +717,10 @@ func (p *Proxy) Current() string {
 // fix is CHIPS: Secure + SameSite=None + Partitioned are exactly the
 // attributes under which Chromium stores and sends a partitioned cookie
 // (partitioned per top-level site, which is the right scope for an embedded
-// browser). Domain is dropped (cookies become host-only for 127.0.0.1 — the
-// browser would otherwise reject a Domain naming the real host), Path is
-// pinned to /, and other attributes (HttpOnly, Max-Age, Expires...) are
-// kept. Requires the https loopback origin for Secure.
+// browser). Domain is dropped (cookies become host-only for the proxy's own
+// loopback address — the browser would otherwise reject a Domain naming the
+// real host), Path is pinned to /, and other attributes (HttpOnly, Max-Age,
+// Expires...) are kept. Requires the https loopback origin for Secure.
 func rewriteSetCookies(h http.Header) {
 	cookies := h.Values("Set-Cookie")
 	for i, v := range cookies {
@@ -931,4 +993,16 @@ func randHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// loopbackSANs lists the loopback addresses the loopback certificate covers:
+// 127.0.0.1/::1 for direct use and the whole per-proxy slot range so a
+// platform that verifies the hostname still accepts 127.0.0.<slot>.
+func loopbackSANs() []net.IP {
+	ips := make([]net.IP, 0, webProxyIPLast+2)
+	ips = append(ips, net.ParseIP("127.0.0.1"), net.ParseIP("::1"))
+	for slot := webProxyIPFirst; slot <= webProxyIPLast; slot++ {
+		ips = append(ips, net.ParseIP(fmt.Sprintf("127.0.0.%d", slot)))
+	}
+	return ips
 }

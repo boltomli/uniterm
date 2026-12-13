@@ -367,3 +367,60 @@ func TestInjectedScriptBalanced(t *testing.T) {
 		t.Errorf("injected script does not end with the IIFE invocation: %q", s[len(s)-24:])
 	}
 }
+
+// Regression (2026-12-12 audit F-30117ec765): every proxy must live on its own
+// loopback address, because browser cookies are host-scoped and never
+// port-scoped — sharing 127.0.0.1 sent one web tab's session cookie to another
+// tab's target.
+func TestEachProxyGetsItsOwnLoopbackHost(t *testing.T) {
+	m := NewManager()
+	defer m.StopAll()
+
+	seen := map[string]bool{}
+	for i := 0; i < 3; i++ {
+		p, err := m.Start(Options{Target: "https://bmc.example"})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		u, err := url.Parse(p.LocalURL)
+		if err != nil {
+			t.Fatalf("parse LocalURL %q: %v", p.LocalURL, err)
+		}
+		host := u.Hostname()
+		if !strings.HasPrefix(host, "127.0.0.") || host == "127.0.0.1" {
+			t.Fatalf("proxy host = %q, want a dedicated 127.0.0.<slot>", host)
+		}
+		if seen[host] {
+			t.Fatalf("two live proxies share the loopback host %q", host)
+		}
+		seen[host] = true
+	}
+}
+
+// Regression (2026-12-12 audit X-91402d98f7): a proxied page can request popups
+// without a gesture, and each one costs a listener plus (on a tunnelled
+// connection) an SSH chain — the manager must cap live proxies.
+func TestStartCapsLiveProxies(t *testing.T) {
+	m := NewManager()
+	defer m.StopAll()
+	for i := 0; i < webProxyMaxLive; i++ {
+		if _, err := m.Start(Options{Target: "https://bmc.example"}); err != nil {
+			t.Fatalf("Start #%d: %v", i, err)
+		}
+	}
+	if _, err := m.Start(Options{Target: "https://bmc.example"}); err == nil {
+		t.Fatal("Start accepted a proxy beyond the live cap")
+	}
+	// Freeing one makes room again.
+	first := ""
+	for id := range m.proxies {
+		first = id
+		break
+	}
+	if !m.Stop(first) {
+		t.Fatalf("Stop(%q) returned false", first)
+	}
+	if _, err := m.Start(Options{Target: "https://bmc.example"}); err != nil {
+		t.Fatalf("Start after Stop: %v", err)
+	}
+}
