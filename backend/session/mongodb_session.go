@@ -259,6 +259,11 @@ func (s *MongoSession) Find(dbName, collection, filterJSON string, skip, limit i
 	if limit <= 0 {
 		limit = 100
 	}
+	// The caller chooses the page size; it must not be able to make one query
+	// materialise an unbounded number of documents (F-697b26a88b).
+	if limit > maxMongoFindDocs {
+		limit = maxMongoFindDocs
+	}
 
 	var filter bson.M
 	if filterJSON != "" && filterJSON != "{}" {
@@ -635,3 +640,7 @@ func (s *MongoSession) DropDatabase(dbName string) error {
 
 	return client.Database(dbName).Drop(ctx)
 }
+
+// maxMongoFindDocs caps one Find page. The cursor is read into memory in one
+// go (cursor.All), so the page size is the memory bound.
+const maxMongoFindDocs = 5000

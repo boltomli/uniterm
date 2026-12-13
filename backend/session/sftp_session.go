@@ -249,6 +249,11 @@ func trySFTPExecFallback(client *ssh.Client, subsystemErr error) (*sftp.Client, 
 		sess.Close()
 		return nil, fmt.Errorf("fallback exec sftp-server: %w", err)
 	}
+	// Bound the wait for the marker: a hostile or wedged server must not stall
+	// the connect forever (F-54c69dcdb6). Closing the session unblocks the
+	// pending read.
+	stopTimer := time.AfterFunc(sftpFallbackMarkerTimeout, func() { _ = sess.Close() })
+	defer stopTimer.Stop()
 	// 跳过 marker 之前的全部噪声，把游标停在 SFTP 协议第一个字节。
 	clean := bufio.NewReader(stdoutRaw)
 	if err := skipToMarker(clean, sftpFallbackMarker); err != nil {
@@ -265,13 +270,19 @@ func trySFTPExecFallback(client *ssh.Client, subsystemErr error) (*sftp.Client, 
 
 // skipToMarker 从 r 逐行读，丢弃直到读到含 marker 的那一行为止（含该行）。
 // 之后 r 的读游标停在 marker 行的换行符之后，即 SFTP 协议流起点。
+//
+// The scan is bounded: login noise is a few KiB at most, and an unbounded read
+// here lets a hostile server stall the connect or grow the buffer without limit
+// (F-54c69dcdb6).
 func skipToMarker(r *bufio.Reader, marker string) error {
+	skipped := 0
 	for {
 		line, err := r.ReadString('\n')
+		skipped += len(line)
 		if strings.Contains(line, marker) {
 			return nil
 		}
-		if err != nil {
+		if err != nil || skipped > maxSFTPFallbackNoise {
 			return utils.UserErr("sftp_start_marker_missing")
 		}
 	}
@@ -1865,3 +1876,11 @@ func (s *SFTPSession) transferFile(task *TransferTask, localPath, remotePath, tf
 	defer dst.Close()
 	return s.copyFileUpload(task, dst, src)
 }
+
+const (
+	// maxSFTPFallbackNoise bounds the login-noise bytes the exec fallback skips
+	// before the SFTP protocol stream starts (F-54c69dcdb6).
+	maxSFTPFallbackNoise = 256 << 10
+	// sftpFallbackMarkerTimeout bounds the wait for that marker.
+	sftpFallbackMarkerTimeout = 30 * time.Second
+)

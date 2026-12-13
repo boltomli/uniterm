@@ -915,7 +915,15 @@ func (s *S3Session) listAllPaged(prefix, delimiter string) ([]simples3.Object, [
 	var objects []simples3.Object
 	var prefixes []string
 	token := ""
+	pages := 0
 	for {
+		// A hostile endpoint controls IsTruncated and the continuation token,
+		// so both the page count and the accumulated keys are bounded
+		// (F-a5d771a93b).
+		pages++
+		if pages > maxS3ListPages || len(objects)+len(prefixes) > maxS3ListEntries {
+			return nil, nil, fmt.Errorf("listing is too large to enumerate (%d entries, %d pages) — narrow the prefix", len(objects)+len(prefixes), pages)
+		}
 		input := simples3.ListInput{
 			Bucket:    s.bucket,
 			Prefix:    prefix,
@@ -1545,3 +1553,11 @@ func isS3Retryable(err error) bool {
 		strings.Contains(msg, "connection reset") ||
 		strings.Contains(msg, "EOF")
 }
+
+const (
+	// maxS3ListPages bounds the pagination loop: a hostile endpoint decides
+	// whether the listing is truncated and what token to return.
+	maxS3ListPages = 500
+	// maxS3ListEntries bounds the accumulated keys/prefixes of one listing.
+	maxS3ListEntries = 100_000
+)
