@@ -4703,7 +4703,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | F-862ab48a0d | 高 | `backend/importer/sanitize.go:16` | Imported connections keep ShellPath/ShellArgs, so a crafted .utm runs a local command when the connection is opened | 已修复 | a14898c3 | 清空ShellPath/Args/Cwd |
 | F-8b6d0ac0c1 | 高 | `backend/session/rdp_session.go:725` | RDP over a jump host checks the certificate pin under the rewritten 127.0.0.1 address, so pinning is skipped and CredSSP binds to an attacker's key | 已修复 | d151cbaf | pin/SNI改用隧道前目标 |
 | X-f5cf4e49b8 | 高 | `backend/sync/sync_service.go:226` | Sync target can be repointed through SyncSaveConfig, and the stored sync remote secret is then sent to the new host | 已修复 | b36d5714 | 目标字段write-once+requireUnlocked |
-| F-30117ec765 | 高 | `backend/webproxy/webproxy.go:666` | Rewritten appliance cookies become host-only for 127.0.0.1 and are sent to every other web-tab target | 未开始 | | |
+| F-30117ec765 | 高 | `backend/webproxy/webproxy.go:666` | Rewritten appliance cookies become host-only for 127.0.0.1 and are sent to every other web-tab target | 已修复 | c984c413 | 每个代理独占127.0.0.x地址 |
 | F-d59378343d | 高 | `build/android/app/src/main/java/com/wails/app/MainActivity.java:301` | JavaScript native bridge is attached to the WebView for every frame, so a cross-origin frame in the webview gets the whole Go binding surface | 未开始 | | |
 | X-0484996c73 | 高 | `cmd/uniterm-gateway/main.go:580` | All tenant workers share the container loopback and only /api/web carries a token, so a tenant-controlled outbound request reaches another tenant's unauthentica | 未开始 | | |
 | X-f0985f8e82 | 高 | `cmd/uniterm-gateway/main.go:712` | Gateway accepts any listener on the port it reserved as the tenant's worker | 未开始 | | |
@@ -4781,7 +4781,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | X-0e9891b53e | 中 | `backend/sync/webdav.go:66` | WebDAV sync fetch reads the whole remote body into memory with no size cap | 未开始 | | |
 | F-9f045d1db5 | 中 | `backend/update/checker.go:444` | checksums.txt.sig URL is fetched without the release-host allow-list (SSRF from release metadata) | 未开始 | | |
 | X-f268af2008 | 中 | `backend/update/checker.go:449` | Signature-verified checksums are not bound to a release, so any earlier signed release can be replayed as the newest update and installed | 未开始 | | |
-| X-91402d98f7 | 中 | `backend/webproxy/webproxy.go:161` | A proxied page can start an unbounded number of backend web proxies and SSH exit chains, one per forged popup message | 未开始 | | |
+| X-91402d98f7 | 中 | `backend/webproxy/webproxy.go:161` | A proxied page can start an unbounded number of backend web proxies and SSH exit chains, one per forged popup message | 已修复 | c984c413 | 并发代理上限32 |
 | F-34a48da383 | 中 | `backend/webproxy/webproxy.go:216` | Loopback web proxy forwards any local request into the tunnelled target: no per-listen token and no Host/Origin check | 未开始 | | |
 | F-b85fc96ef2 | 中 | `build/android/app/src/main/AndroidManifest.xml:28` | Android backup includes the uniTerm data directory, so terminal recordings, connection metadata and known_hosts leave the app sandbox | 未开始 | | |
 | X-c0df818650 | 中 | `build/android/app/src/main/java/com/wails/app/MainActivity.java:644` | Android frame bridge plus wails.saveDocument deletes and copies any file the app can reach, without the cache-dir check its sibling handler has | 未开始 | | |
