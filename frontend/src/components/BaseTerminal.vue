@@ -174,6 +174,7 @@
 
 <script setup lang="ts">
 import { lucideSize } from '../utils/lucideSize'
+import { quoteShellArg } from '../utils/shellQuote'
 import { ref, computed, onMounted, onBeforeUnmount, onUnmounted, onActivated, onDeactivated, watch, nextTick } from 'vue'
 import type { Terminal } from '@xterm/xterm'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -755,8 +756,10 @@ function toShellPath(nativePath: string, shellPath?: string): string {
   } else {
     converted = nativePath
   }
-  // Quote paths with spaces so the shell treats them as a single argument
-  return converted.includes(' ') ? `"${converted}"` : converted
+  // Quote the argument for the receiving shell: an unquoted path containing a
+  // space, `;`, `$(...)` or a newline would be executed by the shell instead of
+  // typed as an argument (F-979ac79a5f). Control characters are stripped first.
+  return quoteShellArg(converted, shellPath)
 }
 
 // Called with real absolute paths from the native OS file-drop event.

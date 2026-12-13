@@ -179,6 +179,7 @@ import { ElMessageBox } from 'element-plus'
 import { useI18n } from '../i18n'
 import { msg } from '../services/message'
 import { backendErrorText } from '../utils/backendError'
+import { quoteShellArg } from '../utils/shellQuote'
 import { fileTransferProto, fileTransferDisabled } from '../utils/fileTransferUtils'
 import { useCompanionStore } from '../stores/companionStore'
 import { usePanelStore } from '../stores/panelStore'
@@ -525,7 +526,10 @@ function onCopyPathToTerminal(text: string) {
   const sid = pid ? panelStore.getPanel(pid)?.sessionId : null
   if (!sid) return
   // Path only — no trailing newline, so the user can complete the command.
-  queuedSessionWrite(sid, text)
+  // The name is chosen by the remote host, so it is quoted as one shell
+  // argument (control characters stripped) before it reaches the PTY
+  // (F-d73170874c, F-e4dcdccea5).
+  queuedSessionWrite(sid, quoteShellArg(text))
 }
 
 // ── Change-permission dialog (shared FileChmodDialog) ──

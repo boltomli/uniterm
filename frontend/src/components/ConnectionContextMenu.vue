@@ -223,8 +223,19 @@ async function onOpenInSystemBrowser() {
   close()
   const raw = props.config?.host?.trim()
   if (!raw) return
+  // Only http(s) may reach the OS URI handler: a stored host of the form
+  // `file:...`, `javascript:...` or any custom scheme would launch an
+  // arbitrary registered handler instead of a browser (X-0d2bb3f526).
+  const candidate = raw.includes('://') ? raw : `https://${raw}`
+  let scheme = ''
   try {
-    await Browser.OpenURL(raw.includes('://') ? raw : `https://${raw}`)
+    scheme = new URL(candidate).protocol.toLowerCase()
+  } catch {
+    scheme = ''
+  }
+  if (scheme !== 'http:' && scheme !== 'https:') return
+  try {
+    await Browser.OpenURL(candidate)
   } catch {
     // Desktop-only API; no-op surface in constrained environments.
   }

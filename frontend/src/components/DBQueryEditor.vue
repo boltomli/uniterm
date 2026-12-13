@@ -307,6 +307,7 @@
 import { ref, shallowRef, computed, watch, nextTick, onMounted } from 'vue'
 import { Sparkles, History, FolderOpen, Download, Upload, Plus, ChevronUp, ChevronDown, ListFilter, X } from '@lucide/vue'
 import { isNarrowScreen } from '../utils/platform'
+import { csvCell as sharedCsvCell } from '../utils/csv'
 import { ElMessageBox } from 'element-plus'
 import { lucideSize } from '../utils/lucideSize'
 import { useI18n } from '../i18n'
@@ -590,10 +591,10 @@ async function onImportCSV() {
   }
 }
 
+// Delegates to the shared exporter: RFC 4180 quoting plus formula
+// neutralisation for values the database server chooses (F-a486002974).
 function csvCell(v: unknown): string {
-  if (v == null) return ''
-  const s = String(v)
-  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s
+  return sharedCsvCell(v)
 }
 
 function fmtCell(v: unknown): string {

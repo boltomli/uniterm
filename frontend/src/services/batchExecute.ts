@@ -19,6 +19,7 @@ import { CreateSession, CloseSession, SessionStart, SessionWrite } from '../../b
 import { Events } from '@wailsio/runtime'
 import type { ConnectionConfig } from '../types/session'
 import { useBatchStore, stripAnsi, type BatchConfig, type BatchFailKind } from '../stores/batchStore'
+import { csvCell } from '../utils/csv'
 
 // ── 信号量：限制并发 SSH session 创建数 ──
 class Semaphore {
@@ -378,13 +379,10 @@ export function exportCsv(sessions: { hostName: string; hostSubtitle: string; st
   return [header, ...rows].join('\n')
 }
 
+// 含逗号/引号/换行则用双引号包裹，并以单引号前缀中和公式：远端终端输出由对端
+// 决定，=HYPERLINK(...) 之类会在电子表格里执行（X-00bff559c4）。
 function csvEscape(s: string): string {
-  if (s == null) return ''
-  // 含逗号/引号/换行则用双引号包裹，内部双引号转义为两个双引号
-  if (/[",\n\r]/.test(s)) {
-    return '"' + s.replace(/"/g, '""') + '"'
-  }
-  return s
+  return csvCell(s)
 }
 
 // ── 导出结果为 JSON ──

@@ -244,6 +244,7 @@ import { ListCaptureInterfaces, StartCapture, StartRemoteCapture, StopCapture, L
 import { msg } from '../../services/message'
 import { useI18n } from '../../i18n'
 import { uiPx } from '../../utils/uiScale'
+import { csvCell as sharedCsvCell } from '../../utils/csv'
 import { utf8ToBase64 } from '../../utils/base64'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useRemoteCaptureCredentials } from '../../composables/useRemoteCaptureCredentials'
@@ -794,9 +795,11 @@ function protoTagType(proto: string): 'success' | 'warning' | 'info' | 'danger' 
 }
 
 // ── Export ──
+// Shared exporter: RFC 4180 quoting plus formula neutralisation — the
+// reverse-DNS host name and the packet fields are chosen by the network
+// (F-559b136e01).
 function csvEscape(cell: unknown): string {
-  const s = String(cell ?? '')
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  return sharedCsvCell(cell)
 }
 
 function buildCsv(): string {

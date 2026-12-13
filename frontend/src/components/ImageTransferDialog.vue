@@ -56,7 +56,7 @@ const visible = computed({
   set: (v) => emit('update:modelValue', v),
 })
 
-const form = reactive({ image: '', platform: '', insecure: false, allTags: false })
+const form = reactive({ image: "", platform: "", insecure: false, allTags: false })
 const imageError = ref('')
 const insecureUnsupported = computed(() => props.runtime === 'docker' || props.runtime === 'wslc')
 

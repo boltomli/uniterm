@@ -254,7 +254,9 @@ const config = reactive({
   http:   { rootDir: '', port: 80, listDir: true, timeoutSeconds: 0 },
   tftp:   { rootDir: '', port: 69, blockSize: 8192, timeoutSeconds: 0 },
   ssh:    { rootDir: '', port: 22, username: '', password: '', timeoutSeconds: 0 },
-  ftp:    { rootDir: '', port: 21, username: '', password: '', anonymous: true, utf8: true, timeoutSeconds: 0 },
+  // Anonymous FTP publishes the chosen directory to every LAN host with no
+  // credentials; the operator opts in explicitly (F-43902a8a88).
+  ftp:    { rootDir: '', port: 21, username: '', password: '', anonymous: false, utf8: true, timeoutSeconds: 0 },
   telnet: { port: 23, password: '', timeoutSeconds: 0 },
   nfs:    { port: 2049, timeoutSeconds: 0 },
   s3:     { rootDir: '', port: 9000, accessKey: '', secretKey: '', timeoutSeconds: 0 }
