@@ -549,3 +549,24 @@ func TestAdminPtyBrokerRefusesUnsafeWorkDir(t *testing.T) {
 		t.Fatal("broker did not exit after refusing the spawn")
 	}
 }
+
+// Regression (2026-12-12 audit X-96b5a628fd): the elevated shell must not load
+// user-writable startup files. The broker appends the fixed suppression flags
+// after the allowlist check, so the launcher's shapes stay pinned.
+func TestHardenElevatedCommandLine(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{`C:\Windows\System32\cmd.exe /k`, `"C:\Windows\System32\cmd.exe" /d /k`},
+		{`"C:\Windows\System32\cmd.exe" /k`, `"C:\Windows\System32\cmd.exe" /d /k`},
+		{`"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"`, `"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NoLogo`},
+		{`"C:\Program Files\Git\bin\bash.exe" --login -i`, `"C:\Program Files\Git\bin\bash.exe" --login -i --noprofile --norc`},
+	}
+	for _, c := range cases {
+		if got := hardenElevatedCommandLine(c.in); got != c.want {
+			t.Errorf("hardenElevatedCommandLine(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	// An unrecognised shape is returned unchanged (it cannot pass the allowlist).
+	if got := hardenElevatedCommandLine(`whoami.exe`); got != `whoami.exe` {
+		t.Errorf("unknown shell was rewritten: %q", got)
+	}
+}

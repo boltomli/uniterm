@@ -444,7 +444,12 @@ func serveLocalPtyBroker(pipeName string) int {
 
 	cols, rows := clampPtyDims(spec.Cols, spec.Rows)
 	env := append(os.Environ(), filterElevatedEnv(spec.Env)...)
-	cpty, err := conpty.Start(spec.CommandLine,
+	// The elevated shell must not load user-writable startup files: cmd
+	// AutoRun (registry), PowerShell profiles and bash login files would all
+	// run as the administrator even though the command line is pinned
+	// (X-96b5a628fd).
+	cmdline := hardenElevatedCommandLine(spec.CommandLine)
+	cpty, err := conpty.Start(cmdline,
 		conpty.ConPtyDimensions(cols, rows),
 		conpty.ConPtyWorkDir(spec.WorkDir),
 		conpty.ConPtyEnv(env))
@@ -560,4 +565,40 @@ func dialPtyBrokerPipe(pipeName string) (*os.File, error) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// hardenElevatedCommandLine appends the "do not load startup files" flags to a
+// command line that already passed elevatedSpawnRefusal.
+//
+// The allowlist pins the launcher's shapes, so this runs last and only ever adds
+// fixed, flag-shaped arguments: `/d` for cmd (skip AutoRun registry commands),
+// `-NoProfile -NoLogo` for PowerShell (skip profile.ps1), `--noprofile --norc`
+// for bash (skip /etc/profile, ~/.bash_profile, ~/.bashrc). An unrecognised
+// token is returned unchanged — it could not have passed the allowlist anyway.
+func hardenElevatedCommandLine(cmdline string) string {
+	tok, rest, ok := elevatedShellToken(cmdline)
+	if !ok {
+		return cmdline
+	}
+	// Re-quote the executable: elevatedShellToken returns it unquoted, and a
+	// path under Program Files must stay one token.
+	quoted := quoteWindowsArg(tok)
+	switch strings.ToLower(filepath.Base(tok)) {
+	case "cmd.exe":
+		if rest == "" {
+			return quoted + " /d"
+		}
+		return quoted + " /d " + rest
+	case "powershell.exe", "pwsh.exe":
+		if rest == "" {
+			return quoted + " -NoProfile -NoLogo"
+		}
+		return quoted + " -NoProfile -NoLogo " + rest
+	case "bash.exe":
+		if rest == "" {
+			return quoted + " --noprofile --norc"
+		}
+		return quoted + " " + rest + " --noprofile --norc"
+	}
+	return cmdline
 }
