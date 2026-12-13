@@ -423,3 +423,66 @@ func TestLoadConnectionsRedactsTOTPAndPostLoginScript(t *testing.T) {
 		t.Fatalf("blanked TOTP/script wiped: %+v", got)
 	}
 }
+
+// Regression (2026-12-12 audit X-e5a605efa7): the Password slot carries a
+// different secret per auth type, so a blanked save round-trip must not restore
+// a stored key passphrase into it after an auth-type switch — password auth
+// would then send that passphrase to the server.
+func TestSaveConnectionsDoesNotCrossAuthTypeSecrets(t *testing.T) {
+	a := newRedactionTestApp(t)
+	seedConnections(t, a, []session.ConnectionConfig{{
+		ID: "c1", Name: "keyconn", Type: "ssh", Host: "h1", Port: 22, User: "u",
+		AuthType: "keyText", KeyContent: "-----BEGIN KEY-----", Password: "key-passphrase",
+	}})
+
+	loaded, err := a.LoadConnections()
+	if err != nil {
+		t.Fatalf("LoadConnections: %v", err)
+	}
+	// The user switches the connection to password auth; the presence flags
+	// still say "a password is saved" (the form has no reset, hence the backend
+	// guard).
+	loaded.Connections[0].AuthType = "password"
+	if err := a.SaveConnections(loaded); err != nil {
+		t.Fatalf("SaveConnections: %v", err)
+	}
+
+	stored, err := a.connectionStore.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	got := stored.Connections[0]
+	if got.Password == "key-passphrase" {
+		t.Fatal("the stored key passphrase was restored into the password slot")
+	}
+	if got.KeyContent != "" {
+		t.Fatalf("inline key text survived a switch away from key auth: %q", got.KeyContent)
+	}
+
+	// An unchanged auth type still keeps a blanked password.
+	seedConnections(t, a, []session.ConnectionConfig{{
+		ID: "c2", Name: "pwconn", Type: "ssh", Host: "h2", Port: 22, User: "u",
+		AuthType: "password", Password: "login-secret",
+	}})
+	loaded, err = a.LoadConnections()
+	if err != nil {
+		t.Fatalf("LoadConnections: %v", err)
+	}
+	for i := range loaded.Connections {
+		if loaded.Connections[i].ID == "c2" {
+			loaded.Connections[i].Name = "renamed"
+		}
+	}
+	if err := a.SaveConnections(loaded); err != nil {
+		t.Fatalf("SaveConnections: %v", err)
+	}
+	stored, err = a.connectionStore.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	for _, c := range stored.Connections {
+		if c.ID == "c2" && c.Password != "login-secret" {
+			t.Fatalf("same-auth-type password was not restored: %q", c.Password)
+		}
+	}
+}

@@ -1440,11 +1440,24 @@ func (a *App) restoreRedactedSecrets(data RedactedConnectionStoreData) session.C
 	for _, rc := range data.Connections {
 		c := rc.ConnectionConfig
 		if prev, ok := stored[c.ID]; ok {
-			if rc.HasPassword && c.Password == "" {
+			// The Password slot carries a different secret per auth type (login
+			// password, key passphrase, ES API key), so a blanked round-trip
+			// only restores it when the auth type did not change — the same rule
+			// fillStoredSecrets applies. Without it, switching a connection from
+			// key auth to password auth would put the stored key passphrase into
+			// the password slot and transmit it to the server
+			// (X-e5a605efa7).
+			if rc.HasPassword && c.Password == "" && prev.AuthType == c.AuthType {
 				c.Password = prev.Password
 			}
-			if rc.HasKeyContent && c.KeyContent == "" {
+			// The inline key text only exists for keyText auth.
+			if rc.HasKeyContent && c.KeyContent == "" && c.AuthType == "keyText" && prev.AuthType == "keyText" {
 				c.KeyContent = prev.KeyContent
+			}
+			// TOTP seeds are auth independent, but a disabled TOTP switch wins
+			// (the frontend clears the flag when it turns TOTP off).
+			if rc.HasTOTPSecret && c.TOTPSecret == "" && c.TOTPEnabled {
+				c.TOTPSecret = prev.TOTPSecret
 			}
 			if rc.HasTunnelSSHPassword && c.TunnelSSHPassword == "" {
 				c.TunnelSSHPassword = prev.TunnelSSHPassword
@@ -1454,9 +1467,6 @@ func (a *App) restoreRedactedSecrets(data RedactedConnectionStoreData) session.C
 			}
 			if rc.HasK8sConfigInline && c.K8sConfigInline == "" {
 				c.K8sConfigInline = prev.K8sConfigInline
-			}
-			if rc.HasTOTPSecret && c.TOTPSecret == "" {
-				c.TOTPSecret = prev.TOTPSecret
 			}
 			if rc.HasPostLoginScript && c.PostLoginScript == "" {
 				c.PostLoginScript = prev.PostLoginScript
