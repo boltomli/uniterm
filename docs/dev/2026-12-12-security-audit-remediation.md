@@ -4712,7 +4712,7 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | X-bbe895fbef | 高 | `frontend/src/services/agent.ts:329` | Process substitution in a read-graded command is never classified, so the embedded command runs with no approval dialog | 已修复 | 4c27f45f | 前端同名修复 |
 | F-d5876fc4b9 | 高 | `frontend/src/services/agent.ts:493` | Risk classifier grades an assignment-headed command substitution as read, so a destructive command skips the approval dialog | 已修复 | 4c27f45f | 前端同名修复 |
 | X-e43059a017 | 高 | `server_web_extension.go:255` | Per-worker token guards only /api/web, so one tenant can drive another tenant's loopback Wails binding server | 进行中 | efe90777 | 资产/绑定链已加token；/health /wails/events /wails/stream/ws 在Wails自身mux，需fork钩子 |
-| F-bedcaeaed2 | 中 | `app_ai.go:970` | Streamed model output is accumulated with no total size bound in the three SSE parsers | 未开始 | | |
+| F-bedcaeaed2 | 中 | `app_ai.go:970` | Streamed model output is accumulated with no total size bound in the three SSE parsers | 已修复 | 73029112 | 流式响应64MiB上限 |
 | X-972c19f081 | 中 | `app_ai.go:3148` | ListMCPClients returns decrypted MCP server headers and env values (bearer tokens, API keys) to the renderer | 已修复 | 9d8af427 | MCP headers/env脱敏+恢复 |
 | X-cabd6fe302 | 中 | `app_remote_desktop.go:146` | RDP clipboard file transfer accepts remote-declared sizes with no aggregate byte budget or disk check | 未开始 | | |
 | X-2475a87f4a | 中 | `app_service_options_server.go:38` | Server-build worker binds every policy-allowed App method with no caller authentication; only the gateway authenticates | 未开始 | | |
@@ -4735,8 +4735,8 @@ Update artifacts are fetched from public release hosts and installed locally; th
 | X-fd5d4ad9a7 | 中 | `backend/importer/sanitize.go:13` | An imported .utm connection keeps ftpSkipVerify and ftpEncryption, so an import silently disables FTPS certificate verification | 已修复 | a14898c3 | 清空各skipVerify(保留ftpEncryption) |
 | X-e8128d2f8a | 中 | `backend/importer/sanitize.go:16` | Imported .utm connection keeps x11Forwarding, so opening it lends the operator's X display to the host the file chose | 已修复 | a14898c3 | 清空X11/agent转发 |
 | F-c39e4fe8c5 | 中 | `backend/importer/xshell.go:41` | parseXshell decompresses every ZIP entry without a size or count limit | 未开始 | | |
-| X-fdde44177a | 中 | `backend/k8s/exec.go:41` | The Kubernetes exec WebSocket has no read limit, so one frame from the cluster API is buffered whole | 未开始 | | |
-| F-da7ba6986d | 中 | `backend/k8s/exec.go:159` | Pod exec stdout is accumulated without a byte cap and the completion marker is re-scanned over the whole buffer on every frame | 未开始 | | |
+| X-fdde44177a | 中 | `backend/k8s/exec.go:41` | The Kubernetes exec WebSocket has no read limit, so one frame from the cluster API is buffered whole | 已修复 | 73029112 | WS帧4MiB读限 |
+| F-da7ba6986d | 中 | `backend/k8s/exec.go:159` | Pod exec stdout is accumulated without a byte cap and the completion marker is re-scanned over the whole buffer on every frame | 已修复 | 73029112 | exec输出8MiB上限 |
 | F-403899c087 | 中 | `backend/localsrv/ftp.go:153` | FTP control connection reads an unbounded command line and spawns an unbounded number of connection goroutines | 已修复 | 980b265c | 控制行上限+连接数上限 |
 | X-90e38d8084 | 中 | `backend/localsrv/ftp.go:213` | FTP bounds failed passwords per control connection only, so a LAN peer can guess the shared credential without limit | 已修复 | 980b265c | 跨连接per-peer失败计数 |
 | F-8b5516ec09 | 中 | `backend/localsrv/ftp.go:486` | FTP extended passive data listener binds every interface and accepts any peer | 已修复 | 980b265c | 数据连接必须来自控制连接对端 |
