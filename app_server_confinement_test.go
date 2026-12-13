@@ -76,7 +76,7 @@ func TestServerDBCSVPathConfined(t *testing.T) {
 			t.Fatalf("DBPreviewCSV(%q) error = %v, want ErrPathDenied", path, err)
 		}
 	}
-	if _, err := a.DBImportCSV("missing-session", "", "", victim, nil); !errors.Is(err, serverpolicy.ErrPathDenied) {
+	if _, err := a.DBImportCSV("missing-session", "", "", "tbl", victim, nil); !errors.Is(err, serverpolicy.ErrPathDenied) {
 		t.Fatalf("DBImportCSV victim error = %v, want ErrPathDenied", err)
 	}
 
@@ -93,7 +93,7 @@ func TestServerDBCSVPathConfined(t *testing.T) {
 	}
 	// The allowed path must pass confinement and fail later on the missing
 	// session, not with a path-denial error.
-	if _, err := a.DBImportCSV("missing-session", "", "", allowed, nil); err == nil || errors.Is(err, serverpolicy.ErrPathDenied) {
+	if _, err := a.DBImportCSV("missing-session", "", "", "tbl", allowed, nil); err == nil || errors.Is(err, serverpolicy.ErrPathDenied) {
 		t.Fatalf("DBImportCSV allowed path error = %v, want a provider error", err)
 	}
 }

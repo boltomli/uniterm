@@ -418,9 +418,14 @@ func main() {
 			// theme-injecting index handler writes the document. indexNoCache
 			// already applies the no-cache index wrapper, so the middleware
 			// only adds the production CSP on top.
-			Middleware: func(next http.Handler) http.Handler {
-				return cspMiddleware(next)
-			},
+			// The chain starts with the server build's per-worker token check
+			// (a no-op on desktop), which covers assets and the binding RPC.
+			Middleware: application.ChainMiddleware(
+				assetChainMiddleware(),
+				func(next http.Handler) http.Handler {
+					return cspMiddleware(next)
+				},
+			),
 		},
 		OnShutdown: app.shutdown,
 		// AppKit's terminate: exits the process without returning from Run().
