@@ -69,6 +69,9 @@ Thumbs.db
 *.exe~
 # bare `go build .` output (the wails3 pipeline builds into bin/)
 /uniTerm
+# bare `go build ./cmd/uniterm-gateway` output (the wails3 pipeline builds into bin/)
+/uniterm-gateway
+/uniterm-gateway.exe
 *.test
 
 # Development plugins (VcXsrv)

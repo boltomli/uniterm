@@ -486,3 +486,59 @@ func TestSaveConnectionsDoesNotCrossAuthTypeSecrets(t *testing.T) {
 		}
 	}
 }
+
+// Regression: the post-login script is a vault secret, so LoadConnections
+// blanks it and only carries the presence flag. A terminal connect from the
+// saved list therefore arrives with an EMPTY PostLoginScript, and the script
+// (the commands sent after the shell starts) never runs.
+//
+// fillStoredSecrets is the connect-time resolver for every redacted secret
+// (the password, the inline key text, the sentinel and kubeconfig secrets all
+// resolve there), so the post-login script and the TOTP seed must resolve
+// there too — otherwise the redaction silently disabled a working feature.
+func TestFillStoredSecretsResolvesPostLoginScriptAndTOTP(t *testing.T) {
+	a := newRedactionTestApp(t)
+	seedConnections(t, a, []session.ConnectionConfig{{
+		ID: "c1", Name: "ssh", Type: "ssh", Host: "h", Port: 22, User: "u",
+		AuthType: "password", Password: "login-pw",
+		TOTPEnabled: true, TOTPSecret: "JBSWY3DPEHPK3PXP",
+		PostLoginScript: "export TOKEN=secret-token\nwhoami",
+	}})
+
+	// The listing the webview holds: the script and the TOTP seed are blank,
+	// only their presence flags survive.
+	out, err := a.LoadConnections()
+	if err != nil {
+		t.Fatalf("LoadConnections: %v", err)
+	}
+	c := out.Connections[0]
+	if c.PostLoginScript != "" || c.TOTPSecret != "" {
+		t.Fatalf("listing should be redacted: %+v", c)
+	}
+	if !c.HasPostLoginScript || !c.HasTOTPSecret {
+		t.Fatalf("presence flags missing: %+v", c)
+	}
+
+	// A connect from that listing carries the redacted config.
+	cfg := c.ConnectionConfig
+	a.fillStoredSecrets(&cfg)
+	if cfg.PostLoginScript != "export TOKEN=secret-token\nwhoami" {
+		t.Fatalf("post-login script not resolved at connect time: %q", cfg.PostLoginScript)
+	}
+	if cfg.TOTPSecret != "JBSWY3DPEHPK3PXP" {
+		t.Fatalf("TOTP seed not resolved at connect time: %q", cfg.TOTPSecret)
+	}
+
+	// An inline value (the edit dialog resolved the secret for this one
+	// connection) must win over the stored one.
+	inline := c.ConnectionConfig
+	inline.PostLoginScript = "inline-script"
+	inline.TOTPSecret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+	a.fillStoredSecrets(&inline)
+	if inline.PostLoginScript != "inline-script" {
+		t.Fatalf("inline post-login script overwritten: %q", inline.PostLoginScript)
+	}
+	if inline.TOTPSecret != "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" {
+		t.Fatalf("inline TOTP seed overwritten: %q", inline.TOTPSecret)
+	}
+}

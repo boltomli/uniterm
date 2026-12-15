@@ -1533,6 +1533,30 @@ func (a *App) fillStoredSecrets(config *session.ConnectionConfig) {
 	if config.K8sConfigInline == "" {
 		config.K8sConfigInline = stored.K8sConfigInline
 	}
+	// The post-login script is a vault secret (it may embed a credential), so
+	// the listing blanks it and carries only the presence flag. A connect from
+	// that listing therefore arrives with an EMPTY script, and the commands the
+	// user configured to run after the shell starts never ran. Resolve it here
+	// like every other redacted secret — an inline value (the edit dialog
+	// resolved it for this one connection) always wins.
+	//
+	// The store holds the script only while it is meant to run: switching the
+	// connection to the expect mode drops it on save (the frontend clears the
+	// presence flag), so a stored script always belongs to this connection.
+	if config.PostLoginScript == "" {
+		config.PostLoginScript = stored.PostLoginScript
+	}
+	// The TOTP seed is redacted for the same reason. A disabled TOTP switch
+	// wins (the frontend clears the seed when TOTP is turned off), so the
+	// stored seed is only restored while TOTP is enabled.
+	if config.TOTPEnabled && config.TOTPSecret == "" {
+		config.TOTPSecret = stored.TOTPSecret
+	}
+	// The jump-host password travels with the entry connection: the referenced
+	// hop carries its own password, and this field is the credential for it.
+	if config.TunnelSSHPassword == "" {
+		config.TunnelSSHPassword = stored.TunnelSSHPassword
+	}
 }
 
 // saveAndEmitConnections persists the store and broadcasts the REDACTED
