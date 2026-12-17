@@ -47,6 +47,10 @@ func (p *clickHouseProvider) DSN(host string, port int, user, password, dbName s
 	return u.String()
 }
 
+func (p *clickHouseProvider) Dialect() Dialect {
+	return clickHouseDialectInstance
+}
+
 func (p *clickHouseProvider) DriverName() string {
 	return "clickhouse"
 }

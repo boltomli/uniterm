@@ -73,6 +73,10 @@ func (p *gbase8sProvider) DSN(host string, port int, user, password, dbName stri
 	return u.String()
 }
 
+func (p *gbase8sProvider) Dialect() Dialect {
+	return informixDialectInstance
+}
+
 func (p *gbase8sProvider) DriverName() string {
 	return "gbase8s"
 }

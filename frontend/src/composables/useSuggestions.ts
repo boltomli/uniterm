@@ -1,8 +1,10 @@
 import { ref } from 'vue'
 import { SaveTerminalHistory, LoadTerminalHistory, LoadShellHistory } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { chat } from '../services/llm'
+import { completeBuiltin, getLocalizedText, type BuiltinCandidate } from '../services/builtinCommands'
 import { useQuickCommandStore } from '../stores/quickCommandStore'
-import { useI18n } from '../i18n'
+import { shouldSkipHistoryCommand } from '../utils/commandHistoryFilter'
+import { useI18n, locale } from '../i18n'
 
 function generateUUID(): string {
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -18,7 +20,7 @@ export interface HistoryEntry {
 }
 
 export interface SuggestionItem {
-  type: 'history' | 'quick-command' | 'ai-preview' | 'ai-result'
+  type: 'history' | 'quick-command' | 'completion' | 'ai-preview' | 'ai-result'
   label: string
   value: string
   icon?: string
@@ -108,23 +110,7 @@ export function useSuggestions() {
   }
 
   function shouldSkipCommand(command: string): boolean {
-    const trimmed = command.trim()
-    if (!trimmed) return true
-    if (trimmed.includes('__AI_DONE_')) return true
-    if (trimmed.length > MAX_COMMAND_LENGTH) return true
-    if (trimmed.length <= 1) return true
-    // Shell comments (e.g. "# apt update")
-    if (trimmed.startsWith('#')) return true
-    // Session control commands
-    if (/^(exit|logout|clear)$/i.test(trimmed)) return true
-    // System control / dangerous commands
-    if (/^\s*(reboot|shutdown|halt|poweroff)(\s+.*)?$/i.test(trimmed)) return true
-    if (/^\s*init\s+(0|6)\b/i.test(trimmed)) return true
-    // Commands with potential sensitive info (passwords, tokens, secrets, keys)
-    if (/\b(password|passwd|token|api[_-]?key|secret|private[_-]?key)\s*[=:]\s*\S+/i.test(trimmed)) return true
-    if (/\b(-p|--password)\s+\S+/i.test(trimmed)) return true
-    if (/Authorization:\s*Bearer\s+\S+/i.test(trimmed)) return true
-    return false
+    return shouldSkipHistoryCommand(command)
   }
 
   function addHistoryCommand(command: string) {
@@ -185,6 +171,25 @@ export function useSuggestions() {
     }, 500)
   }
 
+  // Clear the whole command history (the history panel's one-click action).
+  // Saves an empty snapshot immediately so the cleared state survives a
+  // restart even if the app closes within the debounce window.
+  async function clearHistory() {
+    historyCache.clear()
+    historyLoaded = true
+    syncHistoryEntries()
+    state.value.items = state.value.items.filter(item => item.type !== 'history')
+    if (state.value.selectedIndex >= state.value.items.length) {
+      state.value.selectedIndex = state.value.items.length - 1
+    }
+    if (state.value.items.length === 0) state.value.visible = false
+    if (saveDebounceTimer) {
+      clearTimeout(saveDebounceTimer)
+      saveDebounceTimer = null
+    }
+    await saveHistory([])
+  }
+
   function removeHistoryCommandsById(ids: string[]) {
     const idSet = new Set(ids)
     for (const [cmd, entry] of historyCache) {
@@ -216,22 +221,6 @@ export function useSuggestions() {
     }, 500)
   }
 
-  function getFuzzyMatchIndices(command: string, prefix: string): number[] {
-    const cmd = command.toLowerCase()
-    const pre = prefix.toLowerCase()
-    const indices: number[] = []
-    let cmdIdx = 0
-    let preIdx = 0
-    while (cmdIdx < cmd.length && preIdx < pre.length) {
-      if (cmd[cmdIdx] === pre[preIdx]) {
-        indices.push(cmdIdx)
-        preIdx++
-      }
-      cmdIdx++
-    }
-    return indices
-  }
-
   function getHistorySuggestions(prefix: string, includeShell = false): SuggestionItem[] {
     if (!prefix) return []
     const lowerPrefix = prefix.toLowerCase()
@@ -250,7 +239,11 @@ export function useSuggestions() {
       )
     }
 
-    // First pass: exact prefix matches (higher priority)
+    // Prefix matches only. Subsequence ("Ctrl+R style") matching was tried and
+    // dropped: the popup fires on every keystroke, so fuzzy hits were mostly
+    // noise, and every one of them had to rewrite the whole line instead of
+    // just appending a tail. Fuzzy search belongs to the history panel's
+    // search box, not to suggestions.
     for (const entry of entries) {
       const cmd = entry.command
       if (cmd.length > MAX_COMMAND_LENGTH) continue
@@ -271,26 +264,7 @@ export function useSuggestions() {
       }
     }
 
-    // Second pass: fuzzy matches (like Ctrl+R)
-    for (const entry of entries) {
-      const cmd = entry.command
-      if (cmd.length > MAX_COMMAND_LENGTH) continue
-      if (matches.some(m => m.value === cmd)) continue
-      const indices = getFuzzyMatchIndices(cmd, lowerPrefix)
-      if (indices.length === lowerPrefix.length) {
-        matches.push({
-          type: 'history',
-          label: cmd,
-          value: cmd,
-          description: t('terminal.suggestionHistory'),
-          matchIndices: indices,
-          id: entry.id,
-          readonly: entry.readonly,
-        })
-      }
-    }
-
-    return matches.slice(0, 10)
+    return matches.slice(0, 5)
   }
 
   function getQuickCommandSuggestions(prefix: string): SuggestionItem[] {
@@ -306,7 +280,9 @@ export function useSuggestions() {
       const label = cmd.name || cmd.command
       const lowerLabel = label.toLowerCase()
       const lowerCmd = cmd.command.toLowerCase()
-      if (lowerLabel.includes(lowerPrefix) || lowerCmd.includes(lowerPrefix)) {
+      // Prefix only, same as history: substring hits fire on every keystroke
+      // and drown the rows the user is actually heading towards.
+      if (lowerLabel.startsWith(lowerPrefix) || lowerCmd.startsWith(lowerPrefix)) {
         // Compute label match indices
         const lblIdx = lowerLabel.indexOf(lowerPrefix)
         const labelIndices: number[] = []
@@ -330,7 +306,28 @@ export function useSuggestions() {
         })
       }
     }
-    return matches.slice(0, 10)
+    return matches.slice(0, 5)
+  }
+
+  function getBuiltinCompletionSuggestions(line: string): SuggestionItem[] {
+    // The completion engine matches the whole line, unlike history which
+    // prefix/fuzzy-matches a full stored command. Highlight covers the part
+    // of the completed token that was typed; the rest is what accepting the
+    // row appends.
+    const candidates: BuiltinCandidate[] = completeBuiltin(line)
+    return candidates.map(c => {
+      const tokenStart = c.full.length - c.token.length
+      const matchIndices = c.matchLength > 0
+        ? Array.from({ length: c.matchLength }, (_, i) => tokenStart + i)
+        : undefined
+      return {
+        type: 'completion' as const,
+        label: c.full,
+        value: c.full,
+        description: getLocalizedText(c.desc, locale.value),
+        matchIndices,
+      }
+    })
   }
 
   async function generateAISuggestion(currentInput: string): Promise<void> {
@@ -382,20 +379,27 @@ export function useSuggestions() {
     }
   }
 
-  async function updateSuggestions(token: string, aiTranscriptionEnabled?: boolean, includeShellHistory = false) {
+  async function updateSuggestions(token: string, aiTranscriptionEnabled?: boolean, includeShellHistory = false, builtinLine?: string, popupEnabled = true, minChars = 0) {
     if (debounceTimer) {
       clearTimeout(debounceTimer)
     }
-    if (!token || suppressedUntilNextCommand) {
+    // Issue #576: suggestions stay silent until the user has typed a few
+    // characters; below the threshold behaves exactly like an empty line.
+    if (!token || suppressedUntilNextCommand || token.length < minChars) {
       state.value.visible = false
       state.value.items = []
       return
     }
     debounceTimer = setTimeout(async () => {
       if (state.value.loading || !token) return
-      const historyItems = getHistorySuggestions(token, includeShellHistory)
+      // Order: built-in command completions first (what the shell's own Tab
+      // completion would offer), then quick commands, then history. The
+      // completion engine gets the un-trimmed line so that "git " reads as
+      // "about to type the next word" and lists subcommands.
+      const completionItems = getBuiltinCompletionSuggestions(builtinLine ?? token)
       const quickCommandItems = getQuickCommandSuggestions(token)
-      const items: SuggestionItem[] = [...quickCommandItems, ...historyItems]
+      const historyItems = getHistorySuggestions(token, includeShellHistory)
+      const items: SuggestionItem[] = [...completionItems, ...quickCommandItems, ...historyItems]
       if (aiTranscriptionEnabled !== false) {
         items.push({
           type: 'ai-preview',
@@ -406,7 +410,10 @@ export function useSuggestions() {
       }
       state.value.items = items
       state.value.selectedIndex = -1
-      state.value.visible = items.length > 0
+      // The floating list is this switch's concern; the items themselves stay
+      // built either way, because the inline hint (fish-style ghost text)
+      // feeds on them and has its own toggle.
+      state.value.visible = popupEnabled && items.length > 0
     }, 150)
   }
 
@@ -476,6 +483,7 @@ export function useSuggestions() {
     addHistoryCommand,
     removeHistoryCommandById,
     removeHistoryCommandsById,
+    clearHistory,
     updateSuggestions,
     generateAISuggestion,
     selectNext,

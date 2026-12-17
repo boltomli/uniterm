@@ -55,6 +55,10 @@ func (p *mysqlProvider) DSN(host string, port int, user, password, dbName string
 	return cfg.FormatDSN()
 }
 
+func (p *mysqlProvider) Dialect() Dialect {
+	return mysqlDialectInstance
+}
+
 func (p *mysqlProvider) DriverName() string {
 	return "mysql"
 }

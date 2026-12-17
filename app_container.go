@@ -287,7 +287,7 @@ func (a *App) ContainerConnect(connectionID, sshUser, sshPassword, tunnelUser, t
 	rt := container.Runtime(cfg.ContainerRuntime)
 
 	if cfg.ContainerTransport == "local" {
-		return a.containerManager.ConnectLocal(connectionID, rt, "")
+		return a.containerManager.ConnectLocal(connectionID, rt, "", container.RunMode(cfg.ContainerRunMode))
 	}
 
 	var sshCfg *session.ConnectionConfig
@@ -362,7 +362,7 @@ func (a *App) ContainerConnect(connectionID, sshUser, sshPassword, tunnelUser, t
 			return err
 		}
 	}
-	if err := a.containerManager.ConnectSSH(connectionID, rt, "", *sshCfg); err != nil {
+	if err := a.containerManager.ConnectSSH(connectionID, rt, "", *sshCfg, container.RunMode(cfg.ContainerRunMode)); err != nil {
 		if hasTunnel && a.tunnelService != nil {
 			a.tunnelService.Stop(connectionID) // 与其它连接一致：连接失败时回收隧道
 		}
@@ -515,6 +515,27 @@ func (a *App) ContainerRegistryLogin(connectionID string, opts container.LoginOp
 		return err
 	}
 	return p.Login(a.ctx, opts)
+}
+
+// ContainerMirrorConfig reads the host's Docker registry mirrors from
+// /etc/docker/daemon.json plus the mirrors the running daemon picked up.
+func (a *App) ContainerMirrorConfig(connectionID string) (container.MirrorConfig, error) {
+	p, err := a.containerManager.Provider(connectionID)
+	if err != nil {
+		return container.MirrorConfig{}, err
+	}
+	return p.ReadMirrors(a.ctx)
+}
+
+// ContainerSaveMirrors atomically rewrites registry-mirrors (with a timestamped
+// backup) after checking the file did not change since it was read; restart is
+// explicit because it interrupts running container work.
+func (a *App) ContainerSaveMirrors(connectionID, expectedRaw string, mirrors []string, restart bool) (container.MirrorSaveResult, error) {
+	p, err := a.containerManager.Provider(connectionID)
+	if err != nil {
+		return container.MirrorSaveResult{}, err
+	}
+	return p.SaveMirrors(a.ctx, expectedRaw, mirrors, restart)
 }
 
 func (a *App) ContainerStopStream(streamID string) {

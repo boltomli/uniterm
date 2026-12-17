@@ -27,6 +27,7 @@ import (
 
 	"github.com/mattn/go-ieproxy"
 	"github.com/ys-ll/uniterm/backend/ai/copilot"
+	"github.com/ys-ll/uniterm/backend/ai/mcp"
 	"github.com/ys-ll/uniterm/backend/ai/mcpclient"
 	"github.com/ys-ll/uniterm/backend/ai/siwc"
 	"github.com/ys-ll/uniterm/backend/log"
@@ -299,6 +300,18 @@ func bindStoredKeyToStoredEndpoint(storedBaseURL, requestedBaseURL string) error
 // The GitHub Copilot and ChatGPT-plan protocols pass an opaque local account
 // ID in apiKey and dial a fixed upstream endpoint, so the F-07 base-URL policy
 // and F-09a key resolution are skipped for them.
+// ClassifyCommandRisk grades a shell command as "read" / "write" /
+// "dangerous" for the AI-confirmation UIs. It is the frontend entry point to
+// the single classifier in backend/ai/mcp/risk.go, which is also what the MCP
+// exec gate uses — the built-in AI assistant and MCP agents therefore always
+// see the same risk levels. Stateless and side-effect free.
+func (a *App) ClassifyCommandRisk(command string) string {
+	// RiskClass is an int type: a bare string() conversion would yield a
+	// one-rune string, not the "read"/"write"/"dangerous" label. String()
+	// routes through riskLabel for the stable frontend contract.
+	return mcp.ClassifyCommand(command).String()
+}
+
 func (a *App) ChatCompletion(modelID, apiKey, baseURL, model string, requestJSON string, protocol string, userAgent string, proxyID string, sessionID string, sessionHeader string) (string, error) {
 	accountProtocol := protocol == "copilot" || protocol == "chatgpt"
 	if !accountProtocol {

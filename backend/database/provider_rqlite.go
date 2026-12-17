@@ -36,6 +36,10 @@ func (p *rqliteProvider) DSN(host string, port int, user, password, dbName strin
 	return u.String()
 }
 
+func (p *rqliteProvider) Dialect() Dialect {
+	return sqliteDialectInstance
+}
+
 func (p *rqliteProvider) DriverName() string {
 	return "rqlite"
 }

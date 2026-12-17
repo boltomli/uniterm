@@ -17,6 +17,8 @@ import (
 	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/microsoft/go-mssqldb/msdsn"
 	go_ora "github.com/sijms/go-ora/v2"
+
+	"github.com/ys-ll/uniterm/backend/database/jdbcbridge"
 )
 
 // schemaTimeout caps each schema / dictionary query (object tree, table
@@ -95,6 +97,18 @@ func NewDBWithDial(dbType, dsn string, dialFunc DialContextFunc) (*sql.DB, error
 // that resolve their dialer through a global registry (MySQL). Callers that
 // share a proxy should pass the same key so the registry stays bounded.
 func NewDBWithDialKey(dbType, dsn string, dialFunc DialContextFunc, registryKey string) (*sql.DB, error) {
+	if IsJDBCPluginType(dbType) {
+		// JDBC plugin types route through the bridge child process; the dial
+		// hook (SOCKS5/HTTP proxy) becomes the local forward listener inside
+		// the connector. SSH tunnels need no hook (they rewrite Host/Port
+		// before the DSN is built).
+		db, err := openJDBCWithDial(dbType, dsn, dialFunc)
+		if err != nil {
+			return nil, err
+		}
+		configureDBPool(db, dbDriverName(dbType))
+		return db, nil
+	}
 	if dialFunc == nil {
 		return openDB(dbType, dsn)
 	}
@@ -209,6 +223,20 @@ func openOracleWithDial(dsn string, dialFunc DialContextFunc) (*sql.DB, error) {
 	return sql.OpenDB(conn), nil
 }
 
+// openJDBCWithDial opens a JDBC-bridge connection. The dial hook (SOCKS5/
+// HTTP proxy, no SSH tunnel: tunnels rewrite Host/Port before the DSN is
+// built) routes the JVM's TCP connections through a local forward listener;
+// the driver ignores the hook when nil.
+func openJDBCWithDial(dbType, dsn string, dialFunc DialContextFunc) (*sql.DB, error) {
+	conn, err := jdbcbridge.NewConnector(dsn, jdbcbridge.DialFunc(dialFunc))
+	if err != nil {
+		return nil, err
+	}
+	db := sql.OpenDB(conn)
+	registerJDBCDialect(dbType, db, conn.Config().Dialect, conn.Config(), jdbcbridge.DialFunc(dialFunc))
+	return db, nil
+}
+
 func openClickHouseWithDial(dsn string, dialFunc DialContextFunc) (*sql.DB, error) {
 	cfg, err := clickhouse.ParseDSN(dsn)
 	if err != nil {
@@ -229,8 +257,8 @@ func openClickHouseWithDial(dsn string, dialFunc DialContextFunc) (*sql.DB, erro
 // connections. db may be a *sql.DB, a *sql.Conn (DB-24 pinned SQL Server
 // connection) or anything else exposing QueryContext; only *sql.DB carries a
 // recorded driver name.
-func dbCtx(parent context.Context, db *sql.DB, timeout time.Duration) (context.Context, context.CancelFunc) {
-	if driverNameOf(db) == "dm" {
+func dbCtx(parent context.Context, db execer, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if d, ok := db.(*sql.DB); ok && driverNameOf(d) == "dm" {
 		return parent, func() {}
 	}
 	return context.WithTimeout(parent, timeout)
@@ -273,7 +301,7 @@ type queryer interface {
 // F-12.4: a probe against a slow or hung server must not pin a goroutine (and
 // its connection) forever. Row-data queries go through ExecuteQueryCtx with
 // the caller's context and queryTimeout.
-func queryStrings(db *sql.DB, query string, args ...any) ([]map[string]string, error) {
+func queryStrings(db execer, query string, args ...any) ([]map[string]string, error) {
 	ctx, cancel := dbCtx(context.Background(), db, schemaTimeout)
 	defer cancel()
 	return queryStringsCtx(ctx, db, query, args...)

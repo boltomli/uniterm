@@ -1,6 +1,6 @@
 <template>
   <div class="settings-tab" ref="settingsTabRef" :class="{ narrow: isNarrow }">
-    <div class="settings-sidebar" :class="{ collapsed: sidebarCollapsed, 'no-anim': !sidebarAnimReady }">
+    <div class="settings-sidebar" :class="{ collapsed: sidebarCollapsed, 'no-anim': !sidebarAnimReady }" @scroll.passive="rememberScroll">
       <button
         class="sidebar-collapse-btn"
         :title="t('settings.toggleSidebar')"
@@ -23,7 +23,7 @@
       </div>
     </div>
 
-    <div class="settings-panel">
+    <div ref="settingsPanelRef" class="settings-panel" @scroll.passive="rememberScroll">
       <!-- 基础设置 -->
       <div v-if="settingsStore.activeCategory === 'basic'" class="settings-section">
         <h2 class="section-title">{{ t('settings.appearance') }}</h2>
@@ -148,7 +148,10 @@
               />
             </div>
           </div>
+        </div>
 
+        <h2 class="section-title">{{ t('settings.backgroundSection') }}</h2>
+        <div class="settings-group">
           <div class="setting-card">
             <div class="setting-info">
               <div class="setting-title">{{ t('settings.bgEnable') }}</div>
@@ -227,7 +230,10 @@
               </div>
             </div>
           </template>
+        </div>
 
+        <h2 class="section-title">{{ t('settings.tabsSection') }}</h2>
+        <div class="settings-group">
           <div class="setting-card">
             <div class="setting-info">
               <div class="setting-title">{{ t('settings.tabCloseButton') }}</div>
@@ -238,6 +244,25 @@
                 <el-option :label="t('settings.tabCloseButtonLeft')" value="left" />
                 <el-option :label="t('settings.tabCloseButtonRight')" value="right" />
               </el-select>
+            </div>
+          </div>
+
+          <div class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.closeTabPrompt') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-switch v-model="settingsStore.settings.closeTabPrompt" @change="settingsStore.save()" />
+            </div>
+          </div>
+
+          <!-- Mobile apps don't "quit" (back button = background); a browser has no app window either -->
+          <div v-if="!isMobile && !webServerMode" class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.closeAppPrompt') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-switch v-model="settingsStore.settings.closeAppPrompt" @change="settingsStore.save()" />
             </div>
           </div>
 
@@ -267,28 +292,20 @@
             </div>
           </div>
 
-          </div>
-
-        <h2 class="section-title">{{ t('settings.interaction') }}</h2>
-        <div class="settings-group">
+          <!-- Reopen last session's tabs at startup (issue #937) -->
           <div class="setting-card">
             <div class="setting-info">
-              <div class="setting-title">{{ t('settings.closeTabPrompt') }}</div>
+              <div class="setting-title">{{ t('settings.restoreTabsPrompt') }}</div>
+              <div class="setting-desc">{{ t('settings.restoreTabsPromptDesc') }}</div>
             </div>
             <div class="setting-control">
-              <el-switch v-model="settingsStore.settings.closeTabPrompt" @change="settingsStore.save()" />
+              <el-switch v-model="settingsStore.settings.restoreTabsPrompt" @change="settingsStore.save()" />
             </div>
           </div>
+        </div>
 
-          <!-- Mobile apps don't "quit" (back button = background); a browser has no app window either -->
-          <div v-if="!isMobile && !webServerMode" class="setting-card">
-            <div class="setting-info">
-              <div class="setting-title">{{ t('settings.closeAppPrompt') }}</div>
-            </div>
-            <div class="setting-control">
-              <el-switch v-model="settingsStore.settings.closeAppPrompt" @change="settingsStore.save()" />
-            </div>
-          </div>
+        <h2 class="section-title">{{ t('settings.traySection') }}</h2>
+        <div class="settings-group">
 
           <!-- System tray icon (macOS menu bar); no tray on mobile or in a browser -->
           <div v-if="!isMobile && !webServerMode" class="setting-card">
@@ -310,44 +327,6 @@
             </div>
             <div class="setting-control">
               <el-switch v-model="settingsStore.settings.minimizeToTray" @change="settingsStore.save()" />
-            </div>
-          </div>
-
-          <!-- Reopen last session's tabs at startup (issue #937) -->
-          <div class="setting-card">
-            <div class="setting-info">
-              <div class="setting-title">{{ t('settings.restoreTabsPrompt') }}</div>
-              <div class="setting-desc">{{ t('settings.restoreTabsPromptDesc') }}</div>
-            </div>
-            <div class="setting-control">
-              <el-switch v-model="settingsStore.settings.restoreTabsPrompt" @change="settingsStore.save()" />
-            </div>
-          </div>
-
-          <!-- No local CLI editors on mobile; a browser has no local editors either -->
-          <div v-if="!isMobile && !webServerMode" class="setting-card">
-            <div class="setting-info">
-              <div class="setting-title">{{ t('settings.externalEditor') }}</div>
-              <div class="setting-desc">{{ t('settings.externalEditorDesc') }}</div>
-            </div>
-            <div class="setting-control">
-              <el-select
-                :model-value="localStateStore.state.externalEditor"
-                class="editor-select"
-                filterable
-                allow-create
-                default-first-option
-                clearable
-                placeholder='code -w'
-                @update:model-value="(v: string) => localStateStore.update({ externalEditor: v as string })"
-              >
-                <el-option
-                  v-for="p in detectedEditors"
-                  :key="p.value"
-                  :label="p.label"
-                  :value="p.value"
-                />
-              </el-select>
             </div>
           </div>
         </div>
@@ -452,6 +431,20 @@
 
           <div class="setting-card">
             <div class="setting-info">
+              <div class="setting-title">{{ t('settings.terminalContrast') }}</div>
+              <div class="setting-desc">{{ t('settings.terminalContrastDesc') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-select v-model="settingsStore.settings.terminal.minimumContrast" @change="settingsStore.save()">
+                <el-option :label="t('settings.contrastOff')" :value="1" />
+                <el-option :label="t('settings.contrastStandard')" :value="4.5" />
+                <el-option :label="t('settings.contrastHigh')" :value="7" />
+              </el-select>
+            </div>
+          </div>
+
+          <div class="setting-card">
+            <div class="setting-info">
               <div class="setting-title">{{ t('settings.fontPrimary') }}</div>
               <div class="setting-desc">{{ t('settings.fontDesc') }}</div>
             </div>
@@ -551,21 +544,10 @@
               </el-select>
             </div>
           </div>
+        </div>
 
-          <div class="setting-card">
-            <div class="setting-info">
-              <div class="setting-title">{{ t('settings.terminalContrast') }}</div>
-              <div class="setting-desc">{{ t('settings.terminalContrastDesc') }}</div>
-            </div>
-            <div class="setting-control">
-              <el-select v-model="settingsStore.settings.terminal.minimumContrast" @change="settingsStore.save()">
-                <el-option :label="t('settings.contrastOff')" :value="1" />
-                <el-option :label="t('settings.contrastStandard')" :value="4.5" />
-                <el-option :label="t('settings.contrastHigh')" :value="7" />
-              </el-select>
-            </div>
-          </div>
-
+        <h2 class="section-title">{{ t('settings.displaySection') }}</h2>
+        <div class="settings-group">
           <div class="setting-card">
             <div class="setting-info">
               <div class="setting-title">{{ t('settings.highlight') }}</div>
@@ -742,6 +724,24 @@
             </div>
           </div>
 
+          <!-- What the shell's `clear` does: preserve history by scrolling
+               into the scrollback, or a standard screen wipe (issue #1551) -->
+          <div class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.clearToScrollback') }}</div>
+              <div class="setting-desc">{{ t('settings.clearToScrollbackDesc') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-switch :model-value="settingsStore.settings.terminal.clearToScrollback ?? true" @update:model-value="(v: boolean) => { settingsStore.settings.terminal.clearToScrollback = v; settingsStore.save() }" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Completion-related options live under their own sub-heading so
+             they read as one feature, not four scattered toggles. -->
+        <h3 class="subsection-title">{{ t('settings.completionSection') }}</h3>
+
+        <div class="settings-group">
           <div class="setting-card">
             <div class="setting-info">
               <div class="setting-title">{{ t('settings.smartCompletion') }}</div>
@@ -754,13 +754,13 @@
 
           <div class="setting-card">
             <div class="setting-info">
-              <div class="setting-title">{{ t('settings.suggestionPopup') }}</div>
-              <div class="setting-desc">{{ t('settings.suggestionPopupDesc') }}</div>
+              <div class="setting-title">{{ t('settings.suggestionMinChars') }}</div>
+              <div class="setting-desc">{{ t('settings.suggestionMinCharsDesc') }}</div>
             </div>
             <div class="setting-control">
-              <!-- ?? true: settings saved before this option existed have no
-                   value for it, and the popup was always on back then. -->
-              <el-switch :model-value="settingsStore.settings.terminal.suggestionPopup ?? true" @update:model-value="(v: boolean) => { settingsStore.settings.terminal.suggestionPopup = v; settingsStore.save() }" />
+              <!-- ?? 1: settings saved before this option existed have no value
+                   for it; 1 keeps the pre-threshold behavior. -->
+              <el-input-number :model-value="settingsStore.settings.terminal.suggestionMinChars ?? 1" :min="1" :max="20" :step="1" @update:model-value="(v: number | undefined) => { settingsStore.settings.terminal.suggestionMinChars = v ?? 1; settingsStore.save() }" />
             </div>
           </div>
 
@@ -786,17 +786,6 @@
             </div>
           </div>
 
-          <!-- What the shell's `clear` does: preserve history by scrolling
-               into the scrollback, or a standard screen wipe (issue #1551) -->
-          <div class="setting-card">
-            <div class="setting-info">
-              <div class="setting-title">{{ t('settings.clearToScrollback') }}</div>
-              <div class="setting-desc">{{ t('settings.clearToScrollbackDesc') }}</div>
-            </div>
-            <div class="setting-control">
-              <el-switch :model-value="settingsStore.settings.terminal.clearToScrollback ?? true" @update:model-value="(v: boolean) => { settingsStore.settings.terminal.clearToScrollback = v; settingsStore.save() }" />
-            </div>
-          </div>
         </div>
 
         <h2 class="section-title">{{ t('settings.session') }}</h2>
@@ -843,7 +832,7 @@
               <el-input-number
                 v-model="settingsStore.settings.terminal.maxHistoryLines"
                 :min="100"
-                :max="50000"
+                :max="500000"
                 :step="100"
                 controls-position="right"
                 @change="settingsStore.save()"
@@ -851,6 +840,63 @@
             </div>
           </div>
 
+          <div v-if="!isMobile && !webServerMode" class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.sessionLogAutoStart') }}</div>
+              <div class="setting-desc">{{ t('settings.sessionLogAutoStartDesc') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-switch
+                v-model="settingsStore.settings.terminal.sessionLogAutoStart"
+                @change="settingsStore.save()"
+              />
+            </div>
+          </div>
+
+          <div v-if="!isMobile && !webServerMode" class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.sessionLogDir') }}</div>
+              <div class="setting-desc">{{ t('settings.sessionLogDirDesc', { path: defaultLogDir }) }}</div>
+            </div>
+            <div class="setting-control">
+              <el-input
+                v-model="settingsStore.settings.terminal.sessionLogDir"
+                :placeholder="defaultLogDir"
+                class="dir-input"
+                @change="settingsStore.save()"
+                clearable
+              >
+                <template #append>
+                  <el-tooltip v-if="!webServerMode" :content="t('settings.browse')" placement="top">
+                    <el-button :aria-label="t('settings.browse')" @click="pickLogDir">
+                      <el-icon size="1rem"><FolderOpen /></el-icon>
+                    </el-button>
+                  </el-tooltip>
+                </template>
+              </el-input>
+            </div>
+          </div>
+
+          <!-- Session logs go to the app-private dir on mobile; the filename
+               pattern is not user-serviceable there -->
+          <div v-if="!isMobile && !webServerMode" class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.sessionLogFilename') }}</div>
+              <div class="setting-desc">{{ t('settings.sessionLogFilenameDesc') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-input
+                v-model="settingsStore.settings.terminal.sessionLogFilename"
+                placeholder="%S_%H_%Y%M%D_%h%m.log"
+                @change="settingsStore.save()"
+                clearable
+              />
+            </div>
+          </div>
+        </div>
+
+        <h2 class="section-title">{{ t('settings.fileTransferSection') }}</h2>
+        <div class="settings-group">
           <div v-if="!webServerMode" class="setting-card">
             <div class="setting-info">
               <div class="setting-title">{{ t('settings.zmodemIdleTimeoutSec') }}</div>
@@ -917,57 +963,30 @@
             </div>
           </div>
 
+          <!-- No local CLI editors on mobile; a browser has no local editors either -->
           <div v-if="!isMobile && !webServerMode" class="setting-card">
             <div class="setting-info">
-              <div class="setting-title">{{ t('settings.sessionLogAutoStart') }}</div>
-              <div class="setting-desc">{{ t('settings.sessionLogAutoStartDesc') }}</div>
+              <div class="setting-title">{{ t('settings.externalEditor') }}</div>
+              <div class="setting-desc">{{ t('settings.externalEditorDesc') }}</div>
             </div>
             <div class="setting-control">
-              <el-switch
-                v-model="settingsStore.settings.terminal.sessionLogAutoStart"
-                @change="settingsStore.save()"
-              />
-            </div>
-          </div>
-
-          <div v-if="!isMobile && !webServerMode" class="setting-card">
-            <div class="setting-info">
-              <div class="setting-title">{{ t('settings.sessionLogDir') }}</div>
-              <div class="setting-desc">{{ t('settings.sessionLogDirDesc', { path: defaultLogDir }) }}</div>
-            </div>
-            <div class="setting-control">
-              <el-input
-                v-model="settingsStore.settings.terminal.sessionLogDir"
-                :placeholder="defaultLogDir"
-                class="dir-input"
-                @change="settingsStore.save()"
+              <el-select
+                :model-value="localStateStore.state.externalEditor"
+                class="editor-select"
+                filterable
+                allow-create
+                default-first-option
                 clearable
+                placeholder='code -w'
+                @update:model-value="(v: string) => localStateStore.update({ externalEditor: v as string })"
               >
-                <template #append>
-                  <el-tooltip v-if="!webServerMode" :content="t('settings.browse')" placement="top">
-                    <el-button :aria-label="t('settings.browse')" @click="pickLogDir">
-                      <el-icon size="1rem"><FolderOpen /></el-icon>
-                    </el-button>
-                  </el-tooltip>
-                </template>
-              </el-input>
-            </div>
-          </div>
-
-          <!-- Session logs go to the app-private dir on mobile; the filename
-               pattern is not user-serviceable there -->
-          <div v-if="!isMobile && !webServerMode" class="setting-card">
-            <div class="setting-info">
-              <div class="setting-title">{{ t('settings.sessionLogFilename') }}</div>
-              <div class="setting-desc">{{ t('settings.sessionLogFilenameDesc') }}</div>
-            </div>
-            <div class="setting-control">
-              <el-input
-                v-model="settingsStore.settings.terminal.sessionLogFilename"
-                placeholder="%S_%H_%Y%M%D_%h%m.log"
-                @change="settingsStore.save()"
-                clearable
-              />
+                <el-option
+                  v-for="p in detectedEditors"
+                  :key="p.value"
+                  :label="p.label"
+                  :value="p.value"
+                />
+              </el-select>
             </div>
           </div>
         </div>
@@ -1128,6 +1147,56 @@
           </el-table-column>
         </el-table>
         <ProxyEditDialog v-model:visible="proxyDialogVisible" :proxy="editingProxy" @saved="proxyStore.load()" />
+      </div>
+
+      <!-- 数据库插件 -->
+      <div v-if="settingsStore.activeCategory === 'jdbc-plugins' && !webServerMode" class="settings-section">
+        <h2 class="section-title">{{ t('settings.jdbcPlugins') }}</h2>
+        <p class="section-desc">{{ t('settings.jdbcPluginsDesc') }}</p>
+        <div class="settings-group">
+          <div class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.jdbcJavaRuntime') }}</div>
+              <div class="setting-desc">
+                {{ jdbcEnv.found
+                  ? t('settings.jdbcJavaFound', { version: jdbcEnv.version || '', path: jdbcEnv.path || '' })
+                  : t('settings.jdbcJavaMissing') }}
+              </div>
+            </div>
+            <div class="setting-control action-control">
+              <el-button size="small" @click="openJdbcPluginDir">{{ t('settings.jdbcOpenDir') }}</el-button>
+              <el-button size="small" @click="loadJdbcPage">{{ t('settings.jdbcReload') }}</el-button>
+            </div>
+          </div>
+        </div>
+        <el-button type="primary" style="margin-top: 0.75rem" @click="openJdbcDialog()">{{ t('settings.jdbcAddPlugin') }}</el-button>
+        <el-table :data="jdbcPlugins" size="small" style="margin-top: 0.75rem">
+          <el-table-column :label="t('settings.jdbcIcon')" :width="uiPx(64)" align="center">
+            <template #default="{ row }">
+              <el-icon><component :is="brandIcon(row.icon) || Database" /></el-icon>
+            </template>
+          </el-table-column>
+          <el-table-column prop="name" :label="t('settings.jdbcPluginName')" :min-width="120" />
+          <el-table-column prop="dialect" :label="t('settings.jdbcDialect')" :width="uiPx(110)">
+            <template #default="{ row }">{{ row.dialect }}</template>
+          </el-table-column>
+          <el-table-column :label="t('settings.jdbcJar')" :min-width="140">
+            <template #default="{ row }">{{ jarNameOf(row.jar) }}</template>
+          </el-table-column>
+          <el-table-column :label="t('common.actions')" :width="uiPx(150)">
+            <template #default="{ row }">
+              <el-button size="small" @click="openJdbcDialog(row)">{{ t('common.edit') }}</el-button>
+              <el-button size="small" type="danger" @click="removeJdbcPlugin(row)">{{ t('common.delete') }}</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <JdbcPluginEditDialog
+          v-model:visible="jdbcDialogVisible"
+          :plugin="editingJdbcPlugin"
+          :jars="jdbcJars"
+          :existing-db-types="jdbcPlugins.map(p => p.dbType)"
+          @saved="loadJdbcPage"
+        />
       </div>
 
       <!-- 隧道 -->
@@ -1507,7 +1576,6 @@
               </el-radio-group>
             </div>
           </div>
-
           <!-- F-07: endpoint transport policy — https (or loopback http) is
                enforced in Go; this switch is the explicit opt-in for plain
                http on a trusted private LAN gateway. -->
@@ -1523,10 +1591,13 @@
               />
             </div>
           </div>
+        </div>
 
+        <h3 class="subsection-title model-list-title">{{ t('settings.modelList') }}</h3>
+
+        <div class="settings-group">
           <div class="setting-card">
             <div class="setting-info">
-              <div class="setting-title">{{ t('settings.modelList') }}</div>
               <div class="setting-desc">{{ t('settings.modelListDesc') }}</div>
             </div>
             <div class="setting-control action-control">
@@ -1578,7 +1649,7 @@
               <div v-if="mcpStatus.running" class="setting-desc mcp-running">{{ t('settings.mcpRunningOn', { host: mcp.allowRemote ? '0.0.0.0' : '127.0.0.1', port: mcpStatus.port }) }}</div>
               <div v-else-if="mcp.enabled" class="setting-desc mcp-running mcp-error">{{ t('settings.mcpNotRunning') }}</div>
             </div>
-            <div class="setting-control switch-control">
+            <div class="setting-control">
               <el-switch v-model="mcp.enabled" :loading="mcpSaving" @change="saveMcp()" />
             </div>
           </div>
@@ -1597,7 +1668,7 @@
               <div class="setting-title">{{ t('settings.mcpAllowRemote') }}</div>
               <div class="setting-desc">{{ t('settings.mcpAllowRemoteDesc') }}</div>
             </div>
-            <div class="setting-control switch-control">
+            <div class="setting-control">
               <el-switch v-model="mcp.allowRemote" :loading="mcpSaving" :disabled="mcpSaving" @change="saveMcp()" />
             </div>
           </div>
@@ -1630,7 +1701,7 @@
               <div class="setting-title">{{ t('settings.mcpFocusNewTab') }}</div>
               <div class="setting-desc">{{ t('settings.mcpFocusNewTabDesc') }}</div>
             </div>
-            <div class="setting-control switch-control">
+            <div class="setting-control">
               <el-switch v-model="mcp.focusNewTab" :loading="mcpSaving" :disabled="mcpSaving" @change="saveMcp()" />
             </div>
           </div>
@@ -2102,7 +2173,7 @@
 <script setup lang="ts">
 import { lucideSize } from '../utils/lucideSize'
 import { ref, reactive, watch, computed, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
-import { Settings, Monitor, MessageCircleMore, Info, RefreshCw, Pencil, Copy, Trash2, Globe, Keyboard, Plus, BookOpen, Wrench, SquareSlash, FolderOpen, Key, Network, ArrowRightLeft, ChevronLeft, ChevronRight, ChevronDown, Plug, Server, HardDrive } from '@lucide/vue'
+import { Settings, Monitor, MessageCircleMore, Info, RefreshCw, Pencil, Copy, Trash2, Globe, Keyboard, Plus, BookOpen, Wrench, SquareSlash, FolderOpen, Key, Network, ArrowRightLeft, ChevronLeft, ChevronRight, ChevronDown, Plug, Server, HardDrive, Database, DatabaseCheck } from '@lucide/vue'
 import { msg } from '../services/message'
 import { writeClipboard } from '../composables/useClipboardWrite'
 import { isWebServerMode, openExternalUrl, pickAndStageLocalFileInBrowser } from '../services/webSftpBridge'
@@ -2119,7 +2190,7 @@ import { useUpdateCheck } from '../composables/useUpdateCheck'
 import { useI18n, locale } from '../i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { FONT_OPTIONS, FONT_WEIGHT_OPTIONS, LANGUAGE_OPTIONS, DEFAULT_KEYBOARD, SHORTCUT_LABELS, USER_AGENT_PRESETS, FOLLOW_APP_THEME, CURSOR_STYLES, TIMESTAMP_FORMATS } from '../types/settings'
-import { formatFontFamily, normalizeFontFamilyValue } from '../utils/formatFontFamily'
+import { formatFontFamily, normalizeFontFamilyValue, normalizeOptionalFontFamilyValue } from '../utils/formatFontFamily'
 import { backendErrorText } from '../utils/backendError'
 import { getShellLabel as getShellLabelBase } from '../utils/shellLabel'
 import SkillsManager from './SkillsManager.vue'
@@ -2146,6 +2217,11 @@ import CustomThemeEditor from './CustomThemeEditor.vue'
 import DataDirDialog from './DataDirDialog.vue'
 import IdentityEditDialog from './IdentityEditDialog.vue'
 import ProxyEditDialog from './ProxyEditDialog.vue'
+import JdbcPluginEditDialog from './JdbcPluginEditDialog.vue'
+import { JdbcGetEnv, JdbcListJars, JdbcGetPlugins, JdbcDeletePlugin, JdbcOpenPluginDir } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { brandIcon, setJDBCPluginLabels } from '../utils/connectionTypes'
+// Local shape of the backend DriverJar scan result (bindings models are JS-only).
+interface JdbcDriverJar { file: string; path: string; size: number; classes: string[]; error?: string }
 import TunnelEditDialog from './TunnelEditDialog.vue'
 import { useCredentialStore } from '../stores/credentialStore'
 import { useFeaturesStore } from '../stores/featuresStore'
@@ -2234,6 +2310,8 @@ function onModeChange(val: string) {
 const setupPw = ref(''); const setupPw2 = ref('')
 const setupError = ref(''); const setupSubmitting = ref(false)
 watch(showSetupMaster, (v) => { if (v) { setupPw.value = ''; setupPw2.value = ''; setupError.value = '' } })
+// Drop a stale error (e.g. "Passwords do not match") once the user edits.
+watch([setupPw, setupPw2], () => { setupError.value = '' })
 
 async function doSetupMaster() {
   if (setupSubmitting.value) return
@@ -2288,6 +2366,9 @@ watch(showChangePassword, (v) => {
     changePwError.value = ''
   }
 })
+
+// Drop a stale error once the user edits any of the fields.
+watch([oldPw, newPw, newPw2], () => { changePwError.value = '' })
 
 async function doChangePassword() {
   if (changePwSubmitting.value) return
@@ -2485,6 +2566,27 @@ onMounted(() => {
 onUnmounted(() => {
   sidebarResizeObserver?.disconnect()
   sidebarResizeObserver = null
+})
+
+// <KeepAlive> detaches the tab while another one is shown, and the browser
+// drops scroll offsets with it. The DOM is already detached by the time
+// onDeactivated runs, so record the offsets while the user scrolls.
+const settingsPanelRef = ref<HTMLElement | null>(null)
+const scrollTops = new Map<HTMLElement, number>()
+
+function rememberScroll(event: Event) {
+  const el = event.target as HTMLElement
+  scrollTops.set(el, el.scrollTop)
+}
+
+// An offset belongs to the category it was recorded in: don't carry it over
+// when the category is changed from outside while the tab is hidden.
+watch(() => settingsStore.activeCategory, () => {
+  if (settingsPanelRef.value) scrollTops.delete(settingsPanelRef.value)
+})
+
+onActivated(() => {
+  scrollTops.forEach((top, el) => { el.scrollTop = top })
 })
 
 // The tab lives inside <KeepAlive>: re-opening it re-attaches the DOM, which
@@ -2821,10 +2923,28 @@ onMounted(async () => {
       // it matches a dropdown option (and the new single-name default) — the
       // old stored value was a raw CSS stack this picker can't show cleanly.
       const names = new Set(allFonts.value.map(f => f.Name))
-      const cur = settingsStore.settings.terminal.fontFamily
-      const normalized = normalizeFontFamilyValue(cur, names)
-      if (normalized !== cur) {
-        settingsStore.settings.terminal.fontFamily = normalized
+      const app = settingsStore.settings
+      const terminal = app.terminal
+      let changed = false
+
+      const normalizedPrimary = normalizeFontFamilyValue(terminal.fontFamily, names)
+      if (normalizedPrimary !== terminal.fontFamily) {
+        terminal.fontFamily = normalizedPrimary
+        changed = true
+      }
+      const normalizedFallback = normalizeOptionalFontFamilyValue(terminal.fallbackFont, names)
+      if (normalizedFallback !== terminal.fallbackFont) {
+        terminal.fallbackFont = normalizedFallback
+        changed = true
+      }
+      for (const key of ['uiFontFamily', 'uiFallbackFont', 'uiMonoFontFamily'] as const) {
+        const normalized = normalizeOptionalFontFamilyValue(app[key], names)
+        if (normalized !== app[key]) {
+          app[key] = normalized
+          changed = true
+        }
+      }
+      if (changed) {
         settingsStore.save()
       }
     }
@@ -3311,6 +3431,68 @@ function onRebindBlur() {
   stopRebind()
 }
 
+// ── JDBC database plugins (settings) ──
+const jdbcEnv = ref<{ found: boolean; version?: string; path?: string }>({ found: false })
+const jdbcJars = ref<JdbcDriverJar[]>([])
+const jdbcPlugins = ref<any[]>([])
+const jdbcDialogVisible = ref(false)
+const editingJdbcPlugin = ref<any>(null)
+
+function jarNameOf(jarPath: string): string {
+  const i = jarPath.lastIndexOf('/')
+  const j = jarPath.lastIndexOf(String.fromCharCode(92))
+  return jarPath.slice(Math.max(i, j) + 1)
+}
+
+async function loadJdbcPage() {
+  try {
+    const env = await JdbcGetEnv()
+    if (env && env.java) {
+      jdbcEnv.value = { found: env.java.found, version: env.java.version, path: env.java.path }
+    }
+    jdbcJars.value = (await JdbcListJars()) || []
+    jdbcPlugins.value = (await JdbcGetPlugins()) || []
+    setJDBCPluginLabels(jdbcPlugins.value)
+  } catch (e) {
+    console.error('load jdbc page:', e)
+  }
+}
+
+async function openJdbcDialog(pl?: any) {
+  // Rescan the plugins directory on every open so a jar dropped while the
+  // settings page sat open still shows up in the picker. loadJdbcPage
+  // refreshes env + jars + plugin list before the dialog shows.
+  await loadJdbcPage()
+  editingJdbcPlugin.value = pl ? { ...pl } : null
+  jdbcDialogVisible.value = true
+}
+
+async function removeJdbcPlugin(row: any) {
+  try {
+    await ElMessageBox.confirm(t('settings.jdbcDeleteConfirm', { name: row.name }), t('common.delete'), { type: 'warning' })
+  } catch {
+    return
+  }
+  try {
+    await JdbcDeletePlugin(row.dbType)
+    await loadJdbcPage()
+  } catch (e: any) {
+    ElMessage.error(String(e?.message || e))
+  }
+}
+
+async function openJdbcPluginDir() {
+  try {
+    await JdbcOpenPluginDir()
+  } catch (e: any) {
+    ElMessage.error(String(e?.message || e))
+  }
+}
+
+watch(() => settingsStore.activeCategory, (cat) => {
+  if (cat === 'jdbc-plugins') loadJdbcPage()
+}, { immediate: true })
+
 const categories = computed(() => {
   // Explicitly read language to ensure reactivity tracking
   void settingsStore.settings.language
@@ -3335,6 +3517,12 @@ const categories = computed(() => {
     { key: 'proxies', label: t('settings.proxies'), icon: Network, group: 'net' },
     // Tunnels bind their forward ports on the worker host — desktop-only.
     ...(!webServerMode.value ? [{ key: 'tunnels', label: t('settings.tunnels'), icon: ArrowRightLeft, group: 'net' }] : []),
+    // JDBC database plugins (databases that only ship a JDBC driver): the
+    // bridge child JVM makes no sense on mobile, so desktop-only. Hidden in
+    // server mode too: the operator provisions plugins on the host, and
+    // loading tenant-supplied jars inside the multi-tenant container is not
+    // exposed through the UI.
+    ...(!isMobile && !webServerMode.value ? [{ key: 'jdbc-plugins', label: t('settings.jdbcPlugins'), icon: DatabaseCheck, group: 'net' }] : []),
     // Local data (data dir / encryption / master password) and cloud sync both
     // manage where configuration lives, so they share a group. The local-data
     // tab is desktop-only: on mobile the data dir is OS-managed and keychain
@@ -4292,10 +4480,35 @@ async function onToggleSystemTitleBar(v: boolean) {
   color: var(--text-primary);
 }
 
+/* A group heading inside a section, for options that belong to one feature. */
+.subsection-title {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  font-family: var(--font-ui);
+  color: var(--text-secondary);
+  margin: 1.25rem 0 0.5rem 0;
+  padding-left: 0.25rem;
+}
+
+/* Match the top-level section heading size for the model list group. */
+.model-list-title {
+  font-size: 1.125rem;
+}
+
+/* One bordered surface per logical group; rows inside are separated by
+   hairline dividers instead of each carrying its own box. */
 .settings-group {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  backdrop-filter: blur(0.5rem);
+}
+
+.settings-group > * + * {
+  border-top: 1px solid var(--border-subtle);
 }
 
 .setting-card {
@@ -4304,15 +4517,12 @@ async function onToggleSystemTitleBar(v: boolean) {
   justify-content: space-between;
   gap: 1rem;
   padding: 0.875rem 1.125rem;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  transition: all 0.12s ease;
-  backdrop-filter: blur(0.5rem);
+  background: transparent;
+  transition: background-color 0.12s ease;
 }
 
 .setting-card:hover {
-  border-color: var(--border-hover);
+  background: var(--bg-hover);
 }
 
 .setting-info {
@@ -4351,14 +4561,6 @@ async function onToggleSystemTitleBar(v: boolean) {
 .setting-control {
   flex-shrink: 0;
   min-width: 13.125rem;
-}
-
-/* Switch-only cards (e.g. the MCP enable toggle) hug the right edge
-   instead of honoring the wide select-oriented min-width. */
-.setting-control.switch-control {
-  min-width: 0;
-  display: flex;
-  justify-content: flex-end;
 }
 
 /* Action-button controls (e.g. the model list's "Add model") hug the right
@@ -4412,25 +4614,28 @@ async function onToggleSystemTitleBar(v: boolean) {
   width: auto;
 }
 
-/* Model cards */
+/* Model cards live inside a settings group, so they are rows like the
+   setting cards — separated by dividers rather than boxed individually. */
 .model-card {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
   padding: 0.75rem 1.125rem;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  transition: all 0.12s ease;
+  background: transparent;
+  transition: background-color 0.12s ease;
 }
 
 .model-card:hover {
-  border-color: var(--border-hover);
+  background: var(--bg-hover);
 }
 
 .model-card.active {
-  border-color: var(--accent);
+  background: var(--accent-subtle);
+  box-shadow: inset 0.1875rem 0 0 var(--accent);
+}
+
+.model-card.active:hover {
   background: var(--accent-subtle);
 }
 
@@ -4481,7 +4686,6 @@ async function onToggleSystemTitleBar(v: boolean) {
 /* MCP settings */
 .mcp-running {
   color: var(--el-color-success);
-  font-family: var(--font-mono);
 }
 .mcp-running.mcp-error {
   color: var(--el-color-danger);
@@ -4509,7 +4713,7 @@ async function onToggleSystemTitleBar(v: boolean) {
 }
 .about-appname {
   font-size: 1.75rem;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-primary);
   margin-bottom: 0.75rem;
 }

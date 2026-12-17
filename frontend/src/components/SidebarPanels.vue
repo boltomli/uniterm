@@ -46,10 +46,21 @@
         </Menu>
       </div>
 
-    <div class="connection-list" :class="{ compact: settingsStore.settings.connectionsDisplayMode === 'compact' }" tabindex="0" @keydown="onListKeydown" @contextmenu.prevent="onEmptyAreaContextMenu">
+    <div
+      class="connection-list"
+      :class="{ compact: settingsStore.settings.connectionsDisplayMode === 'compact' }"
+      tabindex="0"
+      @keydown="onListKeydown"
+      @contextmenu.prevent="onEmptyAreaContextMenu"
+      @mouseover="onListMouseOver"
+      @mouseleave="hideConnTip"
+      @scroll.capture="hideConnTip"
+      @dragstart.capture="hideConnTip"
+      @click.capture="hideConnTip"
+    >
       <!-- Virtual favorites group — persisted in favorites.json, rendered above all groups -->
       <template v-if="favoriteConns.length > 0">
-        <div class="group-header" @click="favoritesExpanded = !favoritesExpanded" @contextmenu.prevent>
+        <div class="group-header" :class="{ focused: focusedId === 'group:__favorites__' }" @click="onFavoritesHeaderClick" @contextmenu.prevent>
           <span class="group-arrow">
             <el-icon size="0.875rem" v-if="favoritesExpanded"><ChevronDown /></el-icon>
             <el-icon size="0.875rem" v-else><ChevronRight /></el-icon>
@@ -81,7 +92,8 @@
           >
             <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="lucideSize('0.875rem')" /></span>
             <div class="conn-details">
-              <span class="name">{{ conn.name }}</span>
+              <RenameInput v-if="renamingConnId === conn.id" class="name" :initial="conn.name" @commit="applyConnRename(conn, $event)" @cancel="renamingConnId = null" />
+              <span v-else class="name">{{ conn.name }}</span>
               <span class="conn-meta">
                 <span class="host">{{ getSubtitle(conn) }}</span>
               </span>
@@ -106,8 +118,8 @@
       <template v-if="connectionStore.groups.length > 0 && filteredGrouped.ungrouped.length > 0">
         <div
           class="group-header"
-          :class="{ 'drag-over': dragOverGroupId === '__ungrouped__' }"
-          @click="toggleGroup('__ungrouped__')"
+          :class="{ 'drag-over': dragOverGroupId === '__ungrouped__', focused: focusedId === 'group:__ungrouped__' }"
+          @click="onGroupHeaderClick({ id: '__ungrouped__' })"
           @contextmenu.prevent="onVirtualGroupContextMenu($event)"
           @dragover.prevent="onGroupDragOver('__ungrouped__', $event)"
           @dragleave="onGroupDragLeave('__ungrouped__')"
@@ -146,7 +158,8 @@
           >
             <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="lucideSize('0.875rem')" /></span>
             <div class="conn-details">
-              <span class="name">{{ conn.name }}</span>
+              <RenameInput v-if="renamingConnId === conn.id" class="name" :initial="conn.name" @commit="applyConnRename(conn, $event)" @cancel="renamingConnId = null" />
+              <span v-else class="name">{{ conn.name }}</span>
               <span class="conn-meta">
                 <span class="host">{{ getSubtitle(conn) }}</span>
               </span>
@@ -181,7 +194,8 @@
         >
           <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="lucideSize('0.875rem')" /></span>
           <div class="conn-details">
-            <span class="name">{{ conn.name }}</span>
+            <RenameInput v-if="renamingConnId === conn.id" class="name" :initial="conn.name" @commit="applyConnRename(conn, $event)" @cancel="renamingConnId = null" />
+            <span v-else class="name">{{ conn.name }}</span>
             <span class="conn-meta">
               <span class="host">{{ getSubtitle(conn) }}</span>
             </span>
@@ -381,6 +395,7 @@
       @connect-to-workspace="onCtxConnectToWorkspace"
       @create-workspace="onCtxCreateWorkspace"
       @edit="doEdit"
+      @rename="onCtxRename"
       @change-group="(targets: ConnectionConfig[]) => openChangeGroupFor(targets.map(c => c.id))"
       @new-group="() => doNewGroup(selectedGroupParentId())"
       @delete="onCtxDelete"
@@ -413,8 +428,6 @@
     </Menu>
 
     <DeleteGroupDialog v-model:visible="showDeleteGroupDialog" :group="selectedGroup" @confirm="confirmDeleteGroup" />
-
-    <RenameGroupDialog v-model:visible="showRenameGroupDialog" :name="selectedGroup?.name || ''" @confirm="confirmRenameGroup" />
 
     <!-- Move to dialog -->
     <el-dialog append-to-body v-model="showChangeGroupDialog" :title="t('conn.group')" width="25rem">
@@ -464,6 +477,7 @@ import AISidebar from './AISidebar.vue'
 import FileSidebar from './FileSidebar.vue'
 import TmuxSessionSidebar from './TmuxSessionSidebar.vue'
 import MonitorOverviewSidebar from './MonitorOverviewSidebar.vue'
+import { useConnHoverTip } from '../composables/useConnHoverTip'
 import { useCompanionStore } from '../stores/companionStore'
 import CustomThemeEditor from './CustomThemeEditor.vue'
 import GroupTreeItem from './GroupTreeItem.vue'
@@ -476,17 +490,17 @@ import type { ConnectionConfig, ConnectionGroup } from '../types/session'
 import { parseQuickConnect, formatConnSubtitle, matchTypeFilter } from '../utils/quickConnect'
 import { matchesSearchText } from '../utils/pinyinSearch'
 import ConnectionContextMenu from './ConnectionContextMenu.vue'
-import { connectionTypeIcon, connectionTypeColor, connectionTypeColorOfKind, connectionGroupIcon } from '../utils/connectionTypes'
+import { connectionTypeIcon, connectionTypeColor, connectionTypeColorOfKind, connectionGroupIcon, connectionDisplayIcon } from '../utils/connectionTypes'
+import RenameInput from './RenameInput.vue'
 import { isWorkspaceHostType } from '../composables/createWorkspace'
 import { createEmptyWorkspaceRecord } from '../composables/savedWorkspace'
 import { openWorkspaceNameDialog } from '../composables/workspaceNameDialog'
 import GroupContextMenu from './GroupContextMenu.vue'
 import TypeFilterMenu from './TypeFilterMenu.vue'
-import RenameGroupDialog from './RenameGroupDialog.vue'
 import NewGroupDialog from './NewGroupDialog.vue'
 import DeleteGroupDialog from './DeleteGroupDialog.vue'
 import { FONT_OPTIONS, FONT_WEIGHT_OPTIONS, LANGUAGE_OPTIONS, FOLLOW_APP_THEME } from '../types/settings'
-import { formatFontFamily, normalizeFontFamilyValue } from '../utils/formatFontFamily'
+import { formatFontFamily, normalizeFontFamilyValue, normalizeOptionalFontFamilyValue } from '../utils/formatFontFamily'
 import { useTerminalThemeOptions } from '../composables/useTerminalThemeOptions'
 import { GetAllFonts } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { useLocalStateStore } from '../stores/localStateStore'
@@ -898,23 +912,63 @@ watch(searchQuery, (q) => {
 const panelsEl = ref<HTMLDivElement>()
 
 // ── Keyboard navigation ──
+// The navigation list mirrors the visual order (issue #1717 #4): favorites
+// group, then each group header → its expanded children (connections +
+// nested groups), then the virtual (No Group) group, then flat ungrouped
+// connections. Group headers participate as `group:<id>` pseudo-ids so
+// ←/→/Enter/F2 can act on them (issue #1717 #3).
+const GROUP_FOCUS_PREFIX = 'group:'
+// The favorites header is virtual too — its id namespace can never collide
+// with real group ids (generateGroupId → `grp-*`).
+const FAVORITES_FOCUS_ID = 'group:__favorites__'
+
+function groupFocusId(groupId: string): string {
+  return GROUP_FOCUS_PREFIX + groupId
+}
+
+function focusedGroupId(): string | null {
+  const id = focusedId.value
+  return id?.startsWith(GROUP_FOCUS_PREFIX) ? id.slice(GROUP_FOCUS_PREFIX.length) : null
+}
+
+// Move the keyboard focus to a navigation entry. Connections get the
+// selection (active highlight) as before; a group header only gets focus —
+// groups don't join the multi-select set.
+function setFocusedNavId(id: string) {
+  focusedId.value = id
+  if (id.startsWith(GROUP_FOCUS_PREFIX)) {
+    selectedIds.value = new Set()
+  } else {
+    selectedIds.value = new Set([id])
+  }
+}
+
 function getAllVisibleIds(): string[] {
   const ids: string[] = []
-  if (favoritesExpanded.value) {
-    for (const c of favoriteConns.value) ids.push(c.id)
+  if (favoriteConns.value.length > 0) {
+    ids.push(FAVORITES_FOCUS_ID)
+    if (favoritesExpanded.value) {
+      for (const c of favoriteConns.value) ids.push(c.id)
+    }
   }
   function collectVisible(nodes: GroupTreeNode[]) {
     for (const node of nodes) {
+      ids.push(groupFocusId(node.group.id))
       if (expandedGroups.value.has(node.group.id)) {
-        for (const c of node.connections) ids.push(c.id)
+        // Same order as the GroupTreeItem template: child groups first,
+        // then this group's own connections.
         collectVisible(node.children)
+        for (const c of node.connections) ids.push(c.id)
       }
     }
   }
   collectVisible(filteredGrouped.value.roots)
   if (connectionStore.groups.length > 0) {
-    if (expandedGroups.value.has('__ungrouped__')) {
-      for (const c of filteredGrouped.value.ungrouped) ids.push(c.id)
+    if (filteredGrouped.value.ungrouped.length > 0) {
+      ids.push(groupFocusId('__ungrouped__'))
+      if (expandedGroups.value.has('__ungrouped__')) {
+        for (const c of filteredGrouped.value.ungrouped) ids.push(c.id)
+      }
     }
   } else {
     for (const c of filteredGrouped.value.ungrouped) ids.push(c.id)
@@ -927,7 +981,7 @@ function getAllVisibleIds(): string[] {
 
 function scrollActiveIntoView() {
   nextTick(() => {
-    const activeEl = panelsEl.value?.querySelector('.connection-item.active') as HTMLElement
+    const activeEl = panelsEl.value?.querySelector('.connection-item.active, .group-header.focused') as HTMLElement
     activeEl?.scrollIntoView({ block: 'nearest' })
   })
 }
@@ -942,17 +996,61 @@ function onListKeydown(e: KeyboardEvent) {
   if (e.key === 'ArrowDown') {
     e.preventDefault()
     const nextIdx = idx >= 0 && idx < ids.length - 1 ? idx + 1 : 0
-    focusedId.value = ids[nextIdx]
-    selectedIds.value = new Set([ids[nextIdx]])
+    setFocusedNavId(ids[nextIdx])
     scrollActiveIntoView()
   } else if (e.key === 'ArrowUp') {
     e.preventDefault()
     const prevIdx = idx > 0 ? idx - 1 : ids.length - 1
-    focusedId.value = ids[prevIdx]
-    selectedIds.value = new Set([ids[prevIdx]])
+    setFocusedNavId(ids[prevIdx])
     scrollActiveIntoView()
+  } else if (e.key === 'ArrowRight') {
+    // Explorer semantics: → expands a collapsed group; on an expanded one it
+    // steps into the first child. The favorites/(No Group) virtual groups
+    // only expand.
+    e.preventDefault()
+    const gid = focusedGroupId()
+    if (!gid) return
+    if (gid === '__favorites__') {
+      if (!favoritesExpanded.value) favoritesExpanded.value = true
+      else if (ids[idx + 1]) setFocusedNavId(ids[idx + 1])
+    } else if (!expandedGroups.value.has(gid)) {
+      void toggleGroup(gid)
+    } else if (ids[idx + 1]) {
+      setFocusedNavId(ids[idx + 1])
+    }
+  } else if (e.key === 'ArrowLeft') {
+    // Explorer semantics: ← collapses an expanded group; on a collapsed one
+    // (or a connection) it moves up to the parent group header.
+    e.preventDefault()
+    const gid = focusedGroupId()
+    if (gid && gid !== '__favorites__') {
+      if (expandedGroups.value.has(gid)) {
+        void toggleGroup(gid)
+      } else if (gid !== '__ungrouped__') {
+        const parentId = connectionStore.groups.find(g => g.id === gid)?.parentId
+        if (parentId && ids.includes(groupFocusId(parentId))) setFocusedNavId(groupFocusId(parentId))
+      }
+      return
+    }
+    if (gid === '__favorites__') {
+      if (favoritesExpanded.value) favoritesExpanded.value = false
+      return
+    }
+    const conn = connectionStore.connections.find(c => c.id === focusedId.value)
+    if (conn?.groupId && ids.includes(groupFocusId(conn.groupId))) {
+      setFocusedNavId(groupFocusId(conn.groupId))
+    }
   } else if (e.key === 'Enter') {
     e.preventDefault()
+    const gid = focusedGroupId()
+    if (gid === '__favorites__') {
+      favoritesExpanded.value = !favoritesExpanded.value
+      return
+    }
+    if (gid) {
+      toggleGroup(gid)
+      return
+    }
     if (focusedId.value === '__new_connection__') {
       openNewFormFromSearch()
       return
@@ -967,6 +1065,20 @@ function onListKeydown(e: KeyboardEvent) {
       }
       selectedIds.value = new Set()
     }
+  } else if (e.key === 'F2') {
+    // File-explorer rename (issue #1732): F2 renames the focused group
+    // inline, or the focused/selected connection. Virtual groups can't be
+    // renamed.
+    e.preventDefault()
+    const gid = focusedGroupId()
+    if (gid && gid !== '__favorites__' && gid !== '__ungrouped__') {
+      const group = connectionStore.groups.find(g => g.id === gid)
+      if (group) renamingGroupId.value = gid
+      return
+    }
+    const id = focusedId.value || selectedConn.value?.id || [...selectedIds.value][0]
+    const conn = id ? connectionStore.connections.find(c => c.id === id) : undefined
+    if (conn) startConnRename(conn)
   }
 }
 
@@ -1145,7 +1257,9 @@ function onItemClick(e: MouseEvent, conn: ConnectionConfig) {
       const [start, end] = anchorIdx < currentIdx ? [anchorIdx, currentIdx] : [currentIdx, anchorIdx]
       const selected = new Set<string>()
       for (let i = start; i <= end; i++) {
-        selected.add(ids[i])
+        // The visual list now contains group-header pseudo-ids (#1717);
+        // selection stays connection-only.
+        if (!ids[i].startsWith(GROUP_FOCUS_PREFIX)) selected.add(ids[i])
       }
       selectedIds.value = selected
     }
@@ -1322,6 +1436,48 @@ function doEdit(config: ConnectionConfig) {
   showForm.value = true
 }
 
+// ── Inline rename (issue #1732) ──
+// Connections and groups rename in place — the row's name label swaps for a
+// RenameInput field (Enter commits, Esc cancels, blur commits), like a file
+// rename. Replaces the old rename dialogs for the sidebar tree.
+const renamingConnId = ref<string | null>(null)
+const renamingGroupId = ref<string | null>(null)
+
+function startConnRename(conn: ConnectionConfig) {
+  hideConnTip()
+  renamingConnId.value = conn.id
+}
+
+// Persist the new name and keep any live saved-workspace tab label in sync
+// (same linkage the workspace edit dialog maintains).
+async function applyConnRename(conn: ConnectionConfig, rawName: string) {
+  renamingConnId.value = null
+  const name = rawName.trim()
+  if (!name || name === conn.name) return
+  await connectionStore.update(conn.id, { name })
+  for (const tb of tabStore.tabs) {
+    if (tb.type === 'workspace' && tb.savedWorkspaceId === conn.id) tabStore.renameTab(tb.id, name)
+  }
+}
+
+function applyGroupRename(group: { id: string; name: string }, rawName: string) {
+  renamingGroupId.value = null
+  const name = rawName.trim()
+  if (!name || name === group.name) return
+  connectionStore.renameGroup(group.id, name)
+}
+
+// Context-menu entry: the menu closes itself, the row flips to editing.
+function onCtxRename(config: ConnectionConfig) {
+  startConnRename(config)
+}
+
+// ── Hover details tooltip (issue #1732) ──
+// Shared singleton via composables/useConnHoverTip.ts; the connection-list
+// delegates mouseover and looks the row up via its data-conn-id attribute,
+// so all four render sites (group tree, favorites, ungrouped, flat) share it.
+const { onMouseOver: onListMouseOver, hideConnTip } = useConnHoverTip({ suppressedId: renamingConnId })
+
 
 
 
@@ -1476,8 +1632,23 @@ const groupMenuRef = ref<InstanceType<typeof GroupContextMenu> | null>(null)
 
 function onGroupContextMenu(e: MouseEvent, group: ConnectionGroup) {
   e.stopPropagation()
+  // Focus the header like a connection row right-click selects its row, so
+  // F2 / arrow keys land on the group the menu was opened from (#1717).
+  setFocusedNavId(groupFocusId(group.id))
   selectedGroup.value = group
   groupMenuRef.value?.openAt(e.clientX, e.clientY)
+}
+
+// Header click selects the group (keyboard-focus visual) and toggles it, the
+// same single gesture as before plus selection (#1717).
+function onGroupHeaderClick(group: { id: string }) {
+  setFocusedNavId(groupFocusId(group.id))
+  void toggleGroup(group.id)
+}
+
+function onFavoritesHeaderClick() {
+  setFocusedNavId(FAVORITES_FOCUS_ID)
+  favoritesExpanded.value = !favoritesExpanded.value
 }
 
 function closeGroupMenu() {
@@ -1504,16 +1675,11 @@ function onVirtualGroupContextMenu(e: MouseEvent) {
 }
 
 // ── Rename group ──
-const showRenameGroupDialog = ref(false)
-
+// Inline edit on the group header (RenameInput in GroupTreeItem), same as
+// connection rows — the dialog flow was replaced (#1732).
 function doRenameGroup() {
-  if (!selectedGroup.value) return
-  showRenameGroupDialog.value = true
-}
-
-function confirmRenameGroup(name: string) {
-  if (!selectedGroup.value) return
-  connectionStore.renameGroup(selectedGroup.value.id, name)
+  if (!selectedGroup.value || selectedGroup.value.id === '__ungrouped__') return
+  renamingGroupId.value = selectedGroup.value.id
 }
 
 // ── Delete group ──
@@ -1609,7 +1775,9 @@ function getSubtitle(conn: ConnectionConfig): string {
 }
 
 function connIcon(conn: ConnectionConfig) {
-  return connectionTypeIcon(conn) || SquareTerminal
+  // Resolves the brand glyph off the registry's icon field; SSH additionally
+  // swaps in the detected remote-OS mark.
+  return connectionDisplayIcon(conn) || connectionTypeIcon(conn) || SquareTerminal
 }
 
 
@@ -1661,10 +1829,20 @@ onMounted(async () => {
       // Migrate a legacy full-stack fontFamily down to its bare family name so
       // it matches a dropdown option (and the new single-name default).
       const names = new Set(allFonts.value.map(f => f.Name))
-      const cur = settingsStore.settings.terminal.fontFamily
-      const normalized = normalizeFontFamilyValue(cur, names)
-      if (normalized !== cur) {
-        settingsStore.settings.terminal.fontFamily = normalized
+      const terminal = settingsStore.settings.terminal
+      let changed = false
+
+      const normalizedPrimary = normalizeFontFamilyValue(terminal.fontFamily, names)
+      if (normalizedPrimary !== terminal.fontFamily) {
+        terminal.fontFamily = normalizedPrimary
+        changed = true
+      }
+      const normalizedFallback = normalizeOptionalFontFamilyValue(terminal.fallbackFont, names)
+      if (normalizedFallback !== terminal.fallbackFont) {
+        terminal.fallbackFont = normalizedFallback
+        changed = true
+      }
+      if (changed) {
         settingsStore.save()
       }
     }
@@ -1680,11 +1858,13 @@ onUnmounted(() => {
 // Provide to GroupTreeItem (after all refs/functions are defined)
 provide('expandedGroups', expandedGroups)
 provide('selectedIds', selectedIds)
+// Keyboard focus participates in group headers too (issue #1717 #3/#4).
+provide('focusedId', focusedId)
 provide('openPanelConnIds', openPanelConnIds)
 provide('dragOverGroupId', dragOverGroupId)
 provide('dropIndicator', dropIndicator)
 provide('groupHandlers', {
-  onToggleGroup: toggleGroup,
+  onGroupHeaderClick,
   onGroupContextMenu,
   onGroupDragOver,
   onGroupDragLeave,
@@ -1702,6 +1882,16 @@ provide('utils', {
   connIcon,
   getSubtitle,
   t,
+})
+// Inline-rename state for GroupTreeItem (#1732): function accessors so the
+// refs stay reactive across the provide boundary.
+provide('connRename', {
+  isRenamingConn: (id: string) => renamingConnId.value === id,
+  isRenamingGroup: (id: string) => renamingGroupId.value === id,
+  commitConn: applyConnRename,
+  cancelConn: () => { renamingConnId.value = null },
+  commitGroup: applyGroupRename,
+  cancelGroup: () => { renamingGroupId.value = null },
 })
 
 // Open move-to dialog for a specific group (from StartTabContent)
@@ -1759,8 +1949,21 @@ defineExpose({
 .connection-list {
   flex: 1;
   overflow-y: auto;
-  padding: 0 0.5rem 0.5rem;
+  /* Left edge tighter than the right so rows start closer to the sidebar. */
+  padding: 0 0.5rem 0.5rem 0.25rem;
   outline: none;
+}
+
+/* Connection glyphs are 16px in a 22px chip in every display mode (chip and
+   glyph grow together, so the chip keeps its 3px side padding and the indent
+   columns stay aligned). The templates' inline 0.875rem size is the compact
+   baseline; the font-size override needs !important against it. */
+.connection-list :deep(.conn-icon) {
+  width: 1.375rem;
+  height: 1.375rem;
+}
+.connection-list :deep(.conn-icon .el-icon) {
+  font-size: 1rem !important;
 }
 
 /* Compact display mode (connections panel more menu): single-line rows,
@@ -1773,10 +1976,17 @@ defineExpose({
 .connection-list.compact :deep(.connection-item) {
   padding-top: 0.25rem;
   padding-bottom: 0.25rem;
-  /* The 1.5rem hover buttons would inflate a single-line row when shown
-     and shrink it when the "显示浮动按钮" toggle hides them — pin compact
-     rows to the with-buttons height so both states keep equal heights. */
-  min-height: 2rem;
+  /* Match the .group-header height exactly (22px icon chip + 4px×2 padding
+     = 30px, same as the header's 14px folder icon + 8px×2). The 1.5rem hover
+     buttons would inflate a single-line row when shown and shrink it when
+     the "显示浮动按钮" toggle hides them — compact mode pins the row and
+     shrinks the buttons to the 20px icon chip, so both states keep equal
+     heights. */
+  min-height: 1.875rem;
+}
+.connection-list.compact :deep(.conn-fav-btn),
+.connection-list.compact :deep(.conn-more-btn) {
+  height: 1.25rem;
 }
 
 /* ── Group header ── */
@@ -1784,9 +1994,11 @@ defineExpose({
   display: flex;
   align-items: center;
   /* Same icon→text spacing as connection rows (0.375rem); the folder's
-     -0.125rem margin pulls it back toward the chevron. */
+     -0.125rem margin pulls it back toward the chevron. Left edge sits tighter
+     to the sidebar than the rows' right padding (see .connection-list). */
   gap: 0.375rem;
-  padding: 0.375rem;
+  padding: 0.5rem;
+  padding-left: 0.25rem;
   user-select: none;
   border-radius: var(--radius-sm);
   transition: background 0.12s ease;
@@ -1799,11 +2011,29 @@ defineExpose({
 .group-header:hover {
   background: var(--bg-hover);
 }
+/* Keyboard focus (issue #1717 #3/#4): the header is a navigation target like
+   a connection row; the accent-subtle wash matches a row's active state but
+   keeps the folder/name colors untouched. */
+.group-header.focused {
+  background: var(--accent-subtle);
+}
+.group-header.focused .group-name {
+  /* Same accent text as a selected connection row. */
+  color: var(--accent);
+}
+/* Selected ring only in background-image mode: the translucent wash reads
+   faintly over the wallpaper, so the frame carries the selection there;
+   normal mode keeps the plain wash. */
+.app-container.has-bg .group-header.focused {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
 
+/* Chevron column fits the 0.875rem glyph exactly; the folder's -0.125rem
+   margin keeps ~4px from the chevron (see GroupTreeItem). */
 .group-arrow {
   display: inline-flex;
   align-items: center;
-  width: 1rem;
+  width: 0.875rem;
   color: var(--text-disabled);
 }
 .group-arrow-icon {
@@ -1848,7 +2078,7 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 0.375rem;
-  padding: 0.5rem 0.375rem;
+  padding: 0.375rem 0.375rem;
   border-radius: var(--radius-sm);
   transition: all 0.12s ease;
   margin-bottom: 0.125rem;
@@ -1873,9 +2103,9 @@ defineExpose({
 
 .connection-item.indented {
   /* Glyph column aligns with the folder-icon column one level deeper
-     (42px); the 1.25rem chip centers the 0.875rem glyph, so padding is
-     42 - 3 = 39px. */
-  padding-left: 2.4375rem;
+     (38px); the 1.25rem chip centers the 0.875rem glyph, so padding is
+     38 - 3 = 35px. */
+  padding-left: 2.1875rem;
 }
 
 .connection-item:hover {
@@ -1901,14 +2131,17 @@ defineExpose({
   display: none;
   align-items: center;
   justify-content: center;
-  width: 1.5rem;
+  /* 20px square (icon-chip width) and a -0.25rem pull toward the favorite
+     button: kills the row gap plus most of the buttons' dead space so the
+     two glyphs sit ~9px apart instead of ~17px. */
+  width: 1.25rem;
   height: 1.5rem;
   border: none;
   background: transparent;
   color: var(--text-muted);
   border-radius: var(--radius-sm);
   flex-shrink: 0;
-  margin-left: 0;
+  margin-left: -0.25rem;
   padding: 0;
 }
 .connection-item:hover .conn-more-btn {
@@ -1925,7 +2158,7 @@ defineExpose({
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 1.5rem;
+  width: 1.25rem;
   height: 1.5rem;
   border: none;
   background: transparent;

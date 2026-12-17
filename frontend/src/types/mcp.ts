@@ -1,11 +1,35 @@
 // MCP (external AI agents) frontend types.
 
+// Connect requests establish a trust relationship; exec requests approve a
+// one-off command. The backend sends `kind`; older payloads are inferred from
+// `command` being empty.
+export type MCPApprovalKind = 'connect' | 'exec'
+
+export interface MCPApprovalTarget {
+  name: string
+  type?: string
+  host?: string
+  port?: number
+  user?: string
+}
+
 export interface MCPApprovalRequest {
   id: string
+  kind?: MCPApprovalKind
   client: string
   connection?: string
   command?: string
+  target?: MCPApprovalTarget | null
+  // Agent-supplied context; informational only, never a safety signal.
+  purpose?: string
+  // Computed locally by uniTerm from the command, not from purpose.
+  // Empty string = connect-style request with no computed risk (backend
+  // always sends the key); the UI omits the badge when it is falsy.
+  risk?: '' | 'read' | 'write' | 'dangerous'
   createdAt?: number
+  // Whether an "always allow" choice can be remembered for this request.
+  // False for connection approvals and dangerous commands.
+  cacheable?: boolean
 }
 
 export interface MCPStatus {

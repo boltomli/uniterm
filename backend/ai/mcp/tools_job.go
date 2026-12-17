@@ -61,6 +61,7 @@ type bgExecIn struct {
 	Command     string `json:"command" jsonschema:"command to execute"`
 	TimeoutMs   int    `json:"timeoutMs,omitempty" jsonschema:"sync wait budget before returning an async commandId (default 20000)"`
 	HardLimitMs int    `json:"hardLimitMs,omitempty" jsonschema:"hard runtime cap in ms (default 300000)"`
+	Purpose     string `json:"purpose,omitempty" jsonschema:"short reason this command is being run; shown in the approval dialog as informational text only"`
 }
 
 // fgExecIn is the foreground-mode uniterm_exec input. Timeout semantics mirror
@@ -73,6 +74,7 @@ type fgExecIn struct {
 	TimeoutMs int    `json:"timeout_ms,omitempty" jsonschema:"maximum output collection time in milliseconds (default 60000); does not terminate the command"`
 	HeadLines *int   `json:"head_lines,omitempty" jsonschema:"head lines to keep when truncating output (default 50; zero allowed)"`
 	TailLines *int   `json:"tail_lines,omitempty" jsonschema:"tail lines to keep when truncating output (default 300; zero allowed)"`
+	Purpose   string `json:"purpose,omitempty" jsonschema:"short reason this command is being run; shown in the approval dialog as informational text only"`
 }
 
 // DefaultFgTimeout mirrors the built-in AI panel's execute_command default
@@ -266,7 +268,7 @@ func (s *Server) toolUnitermExecBg(ctx context.Context, req *mcp.CallToolRequest
 	if classifyDownloadPipe(in.Command) {
 		risk = RiskDangerous
 	}
-	if err := s.gateExec(ctx, req, in.SessionID, in.Command, risk); err != nil {
+	if err := s.gateExecOp(ctx, req, in.SessionID, newApprovalCacheOp("uniterm_exec:background", in.Command), in.Command, risk, in.Purpose); err != nil {
 		return nil, unitermExecOut{}, err
 	}
 	return s.execBackground(ctx, req, in.SessionID, in.Command, in.TimeoutMs, in.HardLimitMs)
@@ -280,7 +282,7 @@ func (s *Server) toolUnitermExecFg(ctx context.Context, req *mcp.CallToolRequest
 	if classifyDownloadPipe(in.Command) {
 		risk = RiskDangerous
 	}
-	if err := s.gateExec(ctx, req, in.SessionID, in.Command, risk); err != nil {
+	if err := s.gateExecOp(ctx, req, in.SessionID, newApprovalCacheOp("uniterm_exec:foreground", in.Command), in.Command, risk, in.Purpose); err != nil {
 		return nil, unitermExecOut{}, err
 	}
 	if err := validateLineLimits(in.HeadLines, in.TailLines); err != nil {
@@ -448,7 +450,7 @@ func (s *Server) toolUnitermCapture(ctx context.Context, req *mcp.CallToolReques
 	}
 	// Read-only, but still gated: confirm_all users want to see every access,
 	// and the screen may hold secrets.
-	if err := s.gateExec(ctx, req, in.SessionID, "uniterm_capture", RiskRead); err != nil {
+	if err := s.gateExecOp(ctx, req, in.SessionID, newApprovalCacheOp("uniterm_capture"), "uniterm_capture", RiskRead, ""); err != nil {
 		return nil, unitermCaptureOut{}, err
 	}
 	if in.TailLines <= 0 {
@@ -492,10 +494,12 @@ func (s *Server) toolUnitermSendKey(ctx context.Context, req *mcp.CallToolReques
 			risk = typed
 		}
 	}
-	if err := s.gateExec(ctx, req, in.SessionID, "send-key: "+desc, risk); err != nil {
+	sendEnter := in.SendEnter == nil || *in.SendEnter
+	op := newApprovalCacheOp("uniterm_send_key", in.Input, in.Control, fmt.Sprintf("%t", sendEnter))
+	if err := s.gateExecOp(ctx, req, in.SessionID, op, "send-key: "+desc, risk, ""); err != nil {
 		return nil, unitermSendKeyOut{}, err
 	}
-	err := s.env.SendKey(in.SessionID, in.Input, in.Control, in.SendEnter == nil || *in.SendEnter)
+	err := s.env.SendKey(in.SessionID, in.Input, in.Control, sendEnter)
 	s.audit(ctx, req, "uniterm_send_key", in.SessionID, desc, nil, err)
 	if err != nil {
 		return nil, unitermSendKeyOut{}, err
@@ -517,7 +521,7 @@ func (s *Server) toolUnitermCollect(ctx context.Context, req *mcp.CallToolReques
 	if s.env.Collect == nil {
 		return nil, unitermExecOut{}, fmt.Errorf("output collection is unavailable")
 	}
-	if err := s.gateExec(ctx, req, in.SessionID, "uniterm_collect_output", RiskRead); err != nil {
+	if err := s.gateExecOp(ctx, req, in.SessionID, newApprovalCacheOp("uniterm_collect_output"), "uniterm_collect_output", RiskRead, ""); err != nil {
 		return nil, unitermExecOut{}, err
 	}
 	if in.TimeoutMs <= 0 {

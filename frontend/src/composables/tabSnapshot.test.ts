@@ -26,6 +26,7 @@ vi.mock('../../bindings/github.com/ys-ll/uniterm/app', () => ({
   LoadAIModels: vi.fn(), SaveAIModels: vi.fn(), GetAvailableShells: vi.fn(), SetDefaultSessionLogDir: vi.fn(),
 }))
 vi.mock('./connectionLauncher', () => ({ launchConnection: vi.fn() }))
+vi.mock('../services/message', () => ({ msg: { error: vi.fn(), warning: vi.fn(), success: vi.fn(), info: vi.fn() } }))
 vi.mock('./savedWorkspace', () => ({ openSavedWorkspace: vi.fn(), serializeWorkspaceState: vi.fn() }))
 
 import { LoadSettings, LoadLocalState, SaveLocalState, LoadAIModels, GetAvailableShells, SetDefaultSessionLogDir } from '../../bindings/github.com/ys-ll/uniterm/app'

@@ -110,6 +110,7 @@
 | データベース | rqlite | Raft の合意アルゴリズムを使い、SQLite の上に構築された軽量な分散 DB |
 | データベース | DM (達夢) | 純粋な Go のドライバーによる DM8 への接続 |
 | データベース | GBase 8s | 純粋な Go のドライバーによる GBase 8s への接続 |
+| データベース | JDBC データベースプラグイン | JDBC ドライバー対応の任意のデータベースに接続、主要データベースのテンプレートを内蔵 |
 | データベース | Redis | キーの閲覧と編集を視覚的に行えるインメモリーのキーバリューストア |
 | データベース | MongoDB | ツリーでの閲覧、クエリエディター、インラインでの編集に対応したドキュメントデータベース |
 | データベース | Elasticsearch | インデックスとドキュメントの管理に対応した分散型の検索・分析エンジン |
@@ -382,6 +383,12 @@ Issue、提案、フィードバックは [GitHub Issues](https://github.com/ys-
   </tr>
   <tr>
     <td align="center"><a href="https://github.com/yydxlv">@yydxlv</a></td>
+    <td align="center"><a href="https://github.com/docooler">@docooler</a></td>
+    <td align="center"><a href="https://github.com/ken3ypa">@ken3ypa</a></td>
+    <td align="center"><a href="https://github.com/sopoka1999">@sopoka1999</a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/Sammi-code-cloud">@Sammi-code-cloud</a></td>
   </tr>
 </table>
 

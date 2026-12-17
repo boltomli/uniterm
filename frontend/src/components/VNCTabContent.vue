@@ -269,6 +269,8 @@ function watchThemeBackground() {
 let rfb: any = null
 let unsubStatus: (() => void) | null = null
 let isIniting = false
+let disposed = false
+let rfb33RetryTimer: ReturnType<typeof setTimeout> | null = null
 let restorePixelScaling: (() => void) | null = null
 let restoreCursor: (() => void) | null = null
 let pixelRatioQuery: MediaQueryList | null = null
@@ -306,12 +308,16 @@ let everConnected = false
 let rfb33Retried = false
 
 async function connect() {
-  if (!props.config) return
+  if (disposed || !props.config) return
   if (status.value === 'connecting' || status.value === 'connected') return
   status.value = 'connecting'
   lastError.value = ''
   try {
     const info = await CreateSession('vnc', props.config)
+    if (disposed) {
+      try { await CloseSession(info.id) } catch (_) {}
+      return
+    }
     currentSessionId.value = info.id
     // Bind the session to the panel so tab-close cleanup and later
     // session:status events resolve to this id. The proxy address comes
@@ -751,6 +757,11 @@ function onReconnectEvent(e: Event) {
   if (panelId && panelId === props.panelId) reconnect()
 }
 
+function onCloseEvent(e: Event) {
+  const panelId = (e as CustomEvent)?.detail?.panelId
+  if (panelId && panelId === props.panelId) disposeComponent()
+}
+
 function focusDesktop() {
   if (status.value === 'connected') rfb?.focus({ preventScroll: true })
 }
@@ -816,7 +827,9 @@ onMounted(() => {
   // session:status registers BEFORE connect() too — with synchronous VNC
   // connect the event is emitted during CreateSession and would arrive before
   // a later listener.
-  unsubStatus = Events.On('session:status', (ev) => { const data: any = ev.data; 
+  unsubStatus = Events.On('session:status', (ev) => {
+    if (disposed) return
+    const data: any = ev.data
     if (data.id !== currentSessionId.value) return
     switch (data.status) {
       case 'connected':
@@ -847,6 +860,7 @@ onMounted(() => {
 
   // Tab right-click 「重连」(Reconnect) menu → forced reconnect of this panel.
   window.addEventListener('panel:reconnect', onReconnectEvent)
+  window.addEventListener('panel:close', onCloseEvent)
 
   const cached = panelStore.getVNCCache(props.panelId)
   if (cached && vncContainer.value) {
@@ -881,13 +895,18 @@ onMounted(() => {
   watchThemeBackground()
 })
 
-onBeforeUnmount(() => {
+function cleanupListeners() {
   onFocusOut()
   restoreDesktopInput?.()
   restoreDesktopInput = null
   unsubKeyboard?.()
+  unsubKeyboard = null
   if (clipboardPoll !== null) clearInterval(clipboardPoll)
   clipboardPoll = null
+  if (rfb33RetryTimer !== null) {
+    clearTimeout(rfb33RetryTimer)
+    rfb33RetryTimer = null
+  }
   window.removeEventListener('blur', onFocusOut)
   window.removeEventListener('focus', onFocusIn)
   document.removeEventListener('visibilitychange', onVisibilityChange)
@@ -904,7 +923,24 @@ onBeforeUnmount(() => {
   themeObserver?.disconnect()
   themeObserver = null
   unsubStatus?.()
+  unsubStatus = null
   window.removeEventListener('panel:reconnect', onReconnectEvent)
+  window.removeEventListener('panel:close', onCloseEvent)
+}
+
+function disposeComponent() {
+  if (disposed) return
+  disposed = true
+  cleanupListeners()
+  if (rfb) {
+    try { rfb.disconnect() } catch (_) {}
+    rfb = null
+  }
+}
+
+onBeforeUnmount(() => {
+  cleanupListeners()
+  if (disposed) return
 
   if (rfb && vncContainer.value && vncContainer.value.childElementCount > 0) {
     const container = document.createElement('div')

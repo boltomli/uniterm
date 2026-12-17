@@ -25,7 +25,7 @@ func TestHTTPServerConfiguresTimeouts(t *testing.T) {
 		ListSessions:    func() []SessionSummary { return nil },
 		ListConnections: func() []ConnectionSummary { return nil },
 		Policy:          func() Policy { return PolicyConfirmWrite },
-		Approve:         func(req ApprovalRequest) error { return nil },
+		Approve:         func(req ApprovalRequest) (bool, error) { return false, nil },
 		Audit:           func(entry AuditEntry) {},
 	})
 	if err := srv.Start(0, false); err != nil {
@@ -174,7 +174,7 @@ func TestTokenScopeGatesToolsOverHTTP(t *testing.T) {
 			return []SessionSummary{{ID: "s1", Type: "ssh", Status: "connected"}}
 		},
 		ListConnections: func() []ConnectionSummary { return nil },
-		Approve:         func(req ApprovalRequest) error { return nil },
+		Approve:         func(req ApprovalRequest) (bool, error) { return false, nil },
 		Audit:           func(entry AuditEntry) {},
 		Policy:          func() Policy { return PolicyConfirmAll },
 	}

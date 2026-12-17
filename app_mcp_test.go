@@ -467,21 +467,21 @@ func TestMcpApproveSerializesDialogs(t *testing.T) {
 	}
 
 	errA := make(chan error, 1)
-	go func() { errA <- a.mcpApprove(mcp.ApprovalRequest{ID: "req-a"}) }()
+	go func() { _, err := a.mcpApprove(mcp.ApprovalRequest{ID: "req-a"}); errA <- err }()
 	waitFor("req-a", true)
 
 	// Second request arrives while A's dialog is open.
 	errB := make(chan error, 1)
-	go func() { errB <- a.mcpApprove(mcp.ApprovalRequest{ID: "req-b"}) }()
+	go func() { _, err := a.mcpApprove(mcp.ApprovalRequest{ID: "req-b"}); errB <- err }()
 	time.Sleep(50 * time.Millisecond)
 	if pending("req-b") {
 		t.Fatal("second request must stay queued while the first dialog is open")
 	}
-	if err := a.ResolveMCPApproval("req-b", true, ""); err == nil {
+	if err := a.ResolveMCPApproval("req-b", true, false, ""); err == nil {
 		t.Fatal("a queued request must not be resolvable before it is shown")
 	}
 
-	if err := a.ResolveMCPApproval("req-a", true, ""); err != nil {
+	if err := a.ResolveMCPApproval("req-a", true, false, ""); err != nil {
 		t.Fatalf("resolve A: %v", err)
 	}
 	if err := <-errA; err != nil {
@@ -490,7 +490,7 @@ func TestMcpApproveSerializesDialogs(t *testing.T) {
 
 	// B reaches the front of the queue with its own id.
 	waitFor("req-b", true)
-	if err := a.ResolveMCPApproval("req-b", true, ""); err != nil {
+	if err := a.ResolveMCPApproval("req-b", true, false, ""); err != nil {
 		t.Fatalf("resolve B: %v", err)
 	}
 	if err := <-errB; err != nil {

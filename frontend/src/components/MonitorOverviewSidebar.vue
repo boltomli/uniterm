@@ -31,14 +31,16 @@
       </div>
 
       <!-- CPU -->
-      <div v-if="sec('cpu')" class="card" :class="{ 'is-refreshing': awaitingPerf }">
+      <div v-if="sec('cpu')" class="card" :class="[{ 'is-refreshing': awaitingPerf }, cpuAlert.cssClass.value]">
         <div class="mem-row">
           <div class="mem-head">
             <span>{{ t('monitor.cpu') }}</span>
-            <span class="mem-val cpu">{{ fmtPct(cpu.usage) }}</span>
+            <span class="mem-val cpu" :class="cpuAlert.cssClass.value">{{ fmtPct(cpu.usage) }}</span>
           </div>
-          <div class="mem-bar"><div class="mem-fill cpu" :style="{ width: Math.min(cpu.usage, 100) + '%' }" /></div>
+          <div class="mem-bar"><div class="mem-fill cpu" :class="cpuAlert.cssClass.value" :style="{ width: Math.min(cpu.usage, 100) + '%' }" /></div>
         </div>
+
+        <div v-if="cpuAlert.text.value" class="alert-hint" :class="cpuAlert.cssClass.value">{{ cpuAlert.text.value }}</div>
 
         <!-- CPU load average -->
         <div class="load-row">
@@ -57,22 +59,26 @@
         <div v-if="showCores" class="detail-list">
           <div v-for="c in cpus" :key="c.core" class="detail-row">
             <span class="detail-name">CPU {{ c.core }}</span>
-            <div class="detail-bar"><div class="detail-fill" :style="{ width: fmtWidth(c.usage) }" /></div>
-            <span class="detail-val">{{ fmtPct(c.usage) }}</span>
+            <div class="detail-bar"><div class="detail-fill" :class="alerts.rawClass('cpu', c.usage)" :style="{ width: fmtWidth(c.usage) }" /></div>
+            <span class="detail-val" :class="alerts.rawClass('cpu', c.usage)">{{ fmtPct(c.usage) }}</span>
           </div>
         </div>
         <div v-if="awaitingPerf" class="card-loading"><span class="card-spinner" /></div>
       </div>
 
       <!-- Memory -->
-      <div v-if="sec('memory')" class="card" :class="{ 'is-refreshing': awaitingPerf }">
+      <div v-if="sec('memory')" class="card" :class="[{ 'is-refreshing': awaitingPerf }, memAlert.cssClass.value]">
         <div class="mem-row">
           <div class="mem-head">
             <span>{{ t('companion.physMem') }}</span>
-            <span class="mem-val">{{ formatMem(mem.used) }} / {{ formatMem(mem.total) }}</span>
+            <span class="mem-val" :class="memAlert.cssClass.value">{{ formatMem(mem.used) }} / {{ formatMem(mem.total) }}</span>
           </div>
-          <div class="mem-bar"><div class="mem-fill phys" :style="{ width: Math.min(mem.usage, 100) + '%' }" /></div>
+          <div class="mem-bar"><div class="mem-fill phys" :class="memAlert.cssClass.value" :style="{ width: Math.min(mem.usage, 100) + '%' }" /></div>
         </div>
+
+        <div v-if="memAlert.text.value" class="alert-hint" :class="memAlert.cssClass.value">{{ memAlert.text.value }}</div>
+
+        <!-- Swap is informational only: never alerted or coloured. -->
         <div class="mem-row">
           <div class="mem-head">
             <span>{{ t('companion.swapMem') }}</span>
@@ -111,14 +117,16 @@
       </div>
 
       <!-- Disk -->
-      <div v-if="sec('disk')" class="card" :class="{ 'is-refreshing': awaitingPerf }">
+      <div v-if="sec('disk')" class="card" :class="[{ 'is-refreshing': awaitingPerf }, diskAlert.cssClass.value]">
         <div class="mem-row">
           <div class="mem-head">
             <span>{{ t('monitor.disk') }}</span>
-            <span class="mem-val">{{ disk.used }} / {{ disk.total }}</span>
+            <span class="mem-val" :class="diskAlert.cssClass.value">{{ disk.used }} / {{ disk.total }}</span>
           </div>
-          <div class="mem-bar"><div class="mem-fill disk" :style="{ width: fmtWidth(disk.usage) }" /></div>
+          <div class="mem-bar"><div class="mem-fill disk" :class="diskAlert.cssClass.value" :style="{ width: fmtWidth(disk.usage) }" /></div>
         </div>
+
+        <div v-if="diskAlert.text.value" class="alert-hint" :class="diskAlert.cssClass.value">{{ diskAlert.text.value }}</div>
 
         <div v-if="sec('allDisk')" class="expand-toggle" @click="toggleDisks">
           <ChevronRight :size="lucideSize('0.75rem')" class="chev" :class="{ open: showDisks }" />
@@ -128,8 +136,8 @@
           <div v-if="diskLoading" class="detail-empty">{{ t('monitor.loading') }}</div>
           <div v-for="d in mountedDisks" v-else :key="d.name + d.mountPoint" class="detail-row disk">
             <span class="detail-name" :title="d.name">{{ d.mountPoint || d.name }}</span>
-            <div class="detail-bar"><div class="detail-fill" :style="{ width: fmtWidth(d.usage) }" /></div>
-            <span class="detail-val">{{ d.used }} / {{ d.total }}</span>
+            <div class="detail-bar"><div class="detail-fill" :class="alerts.rawClass('disk', d.usage)" :style="{ width: fmtWidth(d.usage) }" /></div>
+            <span class="detail-val" :class="alerts.rawClass('disk', d.usage)">{{ d.used }} / {{ d.total }}</span>
           </div>
         </div>
         <div v-if="awaitingPerf" class="card-loading"><span class="card-spinner" /></div>
@@ -166,10 +174,18 @@ import { useCompanionStore } from '../stores/companionStore'
 import { usePanelStore } from '../stores/panelStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { monitorSectionEnabled } from '../types/settings'
+import { useMonitorAlerts, useAlertView } from '../composables/useMonitorAlerts'
 import { Events } from '@wailsio/runtime'
 import { SetMonitorActiveTab, SetMonitorPaused, GetDisks } from '../../bindings/github.com/ys-ll/uniterm/app'
 const { t } = useI18n()
 const settingsStore = useSettingsStore()
+
+// Usage alerts are fed only by live perf frames; cached values restored on a
+// tab switch must not count towards the consecutive-frame trigger.
+const alerts = useMonitorAlerts()
+const cpuAlert = useAlertView(alerts, 'cpu', () => fmtPct(cpu.value.usage))
+const memAlert = useAlertView(alerts, 'memory', () => fmtPct(mem.value.usage))
+const diskAlert = useAlertView(alerts, 'disk', () => fmtWidth(disk.value.usage))
 
 // Monitor display sections (panel more menu): disabled cards are hidden and
 // their data is neither requested nor pushed by the monitor session.
@@ -184,12 +200,22 @@ const connectError = ref('')
 const systemInfo = ref<Record<string, any> | null>(null)
 
 // Card refreshing flags, keyed by the payload type that feeds each card
-// (basic/clock ← 'system'; cpu/memory/network/disk ← 'performance'). Raised
-// only when a session with no cached snapshot is targeted, so its cards veil
-// until that session's own payload lands. A restored cache shows immediately
-// instead — veiling it made every tab switch look like a fresh load.
+// (basic/clock ← 'system'; cpu/memory/network/disk ← 'performance').
+// Perf cards veil on EVERY session switch: cached numbers belong to the
+// previously viewed host and must not look current. A fresh perf payload
+// arrives within one 3s poll tick, so the veil is brief. Basic/clock only
+// veil when there is no cache — system info refreshes every 30s, and hiding
+// cached cards that long made every switch look like a fresh load.
 const awaitingSystem = ref(false)
 const awaitingPerf = ref(false)
+let perfVeilTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearPerfVeilTimer() {
+  if (perfVeilTimer) {
+    clearTimeout(perfVeilTimer)
+    perfVeilTimer = null
+  }
+}
 
 const cpu = ref({ usage: 0, total: 0, user: 0, system: 0, iowait: 0, cores: 0, processes: 0, load1: '-', load5: '-', load15: '-' })
 const mem = ref({ total: 0, used: 0, free: 0, usage: 0 })
@@ -382,6 +408,7 @@ function bindListeners() {
         return
       }
       if (payload.type === 'performance') {
+        clearPerfVeilTimer()
         awaitingPerf.value = false
         if (payload.cpu) {
           cpu.value = {
@@ -429,6 +456,13 @@ function bindListeners() {
           }
         }
         if (Array.isArray(payload.cpus)) cpus.value = payload.cpus
+        // Physical memory only: swap is intentionally never fed to the alert
+        // state machine. Frames are fed once, after all values are updated.
+        alerts.feed({
+          ...(payload.cpu ? { cpu: payload.cpu.usage } : {}),
+          ...(payload.memory ? { memory: payload.memory.usage } : {}),
+          ...(payload.disk ? { disk: payload.disk.usage } : {}),
+        })
       }
     } catch { /* ignore */ }
    })
@@ -458,15 +492,22 @@ function restoreCache(): boolean {
 }
 
 watch(sessionId, (sid) => {
-  // Re-entering an already-visited tab: restore its cached values instead of
-  // resetting, so switching back shows the previous content instantly. The
-  // loading veil stays OFF in that case — the cache is the intended display
-  // and live payloads overwrite it as soon as they land (perf within one
-  // poll tick; system at most 30s). Veiling cached values made every switch
-  // look like a fresh load.
-  if (restoreCache()) {
+  // Different host: previous alert levels and streaks no longer apply.
+  alerts.reset()
+  // Restored cache is still the previous host's snapshot, so the perf cards
+  // (CPU/memory/network/disk) always veil until this session reports in —
+  // just not the system/clock cards, whose payload arrives only every 30s.
+  // Switching tabs therefore shows a brief spinner over fresh-looking data
+  // within one poll tick (~3s) without a 30s blank on the static cards.
+  const restored = restoreCache()
+  awaitingPerf.value = true
+  clearPerfVeilTimer()
+  // Safety net: a session that never pushes perf (paused / dead connection)
+  // must not leave the cards veiled forever.
+  perfVeilTimer = setTimeout(() => { awaitingPerf.value = false }, 8000)
+
+  if (restored) {
     awaitingSystem.value = false
-    awaitingPerf.value = false
     if (sid) {
       bindListeners()
       SetMonitorActiveTab(sid, 'overview').catch(() => {})
@@ -477,7 +518,6 @@ watch(sessionId, (sid) => {
   // keep their loading veil until this session's own payloads arrive
   // (cleared in the session:data handler above).
   awaitingSystem.value = true
-  awaitingPerf.value = true
   systemInfo.value = null
   cpus.value = []
   nets.value = []
@@ -555,6 +595,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   unsub?.()
+  clearPerfVeilTimer()
   if (clockTimer) window.clearInterval(clockTimer)
   clockTimer = null
   if (diskRetryTimer) {
@@ -650,9 +691,10 @@ onUnmounted(() => {
 }
 
 /* Refreshing veil: after a session switch the card's values are the previous
-   visit's cache, so an opaque overlay hides them behind a spinner until the
-   new session's payload lands. Layout is unchanged (overlay, not replace),
-   so the sidebar does not jump when the fresh data arrives. */
+   visit's cache, so they are dimmed behind a translucent overlay until the
+   new session's payload lands. Old numbers stay faintly readable while the
+   centered spinner signals that fresh data is on the way; layout is
+   unchanged (overlay, not replace), so the sidebar does not jump. */
 .card-loading {
   position: absolute;
   inset: 0;
@@ -660,7 +702,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--bg-surface);
+  background: color-mix(in srgb, var(--bg-surface) 35%, transparent);
   border-radius: inherit;
 }
 .card-spinner {
@@ -853,4 +895,21 @@ onUnmounted(() => {
   font-size: 0.6875rem;
   color: var(--text-muted);
 }
+
+/* Usage alerts: tint the whole card and its value/bar, plus a plain-text
+   line so the warning does not rely on colour alone. Swap stays neutral. */
+.card.is-warning { border-color: var(--warning); }
+.card.is-danger { border-color: var(--error); }
+.mem-val.is-warning, .detail-val.is-warning { color: var(--warning); }
+.mem-val.is-danger, .detail-val.is-danger { color: var(--error); }
+.mem-fill.is-warning, .detail-fill.is-warning { background: var(--warning); }
+.mem-fill.is-danger, .detail-fill.is-danger { background: var(--error); }
+.alert-hint {
+  font-size: 0.625rem;
+  line-height: 1.4;
+  padding: 0.25rem 0.375rem;
+  border-radius: var(--radius-sm);
+}
+.alert-hint.is-warning { color: var(--warning); background: var(--warning-subtle); }
+.alert-hint.is-danger { color: var(--error); background: var(--error-subtle); }
 </style>

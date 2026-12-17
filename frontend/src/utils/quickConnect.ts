@@ -122,33 +122,29 @@ function getDefaultPort(type: string, dbType?: string): number | undefined {
 }
 
 export function formatConnSubtitle(config: ConnectionConfig, getShellLabel?: (path: string) => string): string {
-  // A display label, not a connection type: the database/container branches
-  // substitute discriminator values (dbType / containerRuntime) that are
-  // outside ConnectionConfig['type'].
-  let typeLabel: string = config.type
-  if (config.type === 'database') typeLabel = config.dbType || config.type
-  else if (config.type === 'container') typeLabel = config.containerRuntime || config.type
-  let detail: string
+  // Type-free subtitle: the icon already carries the type, so the text holds
+  // just the target details (host / user / shell label). Used by the
+  // connection sidebar rows and the start-page cards.
   if (config.type === 's3') {
-    detail = config.host
-  } else if (config.type === 'web') {
-    detail = config.host || ''
-  } else if (config.type === 'local') {
-    detail = getShellLabel ? getShellLabel(config.shellPath || '') : 'Local'
-  } else {
-    const defaultPort = getDefaultPort(config.type, config.dbType)
-    const showPort = defaultPort !== config.port && defaultPort !== undefined
-    const portStr = showPort ? `:${config.port}` : ''
-    // Identity connections keep config.user empty by design (the username lives
-    // in the referenced identity and is materialized at connect time), so the
-    // display name is resolved from the identity store here.
-    let user = config.user
-    if (!user && config.authType === 'identity' && config.identityId) {
-      user = useIdentityStore().identities.find((i) => i.id === config.identityId)?.username || ''
-    }
-    detail = user ? `${user}@${config.host}${portStr}` : `${config.host}${portStr}`
+    return config.host
   }
-  return `${typeLabel} ${detail}`
+  if (config.type === 'web') {
+    return config.host || ''
+  }
+  if (config.type === 'local') {
+    return getShellLabel ? getShellLabel(config.shellPath || '') : 'Local'
+  }
+  const defaultPort = getDefaultPort(config.type, config.dbType)
+  const showPort = defaultPort !== config.port && defaultPort !== undefined
+  const portStr = showPort ? `:${config.port}` : ''
+  // Identity connections keep config.user empty by design (the username lives
+  // in the referenced identity and is materialized at connect time), so the
+  // display name is resolved from the identity store here.
+  let user = config.user
+  if (!user && config.authType === 'identity' && config.identityId) {
+    user = useIdentityStore().identities.find((i) => i.id === config.identityId)?.username || ''
+  }
+  return user ? `${user}@${config.host}${portStr}` : `${config.host}${portStr}`
 }
 
 // Does a connection match a type-filter key (`all` / `database:<dbType>` /
@@ -179,15 +175,19 @@ export function getConnectionTypeKey(config: ConnectionConfig): string {
   return config.type
 }
 
-// Pretty-print a type filter key that isn't covered by a static label — today
-// only container runtimes (`container:docker` → `Docker`). `containerRuntime`
-// values are lowercase; capitalize the first letter for the menu/trigger.
+// Pretty-print a type filter key that isn't covered by a static label —
+// container runtimes (`container:docker` → `Docker`) and, as a last-resort
+// fallback when no plugin name is registered, JDBC plugin dbTypes
+// (`database:jdbc_x` → `jdbc_x`). `containerRuntime` values are lowercase;
+// capitalize the first letter for the menu/trigger.
 export function formatTypeFilterLabel(key: string): string {
   const prefix = 'container:'
   if (key.startsWith(prefix)) {
     const rt = key.slice(prefix.length)
     return rt.charAt(0).toUpperCase() + rt.slice(1)
   }
+  const jdbcPrefix = 'database:jdbc_'
+  if (key.startsWith(jdbcPrefix)) return key.slice('database:'.length)
   return key
 }
 

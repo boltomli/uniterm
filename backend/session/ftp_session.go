@@ -65,6 +65,56 @@ func NewFTPSession(id string) *FTPSession {
 	}
 }
 
+// ftpTLSConfig builds a per-connection TLS configuration for FTPS.
+//
+// Setting both ServerName and ClientSessionCache is required for TLS session
+// resumption on passive data connections (enforced by FileZilla Server,
+// vsftpd with require_ssl_reuse=YES, ProFTPD, etc.):
+//   - Without ClientSessionCache, crypto/tls never caches or resumes sessions.
+//   - Without ServerName, crypto/tls keys the cache by RemoteAddr().String()
+//     (host:port), which misses because the control (:21) and PASV data
+//     (:ephemeral) connections use different ports; verified TLS also requires
+//     ServerName when InsecureSkipVerify is false.
+//
+// Each connection gets its own cache so concurrent sessions to the same server
+// resume their own control connection's TLS session (#1837).
+func ftpTLSConfig(config ConnectionConfig) *tls.Config {
+	serverName := config.Host
+	if config.TunnelTargetHost != "" {
+		serverName = config.TunnelTargetHost
+	}
+	return &tls.Config{
+		ServerName:         ftpTLSServerName(serverName),
+		InsecureSkipVerify: config.FtpSkipVerify,
+		ClientSessionCache: tls.NewLRUClientSessionCache(0),
+	}
+}
+
+func ftpDialOptionsWithExplicitTLS(baseOpts []ftp.DialOption, config ConnectionConfig) []ftp.DialOption {
+	tlsConfig := ftpTLSConfig(config)
+	opts := make([]ftp.DialOption, 0, len(baseOpts)+2)
+	opts = append(opts, baseOpts...)
+	opts = append(opts, ftp.DialWithExplicitTLS(tlsConfig))
+	// jlaffaye/ftp's openDataConn returns dialFunc directly without wrapping in
+	// tls.Client when DialWithDialFunc is set. Wrap every dial after the initial
+	// plaintext control connection (which jlaffaye/ftp upgrades via AUTH TLS) so
+	// FTPS data connections over a proxy also speak TLS and resume the session.
+	if config.Proxy != nil {
+		var dialed atomic.Bool
+		opts = append(opts, ftp.DialWithDialFunc(func(network, address string) (net.Conn, error) {
+			conn, err := dialFirstHop(address, config.Proxy)
+			if err != nil {
+				return nil, err
+			}
+			if dialed.Swap(true) {
+				return tls.Client(conn, tlsConfig), nil
+			}
+			return conn, nil
+		}))
+	}
+	return opts
+}
+
 func (s *FTPSession) Connect(config ConnectionConfig) error {
 	s.setStatus(StatusConnecting)
 	s.title = fmt.Sprintf("%s@%s", config.User, config.Host)
@@ -174,17 +224,6 @@ func (s *FTPSession) Connect(config ConnectionConfig) error {
 		s.emitData([]byte("\x1b[33m[FTP TLS verify disabled - connection is vulnerable to MITM]\x1b[0m\r\n"))
 	}
 	return nil
-}
-
-// ftpTLSConfig builds the TLS configuration for FTPS. ServerName is mandatory
-// for verified handshakes: without it crypto/tls fails with "either ServerName
-// or InsecureSkipVerify must be specified" — which pushed users to disable
-// verification entirely.
-func ftpTLSConfig(config ConnectionConfig) *tls.Config {
-	return &tls.Config{
-		ServerName:         ftpTLSServerName(config.Host),
-		InsecureSkipVerify: config.FtpSkipVerify,
-	}
 }
 
 // dialFTPGuarded dials addr honouring the encryption mode, applying the one

@@ -30,7 +30,7 @@ export interface ConnectionConfig {
   remark?: string
   /** Optional preset tab colour key (red/orange/yellow/green/cyan/blue/purple). Empty = no tint. */
   color?: string
-  type: 'ssh' | 'telnet' | 'mosh' | 'rdp' | 'vnc' | 'spice' | 'database' | 'redis' | 'mongodb' | 'elasticsearch' | 'opensearch' | 'local' | 'wsl' | 'wsl-file' | 'local-file' | 'sftp' | 'scp' | 'monitor' | 'ftp' | 'serial' | 'smb' | 'webdav' | 's3' | 'tcp' | 'k8s' | 'container' | 'container-file' | 'x11-desktop' | 'web' | 'workspace'
+  type: 'ssh' | 'telnet' | 'mosh' | 'rdp' | 'vnc' | 'spice' | 'database' | 'redis' | 'mongodb' | 'elasticsearch' | 'opensearch' | 'valkey' | 'local' | 'wsl' | 'wsl-file' | 'local-file' | 'sftp' | 'scp' | 'monitor' | 'ftp' | 'serial' | 'smb' | 'webdav' | 's3' | 'tcp' | 'k8s' | 'container' | 'container-file' | 'x11-desktop' | 'web' | 'workspace'
   host: string
   port: number
   user: string
@@ -233,6 +233,10 @@ export interface ConnectionConfig {
   // Enable session output log automatically on first connect. Applies
   // to terminal-stream types (ssh/telnet/serial/mosh/local).
   logOnConnect?: boolean
+  // Distro/vendor classification written back by the frontend after the
+  // first successful connect ("windows", "ubuntu", "cisco", ...). Drives the
+  // per-OS brand icon; display-only, self-corrects on the next connect.
+  detectedOS?: string
   // Kubernetes-specific
   k8sConfigPath?: string
   k8sConfigInline?: string
@@ -248,6 +252,7 @@ export interface ConnectionConfig {
   containerTransport?: 'ssh' | 'local'
   containerSSHConnId?: string
   containerRuntime?: 'docker' | 'podman' | 'nerdctl' | 'wslc'
+  containerRunMode?: 'user' | 'sudo'
   // Container exec terminal (container-exec panel) — 重连参数
   containerExecConnId?: string
   containerExecContainerId?: string

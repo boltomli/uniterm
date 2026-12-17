@@ -109,6 +109,7 @@
 | 数据库 | rqlite | 基于 SQLite、Raft 共识的轻量分布式数据库 |
 | 数据库 | 达梦 DM | 通过纯 Go 驱动连接 DM8 |
 | 数据库 | 南大通用 GBase 8s | 通过纯 Go 驱动连接 GBase 8s |
+| 数据库 | JDBC 数据库插件 | 支持任意 JDBC 驱动数据库接入，内置常见数据库模板 |
 | 数据库 | Redis | 内存键值数据库，可视化键值浏览与编辑 |
 | 数据库 | MongoDB | 文档数据库，树形浏览、查询编辑与行内编辑 |
 | 数据库 | Elasticsearch | 分布式搜索与分析引擎，支持索引与文档管理 |
@@ -381,6 +382,12 @@ uniTerm/
   </tr>
   <tr>
     <td align="center"><a href="https://github.com/yydxlv">@yydxlv</a></td>
+    <td align="center"><a href="https://github.com/docooler">@docooler</a></td>
+    <td align="center"><a href="https://github.com/ken3ypa">@ken3ypa</a></td>
+    <td align="center"><a href="https://github.com/sopoka1999">@sopoka1999</a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/Sammi-code-cloud">@Sammi-code-cloud</a></td>
   </tr>
 </table>
 

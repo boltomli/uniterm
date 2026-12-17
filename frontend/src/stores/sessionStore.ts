@@ -3,6 +3,8 @@ import { markRaw, reactive } from 'vue'
 import { Events } from '@wailsio/runtime'
 import type { SessionStatus } from '../types/session'
 import { useZmodemStore } from './zmodemStore'
+import { usePanelStore } from './panelStore'
+import { useConnectionStore } from './connectionStore'
 
 // Chunk payload for one session. Constructed with markRaw (see
 // newSessionData) so it sits OUTSIDE the deep-reactive graph: every
@@ -30,6 +32,9 @@ interface SessionData {
   // Detected remote OS (e.g. "windows-openssh") reported by the backend on
   // connect. Empty when unknown or not applicable.
   remoteOS?: string
+  // Icon-oriented distro/vendor id ("windows", "ubuntu", "cisco", ...)
+  // reported by the backend (banner classification + async os-release probe).
+  remoteDistro?: string
   // Non-reactive chunk buffer (markRaw) — see SessionBuffer.
   buf: SessionBuffer
 }
@@ -94,7 +99,7 @@ let unsubSessionStatus: (() => void) | null = null
 let unsubSessionData: (() => void) | null = null
 
 // Register event listeners once at module level
-unsubSessionStatus =Events.On('session:status', (ev) => { const payload: { id: string; status: SessionStatus; remoteOS?: string } = ev.data; 
+unsubSessionStatus =Events.On('session:status', (ev) => { const payload: { id: string; status: SessionStatus; remoteOS?: string; remoteDistro?: string } = ev.data;
   let s = sessionState.sessions.get(payload.id)
   if (!s) {
     s = newSessionData(payload.id)
@@ -104,7 +109,31 @@ unsubSessionStatus =Events.On('session:status', (ev) => { const payload: { id: s
   if (payload.remoteOS !== undefined) {
     s.remoteOS = payload.remoteOS
   }
+  if (payload.remoteDistro !== undefined) {
+    s.remoteDistro = payload.remoteDistro
+    persistDetectedOS(payload.id, payload.remoteDistro)
+  }
  })
+
+// Persist the detected distro on the owning connection record (first connect
+// only changes anything — later events with the same value are no-ops). The
+// connectionStore's watcher saves it with its usual debounce, so the brand
+// icon survives restarts. Quick-connect sessions without a saved record are
+// skipped.
+function persistDetectedOS(sessionId: string, distro: string) {
+  try {
+    const panelStore = usePanelStore()
+    const connectionStore = useConnectionStore()
+    for (const panel of panelStore.panels.values()) {
+      if (panel.sessionId !== sessionId) continue
+      const connId = panel.config?.id
+      if (connId) connectionStore.applyDetectedOS(connId, distro)
+      break
+    }
+  } catch (_) {
+    // Pinia not installed yet (event before app init) — nothing to persist.
+  }
+}
 
 unsubSessionData =Events.On('session:data', (ev) => { const payload: { id: string; data: string } = ev.data;
   // Chunks arriving inside a zmodem cancel window are residual binary
@@ -160,6 +189,11 @@ export const useSessionStore = defineStore('session', () => {
   function getRemoteOS(id: string): string | undefined {
     const s = sessionState.sessions.get(id)
     return s ? s.remoteOS : undefined
+  }
+
+  function getRemoteDistro(id: string): string | undefined {
+    const s = sessionState.sessions.get(id)
+    return s ? s.remoteDistro : undefined
   }
 
   function appendData(id: string, chunk: string) {
@@ -237,6 +271,7 @@ export const useSessionStore = defineStore('session', () => {
     updateStatus,
     getStatus,
     getRemoteOS,
+    getRemoteDistro,
     appendData,
     getData,
     getChunkCount,

@@ -37,11 +37,18 @@ const executable = ts.transpile(
   { target: ts.ScriptTarget.ES2022 },
 )
 
-function setup() {
+interface SetupOverrides {
+  ghostShown?: unknown
+  acceptGhostSuggestion?: (item: unknown) => void
+  scheduleGhostText?: () => void
+}
+
+function setup(overrides: SetupOverrides = {}) {
   vi.stubGlobal('requestAnimationFrame', () => 0)
   vi.stubGlobal('cancelAnimationFrame', () => {})
   const input = useTerminalInput(null, { mode: 'ssh', sessionId: 'test' })
   const writes: string[] = []
+  const recorded: string[] = []
   // The real buffer, not a pass-through: a backspace with no rewrite in flight
   // takes its immediate path, so these assertions stay synchronous.
   let pipe: (data: string) => void = () => {}
@@ -52,11 +59,20 @@ function setup() {
     replySuppressUntil: 0, isMobileTouch: false, retryOnEnter: false,
     props: { mode: 'ssh', sessionId: 'test' },
     terminalInput: input,
-    suggestions: { isVisible: () => false, close: () => {} },
+    terminal: null,
+    stampCommandLine: () => {},
+    passwordOffer: { recordCommand: () => {} },
+    suggestions: {
+      isVisible: () => false,
+      close: () => {},
+      addHistoryCommand: (command: string) => recorded.push(command),
+    },
     // The inline hint is driven from the pipeline but has nothing to say
-    // about Backspace delivery.
-    refreshGhostText: () => {},
-    ghostSuggestion: () => null,
+    // about Backspace delivery. Steady mode clears on each key and schedules
+    // a deferred show; neither affects Backspace forwarding.
+    scheduleGhostText: overrides.scheduleGhostText ?? (() => {}),
+    acceptGhostSuggestion: overrides.acceptGhostSuggestion ?? (() => {}),
+    ghostShown: overrides.ghostShown ?? null,
     setTimeout: () => 0,
     writeTerminalInput: (data: string, inAlt: boolean) => {
       const filtered = filterTerminalInput(data, inAlt)
@@ -64,7 +80,7 @@ function setup() {
     },
   }) as { onData: (data: string) => void; processTerminalData: (data: string) => void }
   pipe = createKeystrokeReorder(data => extracted.processTerminalData(data)).push
-  return { input, writes, onData: extracted.onData }
+  return { input, writes, recorded, onData: extracted.onData }
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -109,5 +125,68 @@ describe('BaseTerminal Backspace delivery', () => {
     input.handleSessionData('\x1b[?1049h')
     onData('\x7f')
     expect(writes).toEqual(['\x7f'])
+  })
+})
+
+describe('BaseTerminal inline hint acceptance', () => {
+  it('accepts exactly the displayed hint on ArrowRight', () => {
+    const shown = { type: 'history', label: 'git status', value: 'git status' }
+    const accepted: unknown[] = []
+    let scheduled = 0
+    const { writes, onData } = setup({
+      ghostShown: shown,
+      acceptGhostSuggestion: item => accepted.push(item),
+      scheduleGhostText: () => { scheduled++ },
+    })
+    onData('\x1b[C')
+    expect(accepted).toEqual([shown])
+    expect(writes).toEqual([])
+    expect(scheduled).toBe(0)
+  })
+
+  it('forwards ArrowRight and schedules a refresh when no hint is shown', () => {
+    let scheduled = 0
+    const { writes, onData } = setup({
+      scheduleGhostText: () => { scheduled++ },
+    })
+    onData('\x1b[C')
+    expect(writes).toEqual(['\x1b[C'])
+    expect(scheduled).toBe(1)
+  })
+})
+
+describe('BaseTerminal history capture', () => {
+  it('records what was actually sent to the terminal on Enter', () => {
+    const { writes, recorded, onData } = setup()
+    onData('git status')
+    onData('\r')
+    expect(writes.join('').endsWith('\r')).toBe(true)
+    expect(recorded).toEqual(['git status'])
+  })
+
+  it('does not record typed text before Enter is sent', () => {
+    const { recorded, onData } = setup()
+    onData('git status')
+    expect(recorded).toEqual([])
+  })
+
+  it('does not record in an alternate-screen application', () => {
+    const { input, recorded, onData } = setup()
+    input.handleSessionData('\x1b[?1049h')
+    onData('ls')
+    onData('\r')
+    expect(recorded).toEqual([])
+  })
+
+  it('records every command in a multi-line paste', () => {
+    const { recorded, onData } = setup()
+    onData('echo one\necho two\n')
+    expect(recorded).toEqual(['echo one', 'echo two'])
+  })
+
+  it('does not record blank lines from a multi-line paste', () => {
+    const { recorded, onData } = setup()
+    onData('ls\n\npwd\n')
+    expect(recorded).toEqual(['ls', 'pwd'])
   })
 })

@@ -36,16 +36,16 @@ func TestCappedBufferStopsAtLimit(t *testing.T) {
 // bounded, so remote output without a newline cannot grow it forever.
 func TestScreenLineTrackerCapsLine(t *testing.T) {
 	var tr screenLineTracker
-	huge := strings.Repeat("A", maxScreenLineRunes*4)
+	huge := strings.Repeat("A", screenLineMaxRunes*4)
 	tr.Feed(huge)
-	if len(tr.line) > maxScreenLineRunes {
-		t.Fatalf("tracked line grew to %d runes, want <= %d", len(tr.line), maxScreenLineRunes)
+	if len(tr.line) > screenLineMaxRunes {
+		t.Fatalf("tracked line grew to %d runes, want <= %d", len(tr.line), screenLineMaxRunes)
 	}
 	// A remote-chosen cursor column does not make the next write allocate it.
 	var tr2 screenLineTracker
 	tr2.Feed("\x1b[999999999G")
 	tr2.Feed("x")
-	if len(tr2.line) > maxScreenLineRunes {
+	if len(tr2.line) > screenLineMaxRunes {
 		t.Fatalf("cursor column made the line %d runes", len(tr2.line))
 	}
 }

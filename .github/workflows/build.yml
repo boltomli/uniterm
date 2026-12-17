@@ -27,7 +27,9 @@ jobs:
           - os: ubuntu-24.04-arm
             slug: linux-arm64
           - os: macos-latest
-            slug: darwin
+            slug: darwin-amd64
+          - os: macos-latest
+            slug: darwin-arm64
           - os: ubuntu-latest
             slug: android
 
@@ -38,7 +40,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Free disk space (macOS)
-        if: matrix.slug == 'darwin'
+        if: startsWith(matrix.slug, 'darwin')
         run: |
           # Keep CommandLineTools — cgo/clang needs it. Only drop the big,
           # unneeded Xcode app + CoreSimulator.
@@ -79,7 +81,10 @@ jobs:
           UPX_SHA256="b471ebf1b7f20f4a89150264ed9a008a2a5bfd247f3c6d1184a75bb59ca08f5d"
           curl -sSfL -o /tmp/upx.zip "https://github.com/upx/upx/releases/download/v${UPX_VER}/upx-${UPX_VER}-win64.zip"
           echo "${UPX_SHA256}  /tmp/upx.zip" | sha256sum -c -
-          unzip -o /tmp/upx.zip -d /tmp/upx > /dev/null
+          # windows-latest no longer ships unzip in the bash environment;
+          # use the system bsdtar, which handles zip archives just fine.
+          mkdir -p /tmp/upx
+          /c/Windows/System32/tar.exe -xf /tmp/upx.zip -C /tmp/upx
           mv -f /tmp/upx/upx-*/upx.exe "$NSIS_BIN/upx.exe"
           upx --version
 
@@ -189,29 +194,30 @@ jobs:
           echo "Linux binary:"; ls -la bin/uniTerm
 
       - name: Build (macOS)
-        if: matrix.slug == 'darwin'
+        if: startsWith(matrix.slug, 'darwin')
         shell: bash
         run: |
           export PATH="$(go env GOPATH)/bin:$PATH"
-          # Universal binary (arm64 + amd64 via lipo); then a per-arch .app
-          # bundle from Info.plist. Each single-arch .app is what gets packaged
-          # into its own dmg below (matches the v1.8.0 single-arch dmgs).
-          wails3 task darwin:build:universal VERSION="$VERSION"
-          for arch in amd64 arm64; do
-            cp "bin/uniTerm-$arch" bin/uniTerm
-            wails3 task darwin:create:app:bundle
-            mv bin/uniTerm.app "bin/uniTerm-$arch.app"
-          done
-          ls -la bin/uniTerm-amd64.app/Contents/MacOS bin/uniTerm-arm64.app/Contents/MacOS
+          # One arch per runner (darwin-amd64 / darwin-arm64 matrix entries):
+          # each runner builds, zips and dmgs its own bundle, so the two
+          # hdiutil runs never share one runner's disk — a failed amd64 dmg
+          # from runner disk exhaustion no longer drops the amd64 package.
+          ARCH="${SLUG#darwin-}"
+          echo "ARCH=$ARCH" >> $GITHUB_ENV
+          wails3 task darwin:build ARCH="$ARCH" OUTPUT="bin/uniTerm-$ARCH" VERSION="$VERSION"
+          cp "bin/uniTerm-$ARCH" bin/uniTerm
+          wails3 task darwin:create:app:bundle
+          mv bin/uniTerm.app "bin/uniTerm-$ARCH.app"
+          ls -la "bin/uniTerm-$ARCH.app/Contents/MacOS"
 
-          # Self-update payloads: bare app-bundle binary per arch, matching
-          # what the in-app updater downloads, verifies and ad-hoc re-signs.
+          # Self-update payload: bare app-bundle binary, matching what the
+          # in-app updater downloads, verifies and ad-hoc re-signs.
           # -j junk-paths so the zip root holds just the "uniTerm" executable.
-          for arch in amd64 arm64; do
-            zip -q -j "uniterm-darwin-${arch}-${VERSION}.zip" \
-              "bin/uniTerm-${arch}.app/Contents/MacOS/uniTerm"
-          done
+          zip -q -j "uniterm-darwin-${ARCH}-${VERSION}.zip" \
+            "bin/uniTerm-${ARCH}.app/Contents/MacOS/uniTerm"
           ls -la uniterm-darwin-*.zip
+        env:
+          SLUG: ${{ matrix.slug }}
 
       - name: Build (Android)
         if: matrix.slug == 'android'
@@ -251,34 +257,51 @@ jobs:
           mv bin/uniTerm.apk "uniterm-android-arm64-${VERSION}.apk"
           ls -la uniterm-android-*.apk
 
-      - name: Package (macOS)
-        if: matrix.slug == 'darwin'
+      - name: Free build caches (macOS)
+        if: startsWith(matrix.slug, 'darwin')
         run: |
-          # One dmg per arch. Stage under GITHUB_WORKSPACE (the large "/"
-          # volume) rather than /tmp: the hosted runner's /tmp is a small,
-          # separate volume and hdiutil regularly ran out of space there for a
-          # large .app. Fall back to a zipped .app when hdiutil still fails.
-          for arch in amd64 arm64; do
-            APP="bin/uniTerm-$arch.app"
-            chmod +x "$APP/Contents/MacOS/uniTerm"
+          # The binaries are built; the caches they leave behind fill the
+          # runner's "/" volume and starve hdiutil for the dmg below ("no
+          # space left on device" dropped the amd64 dmg on v2.2.0's first
+          # build). Reclaim a few GB before packaging.
+          go clean -cache -modcache -testcache 2>/dev/null || true
+          rm -rf frontend/node_modules frontend/dist 2>/dev/null || true
+          rm -rf "$(go env GOPATH)/bin" 2>/dev/null || true
+          df -h /
 
-            STAGE="${{ github.workspace }}/dmg_staging_${arch}"
-            mkdir -p "$STAGE"
-            cp -R "$APP" "$STAGE/uniTerm.app"
-            ln -s /Applications "$STAGE/Applications"
-            if hdiutil create -volname uniTerm -srcfolder "$STAGE" -ov -format UDZO "uniterm-darwin-${arch}-${VERSION}.dmg"; then
-              echo "dmg created ($arch)"
-            else
-              # Same filename as the bare-binary zip above — the fallback
-              # overwrites it with a full .app, which is both manually
-              # installable and a valid in-app update payload (the updater
-              # picks the executable out of the bundle by name).
-              echo "hdiutil dmg failed ($arch) — shipping zipped .app instead"
-              rm -f "uniterm-darwin-${arch}-${VERSION}.zip"
-              ditto -c -k --sequesterRsrc --keepParent "$APP" "uniterm-darwin-${arch}-${VERSION}.zip"
+      - name: Package (macOS)
+        if: startsWith(matrix.slug, 'darwin')
+        run: |
+          # Stage under GITHUB_WORKSPACE (the large "/" volume) rather than
+          # /tmp: the hosted runner's /tmp is a small, separate volume and
+          # hdiutil regularly ran out of space there for a large .app. Fall
+          # back to a zipped .app when hdiutil still fails.
+          ARCH="${{ env.ARCH }}"
+          APP="bin/uniTerm-$ARCH.app"
+          chmod +x "$APP/Contents/MacOS/uniTerm"
+
+          STAGE="${{ github.workspace }}/dmg_staging"
+          mkdir -p "$STAGE"
+          cp -R "$APP" "$STAGE/uniTerm.app"
+          ln -s /Applications "$STAGE/Applications"
+          # One retry: a failed hdiutil run frees its temp image on exit, and
+          # the retry has historically fit (the sibling arch's dmg succeeded
+          # seconds after a first attempt ran out of space).
+          for attempt in 1 2; do
+            if hdiutil create -volname uniTerm -srcfolder "$STAGE" -ov -format UDZO "uniterm-darwin-${ARCH}-${VERSION}.dmg"; then
+              echo "dmg created ($ARCH, attempt $attempt)"
+              rm -rf "$STAGE"
+              exit 0
             fi
-            rm -rf "$STAGE"
+            echo "hdiutil dmg attempt $attempt failed ($ARCH)"
+            rm -f "uniterm-darwin-${ARCH}-${VERSION}.dmg"
           done
+          # No silent degradation: shipping an arch without its dmg counts as
+          # a failed release build. Failing here blocks the release job
+          # (needs: [build, docker]) instead of publishing incomplete assets.
+          rm -rf "$STAGE"
+          echo "ERROR: dmg creation failed for $ARCH after retries"
+          exit 1
 
       ## ---- Package (kept per-platform; v2 NSIS installer feeds the v3 binaries) ----
 
@@ -538,6 +561,11 @@ jobs:
         if: github.event_name == 'push' || inputs.preview == true
         uses: softprops/action-gh-release@5113cdc90fd4d541c801c55356214017bf5ae34b # v3
         with:
+          # The PAT is required: releases created with the default GITHUB_TOKEN
+          # fire a release.published event that is invisible to other
+          # workflows (GitHub's recursion guard), so update-homebrew.yml and
+          # update-scoop.yml never triggered on tag builds.
+          token: ${{ secrets.PAT }}
           tag_name: ${{ github.event_name == 'workflow_dispatch' && env.SNAPSHOT_TAG || github.ref_name }}
           name: ${{ github.event_name == 'workflow_dispatch' && env.SNAPSHOT_TAG || github.ref_name }}
           prerelease: ${{ env.PRERELEASE == 'true' }}
@@ -568,7 +596,7 @@ jobs:
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set version
         shell: bash

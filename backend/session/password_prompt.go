@@ -200,6 +200,11 @@ type classifiedPrompt struct {
 // well enough to tell whether a prompt is still the last thing printed. It
 // strips escape sequences and applies CR / BS / LF the way a terminal would
 // for a plain line.
+// screenLineMaxRunes bounds the tracked line: anything longer can never be a
+// password prompt (passwordPromptMaxLen is far smaller), and full-screen TUIs
+// that redraw without newlines must not grow it without bound.
+const screenLineMaxRunes = 4096
+
 type screenLineTracker struct {
 	line      []rune
 	col       int
@@ -246,14 +251,22 @@ func (t *screenLineTracker) Feed(text string) {
 			}
 			continue
 		}
+		// Full-screen apps own the alternate screen; only parse escape
+		// sequences there so leaving it is still detected, and never track
+		// their redraw text.
+		if t.altScreen {
+			if r == 0x1b {
+				t.esc = 1
+			}
+			continue
+		}
 		switch r {
 		case 0x1b:
 			t.esc = 1
 		case '\n':
 			t.writeTail(string(t.line))
 			t.writeTail("\n")
-			t.line = t.line[:0]
-			t.col = 0
+			t.resetLine()
 		case '\r':
 			t.col = 0
 		case '\b':
@@ -270,11 +283,22 @@ func (t *screenLineTracker) Feed(text string) {
 	}
 }
 
+// resetLine clears the tracked line, releasing oversized backing arrays
+// instead of pinning them for the lifetime of the session.
+func (t *screenLineTracker) resetLine() {
+	if cap(t.line) > screenLineMaxRunes {
+		t.line = nil
+	} else {
+		t.line = t.line[:0]
+	}
+	t.col = 0
+}
+
 func (t *screenLineTracker) put(r rune) {
-	if t.col >= maxScreenLineRunes {
+	if t.col >= screenLineMaxRunes {
 		// A remote that keeps printing on one line must not grow this buffer
-		// without bound (F-f108edcf34); the overflow is counted but not stored.
-		t.col++
+		// without bound (F-f108edcf34); the overflow is dropped and the
+		// cursor stays pinned at the cap.
 		return
 	}
 	if t.col < len(t.line) {
@@ -288,11 +312,6 @@ func (t *screenLineTracker) put(r rune) {
 	t.col++
 }
 
-// maxScreenLineRunes bounds the tracked current line. A prompt line is a few
-// hundred characters; anything longer is remote output that happens to contain
-// no newline.
-const maxScreenLineRunes = 4096
-
 func (t *screenLineTracker) applyCSI(final rune, params string) {
 	switch final {
 	case 'K': // erase in line
@@ -302,12 +321,11 @@ func (t *screenLineTracker) applyCSI(final rune, params string) {
 				t.line = t.line[:t.col]
 			}
 		case "2":
-			t.line = t.line[:0]
+			t.resetLine()
 		}
 	case 'J': // erase display: treat full clears as a fresh line
 		if params == "2" || params == "3" {
-			t.line = t.line[:0]
-			t.col = 0
+			t.resetLine()
 		}
 	case 'G': // cursor to column
 		n, _ := strconv.Atoi(params)
@@ -315,10 +333,22 @@ func (t *screenLineTracker) applyCSI(final rune, params string) {
 			n = 1
 		}
 		t.col = n - 1
-		if t.col > maxScreenLineRunes {
+		if t.col > screenLineMaxRunes {
 			// A remote-chosen cursor column must not make the next put()
 			// allocate a line of that size.
-			t.col = maxScreenLineRunes
+			t.col = screenLineMaxRunes
+		}
+	case 'H', 'f': // cursor position: row;col (row is irrelevant for a single line)
+		col := 1
+		if i := strings.IndexByte(params, ';'); i >= 0 {
+			col, _ = strconv.Atoi(params[i+1:])
+		}
+		if col < 1 {
+			col = 1
+		}
+		t.col = col - 1
+		if t.col > screenLineMaxRunes {
+			t.col = screenLineMaxRunes
 		}
 	case 'D': // cursor back
 		n, _ := strconv.Atoi(params)
@@ -331,7 +361,12 @@ func (t *screenLineTracker) applyCSI(final rune, params string) {
 		}
 	case 'h', 'l':
 		if params == "?1049" || params == "?47" || params == "?1047" {
-			t.altScreen = final == 'h'
+			next := final == 'h'
+			if next != t.altScreen {
+				t.altScreen = next
+				t.line = nil
+				t.col = 0
+			}
 		}
 	}
 }

@@ -1110,7 +1110,7 @@ defineExpose({
   background: var(--bg-elevated, var(--bg-hover));
   color: var(--text-muted);
   font-size: 0.625rem;
-  font-weight: 700;
+  font-weight: 600;
   font-style: italic;
 }
 .null-btn:hover {

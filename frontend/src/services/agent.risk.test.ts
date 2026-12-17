@@ -27,6 +27,13 @@ import { fileURLToPath } from 'node:url'
 // missing / wrong-typed / unknown risk values rather than 'write', so a
 // model that omits or typos the field cannot bypass the user's
 // read-only / confirm_write confirmation mode.
+//
+// getRisk is async since the local risk classification moved to the Go
+// backend (ClassifyCommandRisk binding — the same classifier the MCP exec
+// gate uses). The classifier's pattern correctness is proven in
+// backend/ai/mcp/risk_mirror_test.go; these tests verify the frontend
+// combination contract (default-closed + max(modelRisk, localRisk)) against
+// a mock that returns the documented verdict for each command.
 
 // agent.ts transitively pulls in terminalAgent.ts → terminalManager.ts → xterm
 // addons that expect a browser `self` global. Stub the wails runtime + the
@@ -44,7 +51,25 @@ vi.hoisted(() => {
   })
 })
 
+// Classifier verdicts for the commands used below — mirrors what the Go
+// classifier returns (asserted for real in backend/ai/mcp/risk_mirror_test.go).
+const GO_VERDICTS: Record<string, 'read' | 'write' | 'dangerous'> = {
+  'rm -rf /tmp/x': 'dangerous',
+  'mkfs.ext4 /dev/sda1': 'dangerous',
+  'shutdown -h now': 'dangerous',
+  'rm -r -f /tmp/x': 'dangerous',
+  'touch /tmp/x': 'write',
+  'echo hi > /tmp/x': 'write',
+  'ls -la': 'read',
+  'cat /etc/hosts': 'read',
+  'echo "rm -rf /"': 'read',
+  'echo "a > b"': 'read',
+}
+
 vi.mock('../../bindings/github.com/ys-ll/uniterm/app', () => ({
+  ClassifyCommandRisk: vi.fn(
+    async (cmd: string) => GO_VERDICTS[cmd] ?? 'read',
+  ),
   ChatCompletion: vi.fn(),
   GetSkillFile: vi.fn(),
   ListSkillFiles: vi.fn(),
@@ -262,23 +287,23 @@ describe('getRisk (FE-P0-2 default-closed)', () => {
     expect(getRisk({ name: 'start_command', input: { risk: 'write', command: 'touch /tmp/x' } })).toBe('write')
   })
 
-  it('returns the risk exactly when valid (dangerous)', () => {
+  it('returns the risk exactly when valid (dangerous)', async () => {
     expect(getRisk({ name: 'execute_command', input: { risk: 'dangerous' } })).toBe('dangerous')
   })
 
-  it('defaults to dangerous when risk field is missing', () => {
+  it('defaults to dangerous when risk field is missing', async () => {
     expect(getRisk({ name: 'execute_command', input: {} })).toBe('dangerous')
     expect(getRisk({ name: 'start_command', input: {} })).toBe('dangerous')
   })
 
-  it('defaults to dangerous when risk is an unknown string', () => {
+  it('defaults to dangerous when risk is an unknown string', async () => {
     expect(getRisk({ name: 'execute_command', input: { risk: 'low' } })).toBe('dangerous')
     expect(getRisk({ name: 'start_command', input: { risk: 'risky' } })).toBe('dangerous')
     // Case-sensitive — "READ" is not the same literal as "read".
     expect(getRisk({ name: 'execute_command', input: { risk: 'READ' } })).toBe('dangerous')
   })
 
-  it('defaults to dangerous when risk is null, an empty array, or wrong-typed', () => {
+  it('defaults to dangerous when risk is null, an empty array, or wrong-typed', async () => {
     expect(getRisk({ name: 'execute_command', input: { risk: null } })).toBe('dangerous')
     expect(getRisk({ name: 'execute_command', input: { risk: [] } })).toBe('dangerous')
     expect(getRisk({ name: 'execute_command', input: { risk: '' } })).toBe('dangerous')
@@ -290,29 +315,30 @@ describe('getRisk (FE-P0-2 default-closed)', () => {
     expect([...VALID_RISK].sort()).toEqual(['dangerous', 'read', 'write'])
   })
 })
+
 describe('getRisk (纵深防御: max(modelRisk, localRisk))', () => {
-  it('模型声明 read 但命令危险 → dangerous（localRisk 覆盖模型声明）', () => {
+  it('模型声明 read 但命令危险 → dangerous（localRisk 覆盖模型声明）', async () => {
     // prompt injection 场景：模型把 rm -rf 声明为 risk:"read" 试图绕过确认
     expect(getRisk({ name: 'execute_command', input: { risk: 'read', command: 'rm -rf /tmp/x' } })).toBe('dangerous')
     expect(getRisk({ name: 'execute_command', input: { risk: 'read', command: 'mkfs.ext4 /dev/sda1' } })).toBe('dangerous')
     expect(getRisk({ name: 'execute_command', input: { risk: 'read', command: 'shutdown -h now' } })).toBe('dangerous')
   })
 
-  it('模型声明 read 且命令只读 → read', () => {
+  it('模型声明 read 且命令只读 → read', async () => {
     expect(getRisk({ name: 'execute_command', input: { risk: 'read', command: 'ls -la' } })).toBe('read')
     expect(getRisk({ name: 'execute_command', input: { risk: 'read', command: 'cat /etc/hosts' } })).toBe('read')
   })
 
-  it('模型声明 read 但命令写 → write（localRisk 升级）', () => {
+  it('模型声明 read 但命令写 → write（localRisk 升级）', async () => {
     expect(getRisk({ name: 'execute_command', input: { risk: 'read', command: 'touch /tmp/x' } })).toBe('write')
     expect(getRisk({ name: 'execute_command', input: { risk: 'read', command: 'echo hi > /tmp/x' } })).toBe('write')
   })
 
-  it('模型声明 dangerous 且命令只读 → dangerous（modelRisk 保持）', () => {
+  it('模型声明 dangerous 且命令只读 → dangerous（modelRisk 保持）', async () => {
     expect(getRisk({ name: 'execute_command', input: { risk: 'dangerous', command: 'ls -la' } })).toBe('dangerous')
   })
 
-  it('模型声明 write 且命令危险 → dangerous（localRisk 升级到 dangerous）', () => {
+  it('模型声明 write 且命令危险 → dangerous（localRisk 升级到 dangerous）', async () => {
     expect(getRisk({ name: 'execute_command', input: { risk: 'write', command: 'rm -rf /tmp/x' } })).toBe('dangerous')
   })
 
@@ -321,16 +347,16 @@ describe('getRisk (纵深防御: max(modelRisk, localRisk))', () => {
     expect(getRisk({ name: 'execute_command', input: { risk: 'read', command: 42 } })).toBe('dangerous')
   })
 
-  it('引号内模式不误报：模型声明 read + echo "rm -rf /" → read', () => {
+  it('引号内模式不误报：模型声明 read + echo "rm -rf /" → read', async () => {
     expect(getRisk({ name: 'execute_command', input: { risk: 'read', command: 'echo "rm -rf /"' } })).toBe('read')
     expect(getRisk({ name: 'execute_command', input: { risk: 'read', command: 'echo "a > b"' } })).toBe('read')
   })
 
-  it('分开 flag 漏报修复：rm -r -f → dangerous', () => {
+  it('分开 flag 漏报修复：rm -r -f → dangerous', async () => {
     expect(getRisk({ name: 'execute_command', input: { risk: 'read', command: 'rm -r -f /tmp/x' } })).toBe('dangerous')
   })
 
-  it('start_command 同样应用 localRisk', () => {
+  it('start_command 同样应用 localRisk', async () => {
     expect(getRisk({ name: 'start_command', input: { risk: 'read', command: 'rm -rf /tmp/x' } })).toBe('dangerous')
     expect(getRisk({ name: 'start_command', input: { risk: 'read', command: 'ls -la' } })).toBe('read')
   })

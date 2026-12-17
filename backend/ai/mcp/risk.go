@@ -57,6 +57,13 @@ import (
 // used by the approval policy. It is a heuristic, not a sandbox: the policy
 // dialog is the real boundary; classification only decides when to bother the
 // user.
+// ClassifyCommand is the exported entry point for callers outside the
+// package (the Wails binding). It grades a shell command as read / write /
+// dangerous using the same rules as the MCP exec gate.
+func ClassifyCommand(cmd string) RiskClass {
+	return classifyCommand(cmd)
+}
+
 func classifyCommand(cmd string) RiskClass {
 	if strings.TrimSpace(cmd) == "" {
 		// Default closed: a missing/empty command is never assumed harmless.

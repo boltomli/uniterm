@@ -56,6 +56,26 @@ import (
 // absolute-URL rewriting. Larger bodies stream through untouched.
 const maxRewriteBytes = 8 << 20
 
+// legacyTLSCipherSuites keeps the default TLS 1.2 suites and adds the static
+// RSA key exchange suites that Go disables by default since 1.22. Explicitly
+// listing them re-enables them without relying on GODEBUG=tlsrsakex=1.
+var legacyTLSCipherSuites = []uint16{
+	tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+	tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+	tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+	tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+	tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
+	tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
+	tls.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
+	tls.TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
+	tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
+	tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_RSA_WITH_AES_128_CBC_SHA,
+	tls.TLS_RSA_WITH_AES_256_CBC_SHA,
+}
+
 // strippedHeaders are the anti-framing and isolation headers that would stop
 // the page from rendering in the app's iframe, or that describe cross-origin
 // relationships the proxy has rewritten away.
@@ -290,8 +310,15 @@ func newProxy(opts Options, hostSlot int) (*Proxy, error) {
 	p.storagePayload = opts.StorageJSON
 	p.storageMu.Unlock()
 
+	tlsCfg := &tls.Config{
+		InsecureSkipVerify: opts.InsecureTLS,
+		// Old appliances often only offer static RSA key exchange, which Go
+		// disables by default since 1.22. Listing the suites explicitly
+		// re-enables them without leaning on GODEBUG.
+		CipherSuites: legacyTLSCipherSuites,
+	}
 	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: opts.InsecureTLS},
+		TLSClientConfig: tlsCfg,
 		// The custom Dial path speaks HTTP/1.1 upstream; fine for
 		// management interfaces and keeps the dialer shape simple.
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -770,6 +797,13 @@ func (p *Proxy) rewriteHTMLBody(resp *http.Response, tgt *url.URL, payload strin
 	if resp.Request != nil && resp.Request.Method == http.MethodHead {
 		return ""
 	}
+	// Bodyless statuses often carry no Content-Type, so they would otherwise
+	// fall through to the HTML path. Injecting a script there sets a body and
+	// Content-Length on a response that must not have one; the HTTP server
+	// then refuses to write it and drops the connection.
+	if resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusResetContent || resp.StatusCode == http.StatusNotModified {
+		return ""
+	}
 	if ct := resp.Header.Get("Content-Type"); ct != "" && !strings.Contains(strings.ToLower(ct), "text/html") {
 		return ""
 	}
@@ -791,6 +825,12 @@ func (p *Proxy) rewriteHTMLBody(resp *http.Response, tgt *url.URL, payload strin
 		return extractTitle(head)
 	}
 	_ = resp.Body.Close()
+	if len(head) == 0 {
+		// Nothing to rewrite: leave empty responses alone instead of turning
+		// them into a script-only document.
+		resp.Body = http.NoBody
+		return ""
+	}
 	if len(head) > maxRewriteBytes {
 		// Oversized: pass through unrewritten.
 		resp.Body = io.NopCloser(bytes.NewReader(head))

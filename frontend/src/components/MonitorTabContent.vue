@@ -19,16 +19,18 @@
           v-for="item in perfItems"
           :key="item.key"
           class="perf-nav-item"
-          :class="{ active: selectedPerf === item.key }"
+          :class="[{ active: selectedPerf === item.key }, item.alertClass]"
           @click="selectedPerf = item.key"
         >
           <div class="perf-nav-name">{{ item.label }}</div>
           <div class="perf-nav-value" :style="{ color: item.color }">{{ item.value }}</div>
           <div class="perf-nav-bar"><div class="perf-nav-bar-inner" :style="{ width: item.percent + '%', background: item.color }" /></div>
+          <div v-if="item.alertText" class="alert-hint" :class="item.alertClass">{{ item.alertText }}</div>
         </div>
       </div>
       <div class="perf-main">
         <div class="perf-big-value" :style="{ color: currentPerf.color }">{{ currentPerf.bigValue }}</div>
+        <div v-if="activeAlertText" class="alert-hint" :class="activeAlertClass">{{ activeAlertText }}</div>
         <canvas ref="chartCanvas" class="perf-chart" />
         <div class="perf-details">
           <div v-for="d in currentPerf.details" :key="d.label" class="perf-detail-item">
@@ -47,8 +49,8 @@
             <div v-if="showCores" class="perf-sub-list">
               <div v-for="c in cpus" :key="c.core" class="perf-sub-row">
                 <span class="sub-name">CPU {{ c.core }}</span>
-                <div class="sub-bar"><div class="sub-fill" :style="{ width: fmtWidth(c.usage) }" /></div>
-                <span class="sub-val">{{ c.usage }}%</span>
+                <div class="sub-bar"><div class="sub-fill" :class="alerts.rawClass('cpu', c.usage)" :style="{ width: fmtWidth(c.usage) }" /></div>
+                <span class="sub-val" :class="alerts.rawClass('cpu', c.usage)">{{ c.usage }}%</span>
               </div>
             </div>
           </template>
@@ -76,8 +78,8 @@
               <div v-if="diskLoading" class="perf-sub-empty">{{ t('monitor.loading') }}</div>
               <div v-for="d in mountedDisks" v-else :key="d.name + d.mountPoint" class="perf-sub-row disk">
                 <span class="sub-name" :title="d.mountPoint || d.name">{{ d.mountPoint || d.name }}</span>
-                <div class="sub-bar"><div class="sub-fill" :style="{ width: fmtWidth(d.usage) }" /></div>
-                <span class="sub-val">{{ d.used }} / {{ d.total }}</span>
+                <div class="sub-bar"><div class="sub-fill" :class="alerts.rawClass('disk', d.usage)" :style="{ width: fmtWidth(d.usage) }" /></div>
+                <span class="sub-val" :class="alerts.rawClass('disk', d.usage)">{{ d.used }} / {{ d.total }}</span>
               </div>
             </div>
           </template>
@@ -124,6 +126,7 @@
       <el-table
         ref="processTableRef"
         :data="visibleProcesses"
+        row-key="pid"
         size="small"
         border
         height="calc(100% - 2.5rem)"
@@ -573,6 +576,7 @@ import { useI18n } from '../i18n'
 import { useSettingsStore } from '../stores/settingsStore'
 import { monitorSectionEnabled } from '../types/settings'
 import { uiPx } from '../utils/uiScale'
+import { useMonitorAlerts, useAlertView } from '../composables/useMonitorAlerts'
 
 import Menu from './Menu.vue'
 import { Events } from '@wailsio/runtime'
@@ -583,6 +587,13 @@ const props = defineProps<{
 }>()
 
 defineOptions({ name: 'MonitorTabContent' })
+
+// Fed only by live perf frames; cached snapshots are never fed into the
+// consecutive-frame detector. Physical memory only (swap is excluded).
+const alerts = useMonitorAlerts()
+const cpuAlert = useAlertView(alerts, 'cpu', () => currentCpu.value.usage.toFixed(1) + '%')
+const memAlert = useAlertView(alerts, 'memory', () => currentMem.value.usage.toFixed(1) + '%')
+const diskAlert = useAlertView(alerts, 'disk', () => currentDisk.value.usage.toFixed(1) + '%')
 
 const { t } = useI18n()
 const settingsStore = useSettingsStore()
@@ -636,6 +647,36 @@ const currentDisk = ref({ total: '', used: '', usage: 0 })
 const currentNet = ref({ rx: 0, tx: 0, rxTotal: 0, txTotal: 0 })
 const processList = ref<any[]>([])
 const processTableRef = ref<any>(null)
+
+// Merge a fresh full snapshot by PID. Reusing the unchanged row objects —
+// and the previous array itself when an entire frame is identical — keeps the
+// table's row-key diff cheap and leaves scroll position / current-row alone.
+// Without this, every 3s poll replaced thousands of objects, forcing a full
+// re-render and losing the user's place in the list.
+function mergeProcesses(next: any[]): any[] {
+  const prev = processList.value
+  if (prev.length !== next.length) return next
+  const prevByPid = new Map<number, any>()
+  for (const row of prev) prevByPid.set(row.pid, row)
+  let changed = false
+  const merged = next.map((row, i) => {
+    // Detect reordering even when the same rows come back (the backend sorts
+    // by CPU, so order can move without the object set changing).
+    if (prev[i].pid !== row.pid) changed = true
+    const old = prevByPid.get(row.pid)
+    if (!old) {
+      changed = true
+      return row
+    }
+    const keys = Object.keys(old)
+    if (keys.length !== Object.keys(row).length || keys.some(k => old[k] !== row[k])) {
+      changed = true
+      return row
+    }
+    return old
+  })
+  return changed ? merged : prev
+}
 // False while the component is hidden by KeepAlive: the full process payload
 // is skipped instead of being rendered in a hidden pane.
 const monitorActive = ref(true)
@@ -755,34 +796,46 @@ function pushHistory(arr: number[], val: number) {
   if (arr.length > 60) arr.shift()
 }
 
+function alertColor(cssClass: string): string {
+  return cssClass === 'is-danger' ? 'var(--error)' : 'var(--warning)'
+}
+
 const perfItems = computed(() => ([
   {
     key: 'cpu',
     label: t('monitor.cpu'),
     value: currentCpu.value.usage + '%',
     percent: Math.min(currentCpu.value.usage, 100),
-    color: 'var(--chart-1)'
+    color: cpuAlert.cssClass.value ? alertColor(cpuAlert.cssClass.value) : 'var(--chart-1)',
+    alertClass: cpuAlert.cssClass.value,
+    alertText: cpuAlert.text.value
   },
   {
     key: 'memory',
     label: t('monitor.memory'),
     value: currentMem.value.usage + '%',
     percent: Math.min(currentMem.value.usage, 100),
-    color: 'var(--chart-2)'
+    color: memAlert.cssClass.value ? alertColor(memAlert.cssClass.value) : 'var(--chart-2)',
+    alertClass: memAlert.cssClass.value,
+    alertText: memAlert.text.value
   },
   {
     key: 'disk',
     label: t('monitor.disk'),
     value: currentDisk.value.usage + '%',
     percent: Math.min(currentDisk.value.usage, 100),
-    color: 'var(--chart-3)'
+    color: diskAlert.cssClass.value ? alertColor(diskAlert.cssClass.value) : 'var(--chart-3)',
+    alertClass: diskAlert.cssClass.value,
+    alertText: diskAlert.text.value
   },
   {
     key: 'network',
     label: t('monitor.network'),
     value: formatBytes(currentNet.value.rx + currentNet.value.tx) + '/s',
     percent: Math.min((currentNet.value.rx + currentNet.value.tx) / 1048576 * 100, 100),
-    color: 'var(--chart-4)'
+    color: 'var(--chart-4)',
+    alertClass: '',
+    alertText: ''
   }
 ] as const).filter(item => sec(item.key)))
 
@@ -799,7 +852,7 @@ const currentPerf = computed(() => {
     case 'cpu':
       return {
         bigValue: currentCpu.value.usage + '%',
-        color: 'var(--chart-1)',
+        color: cpuAlert.cssClass.value ? alertColor(cpuAlert.cssClass.value) : 'var(--chart-1)',
         history: cpuHistory.value,
         yMin: 0,
         yMax: 100,
@@ -819,7 +872,7 @@ const currentPerf = computed(() => {
     case 'memory':
       return {
         bigValue: currentMem.value.usage + '%',
-        color: 'var(--chart-2)',
+        color: memAlert.cssClass.value ? alertColor(memAlert.cssClass.value) : 'var(--chart-2)',
         history: memHistory.value,
         yMin: 0,
         yMax: 100,
@@ -837,7 +890,7 @@ const currentPerf = computed(() => {
     case 'disk':
       return {
         bigValue: currentDisk.value.usage + '%',
-        color: 'var(--chart-3)',
+        color: diskAlert.cssClass.value ? alertColor(diskAlert.cssClass.value) : 'var(--chart-3)',
         history: diskHistory.value,
         yMin: 0,
         yMax: 100,
@@ -863,6 +916,18 @@ const currentPerf = computed(() => {
       return { bigValue: '', color: 'var(--text-primary)', history: [] as number[], details: [] }
   }
 })
+
+// Only cpu/memory/disk have alerts; network has no usage threshold.
+const activeAlertView = computed(() => {
+  const metric = alerts.selectionMetric(selectedPerf.value)
+  if (metric === 'cpu') return cpuAlert
+  if (metric === 'memory') return memAlert
+  if (metric === 'disk') return diskAlert
+  return null
+})
+const activeAlertText = computed(() => activeAlertView.value?.text.value ?? '')
+const activeAlertClass = computed(() => activeAlertView.value?.cssClass.value ?? '')
+
 
 function formatIo(val: number | undefined): string {
   if (val == null) return '-'
@@ -1359,6 +1424,22 @@ async function fetchHardwareSensors() {
   }
 }
 
+// On-demand panes are refreshed on every entry, not only when empty, so a
+// tab switched back to shows current data. Each pane's loading flag guards
+// against duplicate requests from rapid toggling.
+function refreshTabData(tab: string) {
+  if (tab === 'ports' && !loadingPorts.value) fetchPorts()
+  if (tab === 'disks' && !loadingDisks.value) fetchDisks()
+  if (tab === 'network' && !loadingNetCards.value) fetchNetCards()
+  if (tab === 'services' && !loadingServices.value) fetchServices()
+  if (tab === 'devices' && !loadingDevices.value) fetchDevices()
+  if (tab === 'health') {
+    if (!loadingHardwareFru.value) fetchHardwareFru()
+    if (!loadingHardwareLan.value) fetchHardwareLan()
+    if (!loadingHardwareSensors.value) fetchHardwareSensors()
+  }
+}
+
 function onServiceActionMenu(row: any, e: MouseEvent) {
   serviceActionTarget.value = row
   serviceMenuRef.value?.toggle(e.currentTarget as HTMLElement)
@@ -1596,6 +1677,11 @@ onMounted(() => {
           if (Array.isArray(payload.nets)) nets.value = payload.nets
         }
         if (Array.isArray(payload.cpus)) cpus.value = payload.cpus
+        alerts.feed({
+          ...(payload.cpu ? { cpu: payload.cpu.usage } : {}),
+          ...(payload.memory ? { memory: payload.memory.usage } : {}),
+          ...(payload.disk ? { disk: payload.disk.usage } : {}),
+        })
       }
       if (payload.type === 'processes' && payload.processes) {
         if (payload.summary) {
@@ -1608,12 +1694,18 @@ onMounted(() => {
         }
         // The full listing can be thousands of rows — only feed it into the
         // reactive tree (and the table) while the processes pane is actually
-        // on screen, so hidden panes never re-render it.
+        // on screen, so hidden panes never re-render it. Merge by PID so an
+        // unchanged row keeps its object identity and el-table can reuse it.
         if (monitorActive.value && activeTab.value === 'processes') {
-          processList.value = payload.processes
+          processList.value = mergeProcesses(payload.processes)
         }
       }
-      nextTick(drawChart)
+      // Chart redraw is driven by the history watches below: pushHistory()
+      // mutates the arrays that `currentPerf.history` / `history2` read, so
+      // those deep watches fire on each perf frame. Calling drawChart here
+      // added an extra pass every frame (and redrew for system/processes
+      // payloads that never touch chart data). The selectedPerf watch covers
+      // manual switching.
     } catch {
       // ignore parse errors
     }
@@ -1623,11 +1715,16 @@ onMounted(() => {
   SetMonitorActiveTab(props.sessionId, activeTab.value).catch(() => {})
 })
 
+watch(() => props.sessionId, () => alerts.reset())
+
 onActivated(() => {
   monitorActive.value = true
   // Sync active tab when component is reactivated from KeepAlive cache
   SetMonitorActiveTab(props.sessionId, activeTab.value).catch(() => {})
   SetMonitorPaused(props.sessionId, false).catch(() => {})
+  // activeTab is unchanged across the cache cycle, so its watch does not fire
+  // — refresh the on-demand pane directly to avoid showing a stale snapshot.
+  refreshTabData(activeTab.value)
 })
 
 onDeactivated(() => {
@@ -1648,32 +1745,7 @@ watch(() => currentPerf.value.history2, drawChart, { deep: true })
 watch(selectedPerf, () => nextTick(drawChart))
 watch(activeTab, (tab) => {
   SetMonitorActiveTab(props.sessionId, tab).catch(() => {})
-  if (tab === 'ports' && portList.value.length === 0 && !loadingPorts.value) {
-    fetchPorts()
-  }
-  if (tab === 'disks' && diskList.value.length === 0 && !loadingDisks.value) {
-    fetchDisks()
-  }
-  if (tab === 'network' && netCardList.value.length === 0 && !loadingNetCards.value) {
-    fetchNetCards()
-  }
-  if (tab === 'services' && serviceList.value.length === 0 && !loadingServices.value) {
-    fetchServices()
-  }
-  if (tab === 'devices' && deviceList.value.length === 0 && !loadingDevices.value) {
-    fetchDevices()
-  }
-  if (tab === 'health') {
-    if (hardwareFru.value === null && !loadingHardwareFru.value) {
-      fetchHardwareFru()
-    }
-    if (hardwareLan.value.length === 0 && !loadingHardwareLan.value) {
-      fetchHardwareLan()
-    }
-    if (!hardwareSensors.value && !loadingHardwareSensors.value) {
-      fetchHardwareSensors()
-    }
-  }
+  refreshTabData(tab)
 })
 </script>
 
@@ -1791,7 +1863,7 @@ watch(activeTab, (tab) => {
 
 .perf-big-value {
   font-size: 3rem;
-  font-weight: 700;
+  font-weight: 600;
   font-family: var(--font-mono);
   margin-bottom: 0.75rem;
 }
@@ -2347,11 +2419,6 @@ watch(activeTab, (tab) => {
   transition: background 0.15s ease;
 }
 
-.svc-resizer:hover,
-.svc-resizer.hint {
-  background: var(--accent, #4096ff);
-}
-
 .svc-drawer-tabs {
   display: flex;
   gap: 0.25rem;
@@ -2450,4 +2517,23 @@ watch(activeTab, (tab) => {
 .svc-log-viewer.logs-hide-ts .log-ts {
   display: none;
 }
+
+/* Usage alerts: warn without relying on colour alone — every tinted value
+   is accompanied by a plain-text hint. Network has no threshold. */
+.perf-nav-item.is-warning { box-shadow: inset 0 0 0 1px var(--warning); }
+.perf-nav-item.is-danger { box-shadow: inset 0 0 0 1px var(--error); }
+.sub-val.is-warning, .perf-nav-value.is-warning { color: var(--warning); }
+.sub-val.is-danger, .perf-nav-value.is-danger { color: var(--error); }
+.sub-fill.is-warning { background: var(--warning); }
+.sub-fill.is-danger { background: var(--error); }
+.alert-hint {
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  margin-top: 0.375rem;
+  padding: 0.25rem 0.375rem;
+  border-radius: var(--radius-sm);
+}
+.perf-big-value + .alert-hint { margin: -0.25rem 0 0.75rem; }
+.alert-hint.is-warning { color: var(--warning); background: var(--warning-subtle); }
+.alert-hint.is-danger { color: var(--error); background: var(--error-subtle); }
 </style>

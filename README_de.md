@@ -110,6 +110,7 @@ Verbindungsverwaltung, geteilte Bereiche, Cloud-Sync, Themes & Internationalisie
 | Datenbank | rqlite | Leichtgewichtige verteilte DB auf SQLite-Basis mit Raft-Konsens |
 | Datenbank | DM (Dameng) | DM8-Verbindungen über einen reinen Go-Treiber |
 | Datenbank | GBase 8s | GBase-8s-Verbindungen über einen reinen Go-Treiber |
+| Datenbank | JDBC-Datenbank-Plugin | Verbindung zu jeder Datenbank über einen JDBC-Treiber, mit Vorlagen für gängige Datenbanken |
 | Datenbank | Redis | In-Memory-Schlüssel-Wert-Speicher mit visueller Schlüsselverwaltung und -bearbeitung |
 | Datenbank | MongoDB | Dokumentendatenbank mit Baumansicht, Abfrage-Editor und Inline-Bearbeitung |
 | Datenbank | Elasticsearch | Verteilte Such- und Analyse-Engine mit Index- und Dokumentenverwaltung |
@@ -382,6 +383,12 @@ Dank an die folgenden Personen für Code-Beiträge und Verbesserungen sowie an a
   </tr>
   <tr>
     <td align="center"><a href="https://github.com/yydxlv">@yydxlv</a></td>
+    <td align="center"><a href="https://github.com/docooler">@docooler</a></td>
+    <td align="center"><a href="https://github.com/ken3ypa">@ken3ypa</a></td>
+    <td align="center"><a href="https://github.com/sopoka1999">@sopoka1999</a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/Sammi-code-cloud">@Sammi-code-cloud</a></td>
   </tr>
 </table>
 

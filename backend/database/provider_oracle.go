@@ -39,6 +39,10 @@ func (p *oracleProvider) DSN(host string, port int, user, password, dbName strin
 	return u.String()
 }
 
+func (p *oracleProvider) Dialect() Dialect {
+	return oracleDialectInstance
+}
+
 func (p *oracleProvider) DriverName() string {
 	return "oracle"
 }

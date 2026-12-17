@@ -57,6 +57,10 @@ func (p *sqlserverProvider) DSN(host string, port int, user, password, dbName st
 	return u.String()
 }
 
+func (p *sqlserverProvider) Dialect() Dialect {
+	return sqlserverDialectInstance
+}
+
 func (p *sqlserverProvider) DriverName() string {
 	return "sqlserver"
 }

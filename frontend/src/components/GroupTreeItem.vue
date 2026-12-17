@@ -3,11 +3,12 @@
   <div
     class="group-header"
     :class="{
+      focused: focusedId === 'group:' + node.group.id,
       'drag-over': dragOverId === node.group.id,
       'drop-before': dropIndicator?.id === node.group.id && dropIndicator?.position === 'before',
       'drop-after': dropIndicator?.id === node.group.id && dropIndicator?.position === 'after',
     }"
-    :style="{ paddingLeft: (6 + depth * 16) + 'px' }"
+    :style="{ paddingLeft: (4 + depth * 16) + 'px' }"
     draggable="true"
     @click="onToggle"
     @contextmenu.prevent="onCtxMenu"
@@ -23,7 +24,17 @@
     <span class="group-folder" :style="{ color: groupColor }">
       <component :is="groupIcon(expanded.has(node.group.id))" :size="lucideSize('0.875rem')" />
     </span>
-    <span class="group-name">{{ node.group.name }}</span>
+    <!-- Inline rename (issue #1732): the header turns into an edit field; the
+         folder stays clickable-toggled around it since RenameInput stops
+         clicks. -->
+    <RenameInput
+      v-if="groupRename?.isRenamingGroup(node.group.id)"
+      class="group-name"
+      :initial="node.group.name"
+      @commit="groupRename.commitGroup(node.group, $event)"
+      @cancel="groupRename.cancelGroup()"
+    />
+    <span v-else class="group-name">{{ node.group.name }}</span>
     <span v-if="totalCount > 0" class="group-count">{{ totalCount }}</span>
   </div>
 
@@ -49,7 +60,7 @@
         'drop-before': dropIndicator?.id === conn.id && dropIndicator?.position === 'before',
         'drop-after': dropIndicator?.id === conn.id && dropIndicator?.position === 'after',
       }"
-      :style="{ paddingLeft: (39 + depth * 16) + 'px' }"
+      :style="{ paddingLeft: (35 + depth * 16) + 'px' }"
       draggable="true"
       @dragstart="onConnDragStart($event, conn)"
       @dragend="onConnDragEnd"
@@ -61,7 +72,14 @@
     >
       <span class="conn-icon" :style="{ '--conn-color': openConns.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="lucideSize('0.875rem')" /></span>
       <div class="conn-details">
-        <span class="name">{{ conn.name }}</span>
+        <RenameInput
+          v-if="groupRename?.isRenamingConn(conn.id)"
+          class="name"
+          :initial="conn.name"
+          @commit="groupRename.commitConn(conn, $event)"
+          @cancel="groupRename.cancelConn()"
+        />
+        <span v-else class="name">{{ conn.name }}</span>
         <span class="conn-meta">
           <span class="host">{{ getSubtitle(conn) }}</span>
         </span>
@@ -84,10 +102,11 @@
 
 <script setup lang="ts">
 import { lucideSize } from '../utils/lucideSize'
-import { inject, computed } from 'vue'
+import { inject, computed, type Ref } from 'vue'
 import { ChevronDown, ChevronRight, MoreHorizontal, Star } from '@lucide/vue'
 import type { ConnectionConfig } from '../types/session'
 import type { GroupTreeNode } from '../stores/connectionStore'
+import RenameInput from './RenameInput.vue'
 import { useFavoriteStore } from '../stores/favoriteStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { connectionGroupIcon as groupIcon, connectionTypeColor, connectionTypeColorOfKind } from '../utils/connectionTypes'
@@ -110,11 +129,15 @@ const totalCount = computed(() => {
 // Injected from Sidebar
 const expanded = inject<Set<string>>('expandedGroups')!
 const selected = inject<Set<string>>('selectedIds')!
+// Keyboard focus ref; group headers use `group:<id>` pseudo-ids (#1717).
+const focusedId = inject<Ref<string>>('focusedId')!
 const openConns = inject<Set<string>>('openPanelConnIds')!
 const dragOverId = inject<any>('dragOverGroupId')!
 const dropIndicator = inject<any>('dropIndicator')!
 const handlers = inject<any>('groupHandlers')!
 const utils = inject<any>('utils')!
+// Inline-rename state + commit handlers, provided by SidebarPanels (#1732).
+const groupRename = inject<any>('connRename', null)
 
 const { connIcon, getSubtitle, t } = utils
 
@@ -127,7 +150,8 @@ const groupColor = connectionTypeColorOfKind('group')
 const showHostRowButtons = computed(() => settingsStore.settings.hostListMenuStyle !== 'rightclick')
 
 function onToggle() {
-  handlers.onToggleGroup(props.node.group.id)
+  // Click selects the header (keyboard focus) and toggles it (#1717).
+  handlers.onGroupHeaderClick(props.node.group)
 }
 
 function onCtxMenu(e: MouseEvent) {
@@ -191,7 +215,7 @@ function onMoreClick(e: MouseEvent, conn: ConnectionConfig) {
   /* Same icon→text spacing as connection rows (0.375rem); the folder's
      -0.125rem margin pulls it back toward the chevron. */
   gap: 0.375rem;
-  padding: 0.375rem 0.625rem 0.375rem 0;
+  padding: 0.5rem 0.625rem 0.5rem 0;
   user-select: none;
   border-radius: var(--radius-sm);
   transition: background 0.12s ease;
@@ -204,6 +228,19 @@ function onMoreClick(e: MouseEvent, conn: ConnectionConfig) {
 }
 .group-header.drag-over {
   background: var(--accent-subtle);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+/* Keyboard focus (#1717 #3/#4): same wash as the sidebar's virtual group
+   headers; the drag-over ring stays distinct. */
+.group-header.focused {
+  background: var(--accent-subtle);
+}
+.group-header.focused .group-name {
+  /* Same accent text as a selected connection row. */
+  color: var(--accent);
+}
+/* Selected ring only in background-image mode (see SidebarPanels). */
+.app-container.has-bg .group-header.focused {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 /* Insertion line for reordering (siblings) */
@@ -233,17 +270,19 @@ function onMoreClick(e: MouseEvent, conn: ConnectionConfig) {
 .connection-item.drop-after::after {
   bottom: -1px;
 }
+/* Chevron column fits the 0.875rem glyph exactly (no dead space), and the
+   folder's -0.125rem margin keeps ~4px from the chevron. */
 .group-arrow {
   display: inline-flex;
   align-items: center;
-  width: 1rem;
+  width: 0.875rem;
   color: var(--text-disabled);
   flex-shrink: 0;
 }
 /* Folders stand apart from connections: the amber folder color comes inline
    from the connectionTypes registry ('group' entry) — this rule is only the
    favorites-star fallback. The negative left margin tucks the folder close
-   to the collapse chevron (against the header's 0.25rem gap). */
+   to the collapse chevron (against the header's 0.375rem gap). */
 .group-folder {
   display: inline-flex;
   align-items: center;
@@ -282,7 +321,7 @@ function onMoreClick(e: MouseEvent, conn: ConnectionConfig) {
   display: flex;
   align-items: center;
   gap: 0.375rem;
-  padding: 0.5rem 0.625rem;
+  padding: 0.375rem 0.625rem;
   border-radius: var(--radius-sm);
   transition: all 0.12s ease;
   margin-bottom: 0.125rem;
@@ -290,9 +329,9 @@ function onMoreClick(e: MouseEvent, conn: ConnectionConfig) {
 }
 .connection-item.indented {
   /* Glyph column aligns with the folder-icon column one level deeper
-     (folder glyph at 26px per level → children at 42px). The 1.25rem chip
-     centers the 0.875rem glyph, so padding is 42 - 3 = 39px. */
-  padding-left: 2.4375rem;
+     (folder glyph at 22px per level → children at 38px). The 1.25rem chip
+     centers the 0.875rem glyph, so padding is 38 - 3 = 35px. */
+  padding-left: 2.1875rem;
 }
 .connection-item:hover {
   background: var(--bg-hover);
@@ -315,14 +354,17 @@ function onMoreClick(e: MouseEvent, conn: ConnectionConfig) {
   display: none;
   align-items: center;
   justify-content: center;
-  width: 1.5rem;
+  /* 20px square (icon-chip width) and a -0.25rem pull toward the favorite
+     button: kills the row gap plus most of the buttons' dead space so the
+     two glyphs sit ~9px apart instead of ~17px. */
+  width: 1.25rem;
   height: 1.5rem;
   border: none;
   background: transparent;
   color: var(--text-muted);
   border-radius: var(--radius-sm);
   flex-shrink: 0;
-  margin-left: 0;
+  margin-left: -0.25rem;
   padding: 0;
 }
 .connection-item:hover .conn-more-btn {
@@ -339,7 +381,7 @@ function onMoreClick(e: MouseEvent, conn: ConnectionConfig) {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 1.5rem;
+  width: 1.25rem;
   height: 1.5rem;
   border: none;
   background: transparent;

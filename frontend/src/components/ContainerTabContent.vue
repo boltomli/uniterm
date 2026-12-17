@@ -68,6 +68,21 @@
             </button>
           </template>
         </ImagesView>
+        <MirrorsView
+          v-if="view === 'registries'"
+          :tab="tab"
+          :session="session"
+        >
+          <template #toggle>
+            <button
+              class="btn btn-ghost btn-icon btn-sm m-tree-toggle"
+              :title="treeOpen ? t('common.collapse') : t('common.expand')"
+              @click="treeOpen = !treeOpen"
+            >
+              <PanelLeft :size="14" />
+            </button>
+          </template>
+        </MirrorsView>
       </div>
     </div>
   </div>
@@ -86,6 +101,7 @@ import ContainerTree from './ContainerTree.vue'
 import OverviewView from './OverviewView.vue'
 import ContainersView from './ContainersView.vue'
 import ImagesView from './ImagesView.vue'
+import MirrorsView from './MirrorsView.vue'
 import type { ContainerTab } from '../types/container'
 
 const props = defineProps<{ tab: ContainerTab }>()
@@ -122,7 +138,7 @@ async function openWithCredentials() {
 }
 
 // ── view switch（左树：总览分组 + 概览/容器/镜像）──────────────
-const view = ref<'overview' | 'containers' | 'images'>('overview')
+const view = ref<'overview' | 'containers' | 'images' | 'registries'>('overview')
 const imageFilter = ref('')
 const stateFilter = ref('')
 
@@ -235,17 +251,6 @@ onBeforeUnmount(() => {
   background: var(--bg-titlebar);
   flex-shrink: 0;
   transition: background 0.15s ease;
-}
-.db-resizer:hover::after,
-.db-resizer.hint::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  background: var(--accent);
-  box-shadow: 0 0 0.375rem var(--accent-glow);
 }
 .db-right {
   background: var(--bg-base);

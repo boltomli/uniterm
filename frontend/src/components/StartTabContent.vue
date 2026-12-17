@@ -1,5 +1,14 @@
 <template>
-  <div ref="startTabRef" class="start-tab" :class="{ 'start-all-hidden': allSectionsHidden }">
+  <div
+    ref="startTabRef"
+    class="start-tab"
+    :class="{ 'start-all-hidden': allSectionsHidden }"
+    @mouseover="onStartMouseOver"
+    @mouseleave="hideConnTip"
+    @scroll.capture="hideConnTip"
+    @dragstart.capture="hideConnTip"
+    @click.capture="hideConnTip"
+  >
     <!-- Start-page layout settings: low-key corner gear -->
     <button
       v-if="tab.viewMode === 'home'"
@@ -90,6 +99,7 @@
             v-for="config in favoriteConfigs"
             :key="'fav:' + config.id"
             class="start-card"
+            :data-conn-id="config.id"
             :class="{ focused: isCardFocused('fav:' + config.id), selected: selectedIds.has('fav:' + config.id) }"
             @click="onCardClick(config, $event, 'fav:')"
             @dblclick="onCardDblClick(config, $event)"
@@ -97,7 +107,7 @@
           >
             <div class="start-card-top">
               <div class="start-card-icon" :style="{ '--card-color': connectionTypeColor(config) }">
-                <el-icon size="1.75rem"><component :is="connTypeIcon(config) || Server" /></el-icon>
+                <el-icon size="1.75rem"><component :is="connDisplayIcon(config) || connTypeIcon(config) || Server" /></el-icon>
               </div>
               <div>
                 <div class="start-card-name">{{ config.name }}</div>
@@ -122,6 +132,7 @@
             v-for="config in recentConfigs"
             :key="config.id"
             class="start-card"
+            :data-conn-id="config.id"
             :class="{ focused: isCardFocused('recent:' + config.id), selected: selectedIds.has('recent:' + config.id) }"
             @click="onCardClick(config, $event, 'recent:')"
             @dblclick="onCardDblClick(config, $event)"
@@ -129,7 +140,7 @@
           >
             <div class="start-card-top">
               <div class="start-card-icon" :style="{ '--card-color': connectionTypeColor(config) }">
-                <el-icon size="1.75rem"><component :is="connTypeIcon(config) || Server" /></el-icon>
+                <el-icon size="1.75rem"><component :is="connDisplayIcon(config) || connTypeIcon(config) || Server" /></el-icon>
               </div>
               <div>
                 <div class="start-card-name">{{ config.name }}</div>
@@ -201,7 +212,7 @@
           >
             <div class="start-card-top">
               <div class="start-card-icon" :style="{ '--card-color': connectionTypeColor(config) }">
-                <el-icon size="1.75rem"><component :is="connTypeIcon(config) || Server" /></el-icon>
+                <el-icon size="1.75rem"><component :is="connDisplayIcon(config) || connTypeIcon(config) || Server" /></el-icon>
               </div>
               <div>
                 <div class="start-card-name">{{ config.name }}</div>
@@ -256,7 +267,7 @@
         >
           <div class="start-card-top">
             <div class="start-card-icon" :style="{ '--card-color': connectionTypeColor(config) }">
-              <el-icon size="1.75rem"><component :is="connTypeIcon(config) || Server" /></el-icon>
+              <el-icon size="1.75rem"><component :is="connDisplayIcon(config) || connTypeIcon(config) || Server" /></el-icon>
             </div>
             <div>
               <div class="start-card-name">{{ config.name }}</div>
@@ -353,8 +364,9 @@
 
 <script setup lang="ts">
 import { lucideSize } from '../utils/lucideSize'
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, onDeactivated } from 'vue'
 import Menu from './Menu.vue'
+import { useConnHoverTip, hideConnTip } from '../composables/useConnHoverTip'
 import TypeFilterMenu from './TypeFilterMenu.vue'
 import ConnectionContextMenu from './ConnectionContextMenu.vue'
 import GroupContextMenu from './GroupContextMenu.vue'
@@ -372,7 +384,7 @@ import { supportsLocalTerminal } from '../utils/platform'
 import { GetRecentConnections } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { formatConnSubtitle, formatTypeFilterLabel, matchTypeFilter } from '../utils/quickConnect'
 import { matchesSearchText } from '../utils/pinyinSearch'
-import { connectionTypeIcon as connTypeIcon, connectionTypeLabel as connTypeLabel, connectionTypeColor, connectionTypeColorOfKind, connectionGroupIcon as groupIcon } from '../utils/connectionTypes'
+import { connectionTypeIcon as connTypeIcon, connectionTypeLabel as connTypeLabel, connectionTypeColor, connectionTypeColorOfKind, connectionGroupIcon as groupIcon, connectionDisplayIcon as connDisplayIcon } from '../utils/connectionTypes'
 import { getShellLabel as getShellLabelBase } from '../utils/shellLabel'
 import { START_PAGE_BLOCK_LABEL_KEYS, type StartPageBlock } from '../types/settings'
 import MenuItem from './MenuItem.vue'
@@ -397,6 +409,10 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+// Connection-card hover tooltip: shared singleton with the connection
+// sidebar; favorites and recent cards carry data-conn-id and delegate
+// mouseover to it.
+const { onMouseOver: onStartMouseOver } = useConnHoverTip()
 // Directory cards read the folder color from the connectionTypes registry
 // ('group' category); the closed/open icon pair comes via groupIcon().
 const groupColor = connectionTypeColorOfKind('group')
@@ -736,6 +752,8 @@ function onQuickClick() {
 }
 
 function onCardDblClick(config: ConnectionConfig, e?: { ctrlKey?: boolean; metaKey?: boolean }) {
+  // Clear any tooltip timer re-armed by cursor jitter during the double-click.
+  hideConnTip()
   emit('connect', config, e ? !!(e.ctrlKey || e.metaKey) : false)
 }
 
@@ -1144,6 +1162,13 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown)
   resizeObserver?.disconnect()
+  hideConnTip()
+})
+
+// KeepAlive deactivation does not remove the teleported tooltip; hide it
+// explicitly when the start tab is switched away.
+onDeactivated(() => {
+  hideConnTip()
 })
 
 // Context menu actions
@@ -1161,6 +1186,7 @@ const ctxTargets = computed<ConnectionConfig[]>(() => {
 // still ride the app:connect-* window events (App owns the launcher wiring);
 // plain connects emit to App with ctrl/meta = keep the start tab open.
 function onCtxConnect(targets: ConnectionConfig[], kind: 'file' | 'wsl-file' | 'monitor' | undefined, event?: MouseEvent) {
+  hideConnTip()
   for (const c of targets) {
     if (kind === 'file') window.dispatchEvent(new CustomEvent('app:connect-sftp', { detail: c }))
     else if (kind === 'monitor') window.dispatchEvent(new CustomEvent('app:connect-monitor', { detail: c }))
@@ -1226,7 +1252,7 @@ function doEditConnection(config: ConnectionConfig | null) {
 .start-brand {
   text-align: center;
   font-size: 2rem;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--accent);
   margin-top: 4rem;
   margin-bottom: 2.25rem;

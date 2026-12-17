@@ -48,6 +48,10 @@ func (p *dmProvider) DSN(host string, port int, user, password, dbName string, e
 	return u.String()
 }
 
+func (p *dmProvider) Dialect() Dialect {
+	return dmDialectInstance
+}
+
 func (p *dmProvider) DriverName() string {
 	return "dm"
 }

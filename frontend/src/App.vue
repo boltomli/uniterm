@@ -35,7 +35,6 @@
               v-if="activeTab.type === 'terminal'"
               :key="activeTab.id"
               :tab="activeTab"
-              :mcp-session="!!tabStore.activeMcpTab"
               @close="closeTab"
             />
             <SettingsTabContent
@@ -91,7 +90,7 @@
               :db-type="getPanelConfig(activeTab.panelId)?.dbType || ''"
             />
             <RedisTabContent
-              v-else-if="activeTab.type === 'redis'"
+              v-else-if="activeTab.type === 'redis' || activeTab.type === 'valkey'"
               :key="activeTab.id"
               :session-id="getPanelSessionId(activeTab.panelId) || ''"
               :key-separator="getPanelConfig(activeTab.panelId)?.redisKeySeparator ?? ''"
@@ -196,6 +195,7 @@
     />
 
     <SyncConflictDialog />
+    <UpdateNotice />
     <UpdateDialog />
     <WorkspaceSaveDialog />
     <MultilinePasteDialog />
@@ -211,6 +211,8 @@
     <FirewallTabContent v-if="features.enabled('firewall')" v-model:visible="firewallVisible" />
     <LocalServices v-if="features.enabled('localServices')" v-model:visible="localServicesVisible" />
     <HostKeyChangedDialog />
+    <!-- Single teleported connection hover tooltip for every view. -->
+    <ConnHoverTip />
   </div>
   </el-config-provider>
 </template>
@@ -235,6 +237,7 @@ import NetworkScanTabContent from './components/netscan/NetworkScanTabContent.vu
 import PacketCaptureTabContent from './components/packetcap/PacketCaptureTabContent.vue'
 import FirewallTabContent from './components/firewall/FirewallTabContent.vue'
 import HostKeyChangedDialog from './components/HostKeyChangedDialog.vue'
+import ConnHoverTip from './components/ConnHoverTip.vue'
 import LocalServices from './components/localsrv/LocalServices.vue'
 import WorkspaceContent from './components/WorkspaceContent.vue'
 import FileTabContent from './components/FileTabContent.vue'
@@ -258,6 +261,7 @@ import SyncConflictDialog from './components/SyncConflictDialog.vue'
 import WorkspaceSaveDialog from './components/WorkspaceSaveDialog.vue'
 import MultilinePasteDialog from './components/MultilinePasteDialog.vue'
 import UpdateDialog from './components/UpdateDialog.vue'
+import UpdateNotice from './components/UpdateNotice.vue'
 import DataDirDialog from './components/DataDirDialog.vue'
 import EncryptionModeDialog from './components/EncryptionModeDialog.vue'
 import CredentialUnlockDialog from './components/CredentialUnlockDialog.vue'
@@ -275,6 +279,7 @@ import { useConnectionStore } from './stores/connectionStore'
 import { useTabStore } from './stores/tabStore'
 import { usePanelStore } from './stores/panelStore'
 import { useSessionStore } from './stores/sessionStore'
+import { useMcpSessionStore } from './stores/mcpSessionStore'
 import { useAIStore } from './stores/aiStore'
 import { useCompanionStore } from './stores/companionStore'
 import { useSettingsStore } from './stores/settingsStore'
@@ -303,7 +308,7 @@ import { CreateSession, CloseSession, RecordRecentConnection, GetPlatform, GetBa
 import { waitForTerminalSize } from './services/terminalSize'
 import { msg } from './services/message'
 import { unregisterTransferRoute } from './services/transferTaskCenter'
-import type { ConnectionConfig } from './types/session'
+import type { ConnectionConfig, SessionStatus } from './types/session'
 import type { PanelType } from './types/workspace'
 import { Application, Clipboard, Events } from '@wailsio/runtime'
 import { parseQuickConnect } from './utils/quickConnect'
@@ -383,7 +388,7 @@ const webBrowserTabs = computed(() => tabStore.tabs.filter(t => t.type === 'web'
 /* Tabs whose content draws its own island panels (left tree + right pane,
    or a multi-panel workspace grid): the tab-area frame would be a second
    ring around them, so it hides. */
-const FRAMELESS_TAB_TYPES = new Set(['database', 'elasticsearch', 'opensearch', 'mongodb', 'redis', 'k8s', 'container', 'sftp'])
+const FRAMELESS_TAB_TYPES = new Set(['database', 'elasticsearch', 'opensearch', 'mongodb', 'redis', 'valkey', 'k8s', 'container', 'sftp'])
 const tabAreaFrameless = computed(() => {
   const tab = activeTab.value
   if (!tab) return false
@@ -392,6 +397,7 @@ const tabAreaFrameless = computed(() => {
 })
 const panelStore = usePanelStore()
 const sessionStore = useSessionStore()
+const mcpSessionStore = useMcpSessionStore()
 
 // ── Mobile key bar (app-level) ──
 // Soft keyboards lack Esc/Tab/arrows/Ctrl combos. The bar floats at the bottom
@@ -657,13 +663,14 @@ const mcpApprovalRequest = ref<MCPApprovalRequest | null>(null)
 const mcpApprovalQueue = new MCPApprovalQueue()
 let unsubMcpApproval: (() => void) | null = null
 let unsubMcpSessionCreated: (() => void) | null = null
+let unsubMcpSessionStatus: (() => void) | null = null
 
-function onMcpApprovalResolve(approved: boolean, reason: string) {
+function onMcpApprovalResolve(approved: boolean, always: boolean, reason: string) {
   const req = mcpApprovalRequest.value
   if (!req) return
   // Approve answers exactly the request on screen; a stale id answers
   // nothing (the queue keeps its current entry).
-  ResolveMCPApproval(req.id, approved, reason).catch(() => {})
+  ResolveMCPApproval(req.id, approved, always, reason).catch(() => {})
   mcpApprovalRequest.value = mcpApprovalQueue.resolve(req.id)
   mcpApprovalVisible.value = mcpApprovalRequest.value !== null
 }
@@ -689,6 +696,20 @@ async function onMcpSessionCreated(payload: {
     if (!sessionStore.sessions.has(payload.sessionId)) sessionStore.initSession(payload.sessionId)
     const tab = tabStore.createMcpTab(panel.title, panel.id)
     panelStore.movePanelToTab(panel.id, tab.id)
+    const status = sessionStore.getStatus(payload.sessionId)
+    mcpSessionStore.onCreated({
+      sessionId: payload.sessionId,
+      tabId: tab.id,
+      name: title,
+      host: payload.host,
+      type: payload.type,
+      status
+    })
+    // A fast disconnect can beat the creation event. Reconcile here so the
+    // just-created hidden tab is reclaimed instead of leaking forever.
+    if (status === 'disconnected' || status === 'error') {
+      void autoCleanupMcpSession(payload.sessionId)
+    }
     return
   }
 
@@ -992,7 +1013,11 @@ function onPlatformSystemShortcut(e: KeyboardEvent) {
   modPairBroken = true
   // F2 opens the active tab's rename box (issue #1336 补充说明). Renaming
   // start/settings/netscan tabs is meaningless but harmless, same as dblclick.
+  // Stand-down for the sidebar connection list (issue #1732): when the focus
+  // is there, F2 renames the selected connection inline instead — the list's
+  // own keydown handler takes it from here.
   if (isTabRenameShortcut(e)) {
+    if ((e.target as HTMLElement | null)?.closest?.('.connection-list, .search-box')) return
     const tab = tabStore.activeTab
     if (!tab) return
     e.preventDefault()
@@ -1055,6 +1080,15 @@ onMounted(async () => {
   features.load()
   connectionStore.load()
   aiStore.init()
+  // Register JDBC plugin display names for filter menus/triggers; idle so it
+  // never delays first paint (the labels are only shown in menus).
+  deferToIdle(async () => {
+    try {
+      const { JdbcGetPlugins } = await import('../bindings/github.com/ys-ll/uniterm/app')
+      const { setJDBCPluginLabels } = await import('./utils/connectionTypes')
+      setJDBCPluginLabels((await JdbcGetPlugins()) || [])
+    } catch { /* older backend without the binding */ }
+  })
   // Update check does an IPC roundtrip (GetAppInfo/isWebServerMode) and
   // schedules network requests — nothing on screen depends on it, so keep it
   // off the startup critical path.
@@ -1154,6 +1188,17 @@ onMounted(async () => {
   })
   unsubMcpSessionCreated = Events.On('mcp:session-created', (ev) => {
     void onMcpSessionCreated(ev.data)
+  })
+  // Keep the MCP status view in sync with the authoritative backend state.
+  // Status can arrive before mcp:session-created; onCreated reconciles that
+  // case, so an unknown id here is simply not a tracked MCP session.
+  unsubMcpSessionStatus = Events.On('session:status', (ev) => {
+    const payload: { id?: string; status?: SessionStatus } = ev.data || {}
+    if (!payload.id || !payload.status) return
+    mcpSessionStore.onStatus(payload.id, payload.status)
+    if (payload.status === 'disconnected' || payload.status === 'error') {
+      void autoCleanupMcpSession(payload.id)
+    }
   })
   // Remember every terminal session's last reported cwd (OSC 7) regardless of
   // the file sidebar's follow toggle — enabling follow or opening an SFTP view
@@ -1493,6 +1538,7 @@ onUnmounted(() => {
   unsubDeepLink?.()
   unsubMcpApproval?.()
   unsubMcpSessionCreated?.()
+  unsubMcpSessionStatus?.()
   mcpApprovalQueue.clear()
   unsubTerminalCwd?.()
   settingsStore.dispose?.()
@@ -1563,7 +1609,6 @@ function openLocalServices() {
 }
 
 async function closeTab(tabId: string, opts: { skipConfirm?: boolean } = {}) {
-  if (tabStore.hideMcpTab(tabId)) return
   // Close session before removing panel to clean up Go-side resources
   const tab = tabStore.tabs.find(t => t.id === tabId)
   if (tab?.locked) return
@@ -1610,79 +1655,55 @@ async function closeTab(tabId: string, opts: { skipConfirm?: boolean } = {}) {
       }
     }
   }
-  if (tab && tab.type === 'rdp') {
-    const p = panelStore.getPanel(tab.panelId)
-    if (p?.sessionId) {
-      try { await CloseSession(p.sessionId) } catch (_) {}
+  // Re-check after confirmation in case the tab was already closed while the dialog was open.
+  const currentTab = tabStore.tabs.find(t => t.id === tabId)
+  if (!currentTab || currentTab.locked) return
+
+  // Tear down remote desktop clients and collect backend session IDs BEFORE
+  // removing the tab/panel so KeepAlive-cached components dispose cleanly and
+  // closing the backend WebSocket proxy can never flash a "connection failed"
+  // error overlay while the tab is closing (#1818).
+  const sessionIdsToClose: string[] = []
+  const collectSession = (pid: string) => {
+    const sid = panelStore.getPanel(pid)?.sessionId
+    if (sid) sessionIdsToClose.push(sid)
+  }
+
+  if (currentTab.type === 'rdp') {
+    window.dispatchEvent(new CustomEvent('panel:close', { detail: { panelId: currentTab.panelId } }))
+    collectSession(currentTab.panelId)
+  } else if (currentTab.type === 'vnc') {
+    window.dispatchEvent(new CustomEvent('panel:close', { detail: { panelId: currentTab.panelId } }))
+    collectSession(currentTab.panelId)
+    panelStore.disconnectVNCCache(currentTab.panelId)
+    panelStore.removeVNCCache(currentTab.panelId)
+  } else if (currentTab.type === 'spice') {
+    window.dispatchEvent(new CustomEvent('panel:close', { detail: { panelId: currentTab.panelId } }))
+    collectSession(currentTab.panelId)
+    panelStore.disconnectSPICECache(currentTab.panelId)
+    panelStore.removeSPICECache(currentTab.panelId)
+  } else if (currentTab.type === 'container') {
+    // KeepAlive may keep the component mounted, so the poll timer + backend
+    // connection in containerStore must be closed explicitly.
+    containerStore.close(currentTab.id)
+  } else if (currentTab.type === 'workspace') {
+    for (const pid of currentTab.panelIds) {
+      collectSession(pid)
     }
+  } else if (
+    currentTab.type === 'database' ||
+    currentTab.type === 'redis' ||
+    currentTab.type === 'mongodb' ||
+    currentTab.type === 'elasticsearch' ||
+    currentTab.type === 'opensearch' ||
+    currentTab.type === 'valkey' ||
+    currentTab.type === 'monitor' ||
+    currentTab.type === 'terminal' ||
+    currentTab.type === 'x11-desktop'
+  ) {
+    collectSession(currentTab.panelId)
   }
-  // Close VNC session
-  if (tab && tab.type === 'vnc') {
-    const p = panelStore.getPanel(tab.panelId)
-    if (p?.sessionId) {
-      try { await CloseSession(p.sessionId) } catch (_) {}
-    }
-    panelStore.disconnectVNCCache(tab.panelId)
-    panelStore.removeVNCCache(tab.panelId)
-  }
-  // Close SPICE session
-  if (tab && tab.type === 'spice') {
-    const p = panelStore.getPanel(tab.panelId)
-    if (p?.sessionId) {
-      try { await CloseSession(p.sessionId) } catch (_) {}
-    }
-    panelStore.disconnectSPICECache(tab.panelId)
-    panelStore.removeSPICECache(tab.panelId)
-  }
-  // Close database session
-  if (tab && tab.type === 'database') {
-    const p = panelStore.getPanel(tab.panelId)
-    if (p?.sessionId) {
-      try { await CloseSession(p.sessionId) } catch (_) {}
-    }
-  }
-  // Close redis session
-  if (tab && (tab.type === 'redis' || tab.type === 'mongodb' || tab.type === 'elasticsearch' || tab.type === 'opensearch')) {
-    const p = panelStore.getPanel(tab.panelId)
-    if (p?.sessionId) {
-      try { await CloseSession(p.sessionId) } catch (_) {}
-    }
-  }
-  // Close monitor session
-  if (tab && tab.type === 'monitor') {
-    const p = panelStore.getPanel(tab.panelId)
-    if (p?.sessionId) {
-      try { await CloseSession(p.sessionId) } catch (_) {}
-    }
-  }
-  // Close container session (KeepAlive may keep the component mounted, so the
-  // poll timer + backend connection in containerStore must be closed explicitly)
-  if (tab && tab.type === 'container') {
-    containerStore.close(tab.id)
-  }
-  // Terminal sessions must be explicitly closed to terminate the connection/shell process
-  if (tab && tab.type === 'terminal') {
-    const p = panelStore.getPanel(tab.panelId)
-    if (p?.sessionId) {
-      try { await CloseSession(p.sessionId) } catch (_) {}
-    }
-  }
-  // Workspace: close each panel session
-  if (tab && tab.type === 'workspace') {
-    for (const pid of tab.panelIds) {
-      const p = panelStore.getPanel(pid)
-      if (p?.sessionId) {
-        try { await CloseSession(p.sessionId) } catch (_) {}
-      }
-    }
-  }
-  // X11 desktop session cleanup
-  if (tab && tab.type === 'x11-desktop') {
-    const p = panelStore.getPanel(tab.panelId)
-    if (p?.sessionId) {
-      try { await CloseSession(p.sessionId) } catch (_) {}
-    }
-  }
+
   const panelIds = tabStore.closeTab(tabId)
   // Dispose SSH companion sidebars (sftp/monitor) bound to these panels
   companionStore.disposeForPanels(panelIds).catch(() => {})
@@ -1700,6 +1721,12 @@ async function closeTab(tabId: string, opts: { skipConfirm?: boolean } = {}) {
       tabStore.createStartTab()
     }
   })
+
+  // Close Go-side sessions after the UI tab is gone and clients have torn down,
+  // so backend socket/TLS shutdown never stalls or flashes errors on the tab.
+  for (const sid of sessionIdsToClose) {
+    CloseSession(sid).catch(() => {})
+  }
 }
 
 async function disconnectMcpSession(tabId: string) {
@@ -1720,14 +1747,36 @@ async function disconnectMcpSession(tabId: string) {
     }
   }
   if (panelStore.getPanel(tab.panelId)?.sessionId !== sessionId || !tabStore.removeMcpTab(tabId)) return
-  if (sessionId) await CloseSession(sessionId).catch(() => {})
-  await companionStore.disposeForPanel(tab.panelId).catch(() => {})
+  await releaseMcpSession(tab.panelId, sessionId)
+}
+
+// Shared teardown for a background MCP session: close the backend session and
+// release its companion/transfer/panel state. The header status entry is
+// dropped explicitly so it cannot linger if no status event follows.
+async function releaseMcpSession(panelId: string, sessionId?: string | null) {
+  if (sessionId) {
+    mcpSessionStore.remove(sessionId)
+    await CloseSession(sessionId).catch(() => {})
+  }
+  await companionStore.disposeForPanel(panelId).catch(() => {})
   if (sessionId) {
     unregisterTransferRoute(sessionId)
     sessionStore.removeSession(sessionId)
   }
-  panelStore.removeTransferTasks(tab.panelId)
-  panelStore.removePanel(tab.panelId)
+  panelStore.removeTransferTasks(panelId)
+  panelStore.removePanel(panelId)
+}
+
+// A background MCP session is invisible once it disconnects: its tab has no
+// renderable output and the agent can no longer use it. Reclaim the panel and
+// buffered data automatically so the header status list cannot accumulate
+// dead entries. This mirrors the manual teardown without the confirm prompt.
+async function autoCleanupMcpSession(sessionId: string) {
+  const tab = [...tabStore.mcpTabs].find(t => panelStore.getPanel(t.panelId)?.sessionId === sessionId)
+  if (!tab) return
+  if (panelStore.getPanel(tab.panelId)?.sessionId !== sessionId) return
+  if (!tabStore.removeMcpTab(tab.id)) return
+  await releaseMcpSession(tab.panelId, sessionId)
 }
 
 // Batch close (close left/right/others). Consolidate the "has connected
@@ -2033,7 +2082,7 @@ async function reconnectDatabasePanel(panel: { id: string; sessionId: string | n
   if (!cfg) return
   // Standalone NoSQL types carry their session type in config.type; the SQL
   // family stays on the generic 'database' session.
-  const sessionType = cfg.type === 'redis' || cfg.type === 'mongodb' || cfg.type === 'elasticsearch' || cfg.type === 'opensearch'
+  const sessionType = cfg.type === 'redis' || cfg.type === 'mongodb' || cfg.type === 'elasticsearch' || cfg.type === 'opensearch' || cfg.type === 'valkey'
     ? cfg.type
     : 'database'
   try {
@@ -2080,7 +2129,7 @@ async function reconnectSftpPanel(panel: { id: string; sessionId: string | null;
 
 // Panel kinds whose sessions are created in connectionLauncher's database
 // family spec (shared 'database' panel type + own session kind).
-const DB_FAMILY_PANEL_TYPES = ['database', 'redis', 'mongodb', 'elasticsearch', 'opensearch']
+const DB_FAMILY_PANEL_TYPES = ['database', 'redis', 'mongodb', 'elasticsearch', 'opensearch', 'valkey']
 
 function onPanelReconnectEvent(e: Event) {
   const panelId = (e as CustomEvent)?.detail?.panelId

@@ -110,6 +110,7 @@ Gerenciamento de conexões, painéis divididos, sincronização em nuvem, temas 
 | Banco de Dados | rqlite | Banco de dados distribuído leve construído sobre SQLite com consenso Raft |
 | Banco de Dados | DM (Dameng) | Conexões ao DM8 por meio de um driver Go puro |
 | Banco de Dados | GBase 8s | Conexões ao GBase 8s por meio de um driver Go puro |
+| Banco de Dados | Plugin de banco de dados JDBC | Conexão a qualquer banco de dados com driver JDBC, com modelos integrados para os mais comuns |
 | Banco de Dados | Redis | Armazenamento chave-valor em memória com navegação e edição visual de chaves |
 | Banco de Dados | MongoDB | Banco de dados de documentos com navegação em árvore, editor de consultas e edição inline |
 | Banco de Dados | Elasticsearch | Motor de busca e análise distribuído com gerenciamento de índices e documentos |
@@ -382,6 +383,12 @@ Agradecemos às seguintes pessoas por contribuírem com código e melhorias, e a
   </tr>
   <tr>
     <td align="center"><a href="https://github.com/yydxlv">@yydxlv</a></td>
+    <td align="center"><a href="https://github.com/docooler">@docooler</a></td>
+    <td align="center"><a href="https://github.com/ken3ypa">@ken3ypa</a></td>
+    <td align="center"><a href="https://github.com/sopoka1999">@sopoka1999</a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/Sammi-code-cloud">@Sammi-code-cloud</a></td>
   </tr>
 </table>
 

@@ -160,7 +160,7 @@ func newTestServerWithPolicy(t *testing.T, policy Policy) (url, token string) {
 			return []ConnectionSummary{{ID: "c1", Name: "web-01", Type: "ssh", Host: "10.0.0.1", Port: 22, User: "op"}}
 		},
 		Connect: func(id string) (string, error) { return "s-new", nil },
-		Approve: func(req ApprovalRequest) error { return nil },
+		Approve: func(req ApprovalRequest) (bool, error) { return false, nil },
 		Audit:   func(entry AuditEntry) {},
 		Policy:  func() Policy { return policy },
 	}
@@ -323,7 +323,7 @@ func TestDeniedApprovalBlocksExec(t *testing.T) {
 	env := Env{
 		Sessions:     func(id string) (SSHExecutor, bool) { return fakeExecutor{}, id == "s1" },
 		ListSessions: func() []SessionSummary { return []SessionSummary{{ID: "s1", Type: "ssh", Status: "connected"}} },
-		Approve:      func(req ApprovalRequest) error { return fmt.Errorf("denied by user: no") },
+		Approve:      func(req ApprovalRequest) (bool, error) { return false, fmt.Errorf("denied by user: no") },
 		Audit:        func(entry AuditEntry) {},
 		Policy:       func() Policy { return PolicyConfirmAll },
 	}
@@ -412,7 +412,7 @@ func TestFileTools(t *testing.T) {
 			return fakeFileExecutor{}, map[bool]error{true: nil, false: fmt.Errorf("session %s not found", id)}[id == "s1"]
 		},
 		ListSessions: func() []SessionSummary { return []SessionSummary{{ID: "s1", Type: "ssh", Status: "connected"}} },
-		Approve:      func(req ApprovalRequest) error { return nil },
+		Approve:      func(req ApprovalRequest) (bool, error) { return false, nil },
 		Audit:        func(entry AuditEntry) {},
 		Policy:       func() Policy { return PolicyConfirmAll },
 		ResolveLocalPath: func(p string) (string, error) {
@@ -496,9 +496,9 @@ func TestDownloadFileGradesAtLeastWrite(t *testing.T) {
 		ListSessions: func() []SessionSummary {
 			return []SessionSummary{{ID: "s1", Type: "ssh", Status: "connected"}}
 		},
-		Approve: func(req ApprovalRequest) error {
+		Approve: func(req ApprovalRequest) (bool, error) {
 			approvals = append(approvals, req)
-			return nil
+			return false, nil
 		},
 		Audit:  func(entry AuditEntry) {},
 		Policy: func() Policy { return PolicyConfirmWrite },
@@ -787,5 +787,71 @@ func TestRecoverMiddleware(t *testing.T) {
 	res2, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_sessions"})
 	if err != nil || res2.IsError {
 		t.Fatalf("subsequent list_sessions failed: err=%v res=%+v", err, res2)
+	}
+}
+
+func TestNormalizePurpose(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", ""},
+		{"  \n ", ""},
+		{"  check disk usage  ", "check disk usage"},
+		{"first\nsecond\rthird\tfourth", "first second third fourth"},
+		// Bidi overrides, zero-widths, and ESC must not reach the dialog.
+		{"a‮b‏c​d[e", "abcd[e"},
+		{"dir‮⁦evil⁩", "direvil"},
+		{strings.Repeat("x", maxPurposeRunes+10), strings.Repeat("x", maxPurposeRunes) + "…"},
+		{strings.Repeat("中", maxPurposeRunes+1), strings.Repeat("中", maxPurposeRunes) + "…"},
+	}
+	for _, tc := range cases {
+		if got := normalizePurpose(tc.in); got != tc.want {
+			t.Errorf("normalizePurpose(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	// A purpose longer than the cap must be cut by runes, not bytes.
+	if got := []rune(normalizePurpose(strings.Repeat("中", 250))); len(got) != maxPurposeRunes+1 {
+		t.Errorf("truncated purpose has %d runes, want %d", len(got), maxPurposeRunes+1)
+	}
+}
+
+func TestRiskLabel(t *testing.T) {
+	cases := []struct {
+		risk RiskClass
+		want string
+	}{
+		{RiskRead, "read"},
+		{RiskWrite, "write"},
+		{RiskDangerous, "dangerous"},
+	}
+	for _, tc := range cases {
+		if got := riskLabel(tc.risk); got != tc.want {
+			t.Errorf("riskLabel(%d) = %q, want %q", tc.risk, got, tc.want)
+		}
+	}
+	if got := riskLabel(RiskClass(99)); got != "" {
+		t.Errorf("riskLabel(unknown) = %q, want empty", got)
+	}
+}
+
+func TestGateExecCarriesPurposeAndLocalRisk(t *testing.T) {
+	var got ApprovalRequest
+	s := NewServer(Env{
+		Policy:  func() Policy { return PolicyConfirmAll },
+		Approve: func(req ApprovalRequest) (bool, error) { got = req; return false, nil },
+	})
+	err := s.gateExecWithPurpose(context.Background(), nil, "s1", "rm -rf /tmp/build", RiskDangerous, "清理构建缓存\n由用户确认")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Purpose != "清理构建缓存 由用户确认" {
+		t.Errorf("purpose = %q", got.Purpose)
+	}
+	if got.Risk != "dangerous" {
+		t.Errorf("risk = %q, want dangerous", got.Risk)
+	}
+	if got.Command != "rm -rf /tmp/build" {
+		t.Errorf("command = %q", got.Command)
 	}
 }

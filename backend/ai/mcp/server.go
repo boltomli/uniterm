@@ -97,8 +97,14 @@ type Env struct {
 	// OpenTerminal opens a saved terminal profile, or an ad hoc local/WSL terminal.
 	OpenTerminal func(connectionID, terminalType, shellPath string) (string, error)
 	// Approve surfaces a confirmation request to the user and waits for the
-	// verdict. err is non-nil on timeout/no-window.
-	Approve func(req ApprovalRequest) error
+	// verdict. remember is true when the user chose "always allow" (persist
+	// this decision in the in-memory approval cache). err is non-nil on
+	// denial, timeout or no-window.
+	Approve func(req ApprovalRequest) (remember bool, err error)
+	// ApprovalScope maps a session id to a stable per-connection key used to
+	// isolate the approval cache. Returns empty when the session is unknown,
+	// which disables caching for that call.
+	ApprovalScope func(sessionID string) string
 	// Audit appends one JSONL entry.
 	Audit func(entry AuditEntry)
 	// Policy returns the active approval policy.
@@ -216,33 +222,69 @@ const (
 // RiskClass is the coarse command classification used by the policy engine.
 type RiskClass int
 
+// String implements fmt.Stringer via riskLabel, so string conversions and
+// %v formatting yield the stable frontend label ("read"/"write"/"dangerous")
+// instead of a rune of the int value.
+func (r RiskClass) String() string { return riskLabel(r) }
+
 const (
 	RiskRead RiskClass = iota
 	RiskWrite
 	RiskDangerous
 )
 
+// Approval request kinds. The frontend renders a distinct dialog for each:
+// "connect" is a trust-establishing action, "exec" is a one-off command.
+const (
+	ApprovalKindConnect = "connect"
+	ApprovalKindExec    = "exec"
+)
+
+// ApprovalTarget is the safe, structured detail of the connection an agent
+// wants to open. It mirrors ConnectionSummary and never carries credentials.
+type ApprovalTarget struct {
+	Name string `json:"name"`
+	Type string `json:"type,omitempty"`
+	Host string `json:"host,omitempty"`
+	Port int    `json:"port,omitempty"`
+	User string `json:"user,omitempty"`
+}
+
 // ApprovalRequest is one confirmation dialog.
 type ApprovalRequest struct {
-	ID         string `json:"id"`
-	Client     string `json:"client"` // token name of the calling agent
-	Connection string `json:"connection"`
-	Command    string `json:"command"`
-	Cwd        string `json:"cwd,omitempty"`
-	Timeout    int    `json:"timeout"`
-	CreatedAt  int64  `json:"createdAt"`
+	ID         string          `json:"id"`
+	Kind       string          `json:"kind"`   // ApprovalKindConnect or ApprovalKindExec
+	Client     string          `json:"client"` // token name of the calling agent
+	Connection string          `json:"connection"`
+	Command    string          `json:"command"`
+	Target     *ApprovalTarget `json:"target,omitempty"`
+	Cwd        string          `json:"cwd,omitempty"`
+	// Purpose is the agent's own explanation of why it wants to run this.
+	// It is informational only — the risk class below is always computed
+	// locally from the command, never from this text.
+	Purpose   string `json:"purpose,omitempty"`
+	Risk      string `json:"risk,omitempty"` // read | write | dangerous; empty for connect
+	Timeout   int    `json:"timeout"`
+	CreatedAt int64  `json:"createdAt"`
+	// Cacheable tells the UI whether an "always allow" choice can be honored.
+	// Dangerous commands are never cacheable, so the option is hidden.
+	Cacheable bool `json:"cacheable"`
 }
 
 // AuditEntry is one JSONL line in mcp-audit.log.
 type AuditEntry struct {
-	Time     string `json:"time"`
-	Token    string `json:"token"`
-	Tool     string `json:"tool"`
-	Session  string `json:"session,omitempty"`
-	Command  string `json:"command,omitempty"`
-	ExitCode int    `json:"exitCode,omitempty"`
-	Approved *bool  `json:"approved,omitempty"`
-	Error    string `json:"error,omitempty"`
+	Time       string `json:"time"`
+	Token      string `json:"token"`
+	Tool       string `json:"tool"`
+	Kind       string `json:"kind,omitempty"`
+	Connection string `json:"connection,omitempty"`
+	Session    string `json:"session,omitempty"`
+	Command    string `json:"command,omitempty"`
+	ExitCode   int    `json:"exitCode,omitempty"`
+	Approved   *bool  `json:"approved,omitempty"`
+	// Source distinguishes a user decision from a cache hit ("cache").
+	Source string `json:"source,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // Server is the uniTerm MCP server: HTTP listener + SDK server + token auth.
@@ -271,7 +313,37 @@ type Server struct {
 	// approvalSeen is the per-client sliding window of approval prompts (F-06).
 	approvalMu   sync.Mutex
 	approvalSeen map[string][]time.Time
+
+	// approvalCache remembers "always allow" decisions in memory only.
+	// Keyed by client + connection scope + operation identity + risk + policy;
+	// every component must match for a hit so a decision never leaks to
+	// another client, another connection, another tool or a stricter policy.
+	approvalCache map[approvalCacheKey]time.Time
 }
+
+// approvalCacheOp identifies an approved operation independently of the
+// human-readable dialog text. kind names the tool/execution mode and args is
+// an unambiguous encoding of the operation's inputs.
+type approvalCacheOp struct {
+	kind string
+	args string
+}
+
+// approvalCacheKey is the exact identity of a remembered decision.
+type approvalCacheKey struct {
+	client string
+	scope  string
+	op     approvalCacheOp
+	risk   RiskClass
+	policy Policy
+}
+
+const (
+	// ApprovalCacheTTL bounds how long an "always allow" decision is honored.
+	ApprovalCacheTTL = 24 * time.Hour
+	// ApprovalCacheMax caps the number of remembered commands per process.
+	ApprovalCacheMax = 256
+)
 
 // TokenInfo is the stored form of one client token.
 type TokenInfo struct {
@@ -406,6 +478,12 @@ type tokenContext struct {
 	Name  string
 	Scope string
 }
+
+// tokenNameContextKey carries the resolved token name from the auth
+// middleware into tool handlers (the SDK passes req.Context() through).
+// Kept alongside tokenFromContext for handlers/tests that inject just the
+// token name.
+type tokenNameContextKey struct{}
 
 // tokenFromContext returns the identity stashed by authMiddleware (zero value
 // when absent, e.g. handlers invoked directly in tests → full access).

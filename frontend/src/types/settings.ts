@@ -95,7 +95,9 @@ export interface TerminalSettings {
   passwordPromptOffer?: boolean
   maxHistoryLines: number
   smartCompletion: boolean
-  suggestionPopup: boolean
+  // Suggestions stay silent until this many characters are on the line
+  // (issue #576). Undefined reads as 1: the pre-threshold behavior.
+  suggestionMinChars?: number
   inlineHint: boolean
   aiTranscription: boolean
   highlightEnabled: boolean
@@ -594,7 +596,7 @@ export const DEFAULT_UI_FONT_SIZE = /Mac|iPhone|iPad|iPod/.test(navigator.platfo
 // definition in style.css (the stylesheet copy is what renders when no
 // custom families are configured).
 export const DEFAULT_UI_FONT_STACK =
-  "-apple-system, 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', 'WenQuanYi Micro Hei', sans-serif"
+  "-apple-system, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', 'WenQuanYi Micro Hei', sans-serif"
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'system',
@@ -616,7 +618,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     multilinePaste: 'confirm',
     maxHistoryLines: 2500,
     smartCompletion: true,
-    suggestionPopup: true,
+    suggestionMinChars: 1,
     inlineHint: true,
     aiTranscription: true,
     highlightEnabled: true,
@@ -731,13 +733,11 @@ export const TERMINAL_THEMES: TerminalThemeEntry[] = [
   { label: 'FinalShell Light', value: 'finalshell-light', type: 'light' },
 ]
 
+// Fallback picker options used only when enumerating installed fonts fails.
+// Only the bundled default is guaranteed to exist on every machine; listing
+// common OS fonts here would show options that aren't installed.
 export const FONT_OPTIONS: { label: string; value: string }[] = [
-  { label: 'Consolas', value: 'Consolas, "Courier New", monospace' },
-  { label: 'Courier New', value: '"Courier New", Courier, monospace' },
-  { label: 'Monaco', value: 'Monaco, "Courier New", monospace' },
-  { label: 'Fira Code', value: '"Fira Code", monospace' },
-  { label: 'JetBrains Mono', value: '"JetBrains Mono", monospace' },
-  { label: 'Source Code Pro', value: '"Source Code Pro", monospace' }
+  { label: 'JetBrains Mono Variable', value: 'JetBrains Mono Variable' }
 ]
 
 // Terminal font-weight presets. `labelKey` is an i18n key (the option text is

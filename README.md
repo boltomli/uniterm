@@ -106,7 +106,11 @@ Connection management, split panes, cloud sync, themes & i18n — your terminal,
 | Database | Oracle Database | Oracle Database connections through a pure Go driver |
 | Database | SQL Server | SQL Server connections through a pure Go driver |
 | Database | SQLite | Embedded local database, connect by opening the database file |
+| Database | ClickHouse | Column-oriented OLAP database over its native protocol |
 | Database | rqlite | Lightweight distributed DB built on SQLite with Raft consensus |
+| Database | DM (Dameng) | DM8 connections through a pure Go driver |
+| Database | GBase 8s | GBase 8s connections through a pure Go driver |
+| Database | JDBC database plugin | Connect to any database with a JDBC driver, with built-in templates for common databases |
 | Database | Redis | In-memory key-value store with visual key browsing and editing |
 | Database | MongoDB | Document database with tree browsing, query editor, and inline editing |
 | Database | Elasticsearch | Distributed search and analytics engine with index and document management |
@@ -379,6 +383,12 @@ Thanks to the following people for contributing code and improvements, and to ev
   </tr>
   <tr>
     <td align="center"><a href="https://github.com/yydxlv">@yydxlv</a></td>
+    <td align="center"><a href="https://github.com/docooler">@docooler</a></td>
+    <td align="center"><a href="https://github.com/ken3ypa">@ken3ypa</a></td>
+    <td align="center"><a href="https://github.com/sopoka1999">@sopoka1999</a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/Sammi-code-cloud">@Sammi-code-cloud</a></td>
   </tr>
 </table>
 

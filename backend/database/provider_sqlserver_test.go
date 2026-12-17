@@ -280,6 +280,10 @@ func (f *fakeExecer) QueryContext(_ context.Context, _ string, _ ...any) (*sql.R
 	return nil, errors.New("not implemented")
 }
 
+func (f *fakeExecer) QueryRowContext(_ context.Context, _ string, _ ...any) *sql.Row {
+	return nil
+}
+
 func TestSqlserverPrepareExecCompositeDbName(t *testing.T) {
 	p := &sqlserverProvider{}
 	fe := &fakeExecer{}

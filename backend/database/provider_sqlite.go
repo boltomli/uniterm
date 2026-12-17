@@ -33,6 +33,10 @@ func sortedStringKeys(m map[string]string) []string {
 	return keys
 }
 
+func (p *sqliteProvider) Dialect() Dialect {
+	return sqliteDialectInstance
+}
+
 func (p *sqliteProvider) DriverName() string {
 	return "sqlite"
 }

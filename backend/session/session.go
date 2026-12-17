@@ -340,6 +340,10 @@ type ConnectionConfig struct {
 	ContainerTransport string `json:"containerTransport,omitempty"` // "ssh" | "local"
 	ContainerSSHConnID string `json:"containerSSHConnId,omitempty"` // 引用的 SSH 连接（transport=ssh）
 	ContainerRuntime   string `json:"containerRuntime,omitempty"`   // "docker" | "podman" | "nerdctl"
+	// ContainerRunMode selects how the runtime CLI reaches the daemon:
+	// "" / "user" (current user) or "sudo" (passwordless sudo, SSH or local
+	// Linux). Kept as a string so more modes can be added later.
+	ContainerRunMode string `json:"containerRunMode,omitempty"`
 	// 容器文件会话（type=container-file）的目标容器 ID；容器连接走 config.ID
 	// ContainerNamespace 仅 k8s 连接使用（目标 Pod 的资源 namespace）
 	ContainerID        string `json:"containerId,omitempty"`
@@ -349,6 +353,12 @@ type ConnectionConfig struct {
 	// a session. It has no effect on later reconnects — a manually
 	// stopped log stays stopped for the life of the panel.
 	LogOnConnect bool `json:"logOnConnect,omitempty"`
+	// DetectedOS is the distro/vendor classification id the frontend writes
+	// back after the first successful connect ("windows", "ubuntu", "cisco",
+	// ...). Display-only: drives the per-OS brand icon in the sidebar tree and
+	// start page. Never set by the user; a stale value self-corrects on the
+	// next connect.
+	DetectedOS string `json:"detectedOS,omitempty"`
 	// X11Desktop fields. Used when Type == "x11-desktop".
 	// This type carries its own SSH credentials (Host, Port, User,
 	// AuthType, Password, KeyPath) and connects directly — it no
@@ -577,6 +587,10 @@ type baseSession struct {
 	logOnConnect   bool
 	logSessionName string
 	logHost        string
+	// connectionProfileID is the saved connection profile id this session
+	// belongs to; empty for ad-hoc terminals. Used as a stable scope for
+	// per-connection decisions that must survive reconnects.
+	connectionProfileID string
 	// idleSignal is sent-to (non-blocking) every time RecordReadActivity
 	// runs. waitIdle subscribes to this channel to avoid the busy-loop
 	// that previously woke every 50ms; see F-017. idleSignalOnce makes
@@ -1174,6 +1188,20 @@ func (s *baseSession) LogIdentity() (name, host string) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.logSessionName, s.logHost
+}
+
+// SetConnectionProfileID records the saved connection profile id this session
+// belongs to. Empty for ad-hoc terminals. It is called before Connect.
+func (s *baseSession) SetConnectionProfileID(id string) {
+	s.mu.Lock()
+	s.connectionProfileID = id
+	s.mu.Unlock()
+}
+
+func (s *baseSession) ConnectionProfileID() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.connectionProfileID
 }
 
 func (s *baseSession) SetPendingSize(cols, rows int) {

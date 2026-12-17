@@ -29,7 +29,7 @@ export interface GroupedConnections {
 // Applied on load and on add so imports/synced stores are covered too.
 export function migrateLegacyDatabaseTypes(connections: ConnectionConfig[]): ConnectionConfig[] {
   for (const c of connections) {
-    if (c.type === 'database' && (c.dbType === 'redis' || c.dbType === 'mongodb' || c.dbType === 'elasticsearch' || c.dbType === 'opensearch')) {
+    if (c.type === 'database' && (c.dbType === 'redis' || c.dbType === 'mongodb' || c.dbType === 'elasticsearch' || c.dbType === 'opensearch' || c.dbType === 'valkey')) {
       c.type = c.dbType
       delete c.dbType
     }
@@ -108,6 +108,16 @@ export const useConnectionStore = defineStore('connection', () => {
       return save()
     }
     return false
+  }
+
+  // Persist the distro id the backend detected for this connection's first
+  // session (SSH banner classification + os-release probe). No-op when the
+  // record is unknown (quick-connect) or the value is unchanged, so a probe
+  // re-firing on reconnect never rewrites the store.
+  function applyDetectedOS(id: string, os: string) {
+    const c = connections.value.find(c => c.id === id)
+    if (!c || c.detectedOS === os) return
+    update(id, { detectedOS: os })
   }
 
   async function remove(id: string) {
@@ -436,6 +446,7 @@ export const useConnectionStore = defineStore('connection', () => {
     save,
     add,
     update,
+    applyDetectedOS,
     remove,
     removeMany,
     addGroup,

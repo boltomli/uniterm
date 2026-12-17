@@ -26,6 +26,7 @@ func sortedKeys(m map[string]any) []string {
 type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // DumpOptions controls what a DumpTable export includes.
@@ -94,6 +95,10 @@ type Provider interface {
 
 	// DriverName returns the Go SQL driver name to use for sql.Open.
 	DriverName() string
+
+	// Dialect returns the SQL-assembly family this provider belongs to
+	// (the dialect layer used by the DDL/dump facades and JDBC presets).
+	Dialect() Dialect
 
 	// DBType returns the registered database type key (e.g. "mysql",
 	// "postgres"). Behaviors keyed on the dialect — such as the script

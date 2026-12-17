@@ -154,7 +154,7 @@ func (s *Server) toolUploadFile(ctx context.Context, req *mcp.CallToolRequest, i
 		return nil, uploadOut{}, err
 	}
 	// Upload mutates the remote host: write-level risk.
-	if err := s.gateExec(ctx, req, in.SessionID, "upload "+in.LocalPath+" → "+in.RemotePath, RiskWrite); err != nil {
+	if err := s.gateExecOp(ctx, req, in.SessionID, newApprovalCacheOp("upload_file", in.LocalPath, in.RemotePath), "upload "+in.LocalPath+" → "+in.RemotePath, RiskWrite, ""); err != nil {
 		return nil, uploadOut{}, err
 	}
 	n, err := fe.MCPWriteFile(resolved, in.RemotePath)
@@ -178,7 +178,7 @@ func (s *Server) toolDownloadFile(ctx context.Context, req *mcp.CallToolRequest,
 	// (e.g. a startup script) into the user's machine without asking, so it
 	// grades at least write — same as upload. The local path is additionally
 	// constrained to uniTerm's SFTP bookmarks.
-	if err := s.gateExec(ctx, req, in.SessionID, "download "+in.RemotePath+" → "+in.LocalPath, RiskWrite); err != nil {
+	if err := s.gateExecOp(ctx, req, in.SessionID, newApprovalCacheOp("download_file", in.RemotePath, in.LocalPath), "download "+in.RemotePath+" → "+in.LocalPath, RiskWrite, ""); err != nil {
 		return nil, downloadOut{}, err
 	}
 	n, err := fe.MCPReadRemoteToFile(in.RemotePath, resolved)

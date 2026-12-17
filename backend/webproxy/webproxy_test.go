@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -111,6 +112,47 @@ func TestRewriteHTMLBodySkipsNonHTML(t *testing.T) {
 	resp.Header.Set("Content-Type", "application/json")
 	resp.Body = http.NoBody
 	(&Proxy{}).rewriteHTMLBody(resp, tgt, "") // must not panic or touch non-HTML
+}
+
+// Regression: a bodyless 204 without Content-Type must pass through untouched.
+// Treating it as HTML injected a script into the empty body and set
+// Content-Length, which made the server drop the connection.
+func TestProxyNoContentResponse(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Set-Cookie", "token=abc; Path=/; HttpOnly")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer upstream.Close()
+
+	m := NewManager()
+	p, err := m.Start(Options{Target: upstream.URL})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer m.Stop(p.ID)
+
+	client := &http.Client{Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+	}}
+	resp, err := client.Post(p.LocalURL+"/api/v1/login", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatalf("POST through proxy: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if resp.StatusCode != http.StatusNoContent || len(body) != 0 {
+		t.Fatalf("status=%d body=%q, want 204 with empty body", resp.StatusCode, body)
+	}
+	if resp.Header.Get("Content-Length") != "" {
+		t.Errorf("Content-Length = %q, want empty", resp.Header.Get("Content-Length"))
+	}
+	cookie := resp.Header.Get("Set-Cookie")
+	if !strings.Contains(cookie, "token=abc") || !strings.Contains(cookie, "Partitioned") {
+		t.Errorf("cookie not rewritten: %q", cookie)
+	}
 }
 
 // End-to-end: a proxied request strips anti-framing headers and rewrites the

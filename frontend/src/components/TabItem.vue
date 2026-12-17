@@ -27,6 +27,7 @@
         :is="tab.locked ? Lock : tabIcon"
         class="tab-type-icon"
         :class="{ 'ai-locked-icon': isAILocked }"
+        :style="tab.locked || isAILocked ? undefined : { color: tabIconColor }"
       />
       <span
         v-if="isOutputLogOn"
@@ -88,6 +89,14 @@
       <MenuItem v-if="canDuplicateChannel" @click="onDuplicateChannel">
         {{ t('tab.duplicateChannel') }}
       </MenuItem>
+      <MenuSubmenu v-if="canSplit" :label="t('tab.duplicateAndSplit')">
+        <MenuItem @click="onSplit('horizontal')">
+          {{ t('workspace.splitRight') }}
+        </MenuItem>
+        <MenuItem @click="onSplit('vertical')">
+          {{ t('workspace.splitDown') }}
+        </MenuItem>
+      </MenuSubmenu>
       <MenuItem v-if="canReconnect" @click="onReconnect">{{ t('tab.reconnect') }}</MenuItem>
       <MenuItem v-if="canBroadcast" @click="toggleBroadcastTarget">
         {{ isBroadcastTarget ? t('tab.unbroadcast') : t('tab.broadcast') }}
@@ -195,10 +204,11 @@ import { ElMessageBox } from 'element-plus'
 import { saveWorkspaceToConnections } from '../composables/savedWorkspace'
 import type { Tab, TerminalTab, SFTPTab, RDPTab, VNCTab, SPICETab, WorkspaceTab } from '../types/workspace'
 import { connectFileMenuKey, fileTransferProto, canOpenSshTerminal, asSshTerminalConfig } from '../utils/fileTransferUtils'
-import { connectionTypeIconOfKind } from '../utils/connectionTypes'
+import { connectionTypeIcon, connectionTypeIconOfKind, connectionDisplayIcon, connectionTypeColor, connectionTypeColorOfKind } from '../utils/connectionTypes'
 import { tabColorRgb, TAB_COLOR_OPTIONS } from '../utils/tabColors'
 import { useConnectionStore } from '../stores/connectionStore'
 import { useDuplicateSession } from '../composables/useDuplicateSession'
+import { isWorkspaceHostType } from '../composables/createWorkspace'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
 import MenuDivider from './MenuDivider.vue'
@@ -239,7 +249,7 @@ const activeProgress = computed(() => {
 const containerStore = useContainerStore()
 const settingsStore = useSettingsStore()
 const companionStore = useCompanionStore()
-const { duplicateSession, duplicateChannel } = useDuplicateSession()
+const { duplicateSession, duplicateChannel, splitTerminal } = useDuplicateSession()
 const { t } = useI18n()
 // Session logs and recordings live on the worker's disk — hide the
 // 日志与录制 menu group in web deployments.
@@ -327,22 +337,46 @@ function setTabColor(color: string) {
 
 const tabIcon = computed(() => {
   const t = props.tab
-  // The file browser tab's icon follows the panel's backing config (an SSH
-  // connection's companion panel honors the SFTP/SCP protocol preference),
-  // so it must be resolved before the plain tab-type lookup below.
-  if (t.type === 'sftp') {
+  // Terminal/sftp tabs resolve the backing connection's icon: SSH shows the
+  // detected/live remote-OS mark, every other type its registry icon (which
+  // carries the brand glyph directly). An SSH connection's companion SFTP
+  // panel honors the SFTP/SCP protocol preference when no OS mark is known.
+  if (t.type === 'terminal' || t.type === 'sftp') {
     const panel = panelStore.getPanel(t.panelId)
-    const ct = panel?.config?.type
-    if (ct === 'ssh') return connectionTypeIconOfKind(fileTransferProto(panel?.config))
-    return connectionTypeIconOfKind(ct) || FolderUp
-  }
-  // Terminal tabs render the backing panel's session kind (ssh/local/k8s-exec/…).
-  if (t.type === 'terminal') {
-    const panel = panelStore.getPanel(t.panelId)
+    const live = panel?.sessionId ? sessionStore.getRemoteDistro(panel.sessionId) : undefined
+    const cfgIcon = connectionDisplayIcon(panel?.config, live)
+    if (cfgIcon) return cfgIcon
+    if (t.type === 'sftp') return connectionTypeIconOfKind(fileTransferProto(panel?.config)) || FolderUp
     return connectionTypeIconOfKind(panel?.type) || SquareTerminal
   }
-  // Everything else (connection tabs + UI tab kinds) resolves from the registry.
+  // Connection tabs with a backing panel resolve the connection's icon (its
+  // dbType/containerRuntime picks the brand glyph); UI tab kinds fall back
+  // to the registry entry for the tab kind itself.
+  if ('panelId' in t && t.panelId) {
+    const panel = panelStore.getPanel(t.panelId)
+    const cfgIcon = panel?.config ? connectionTypeIcon(panel.config) : undefined
+    if (cfgIcon) return cfgIcon
+  }
   return connectionTypeIconOfKind(t.type)
+})
+
+// Tab icon tint: the connection registry's category color (--cat-* per
+// theme), same hue the sidebar tree uses for the same connection kind —
+// active and inactive tabs share it instead of accent/grey state colors.
+// Mirrors tabIcon()'s resolution order exactly.
+const tabIconColor = computed(() => {
+  const t = props.tab
+  if (t.type === 'terminal' || t.type === 'sftp') {
+    const panel = panelStore.getPanel(t.panelId)
+    if (t.type === 'sftp') return connectionTypeColorOfKind(fileTransferProto(panel?.config)) || connectionTypeColorOfKind('filetransfer')
+    return connectionTypeColorOfKind(panel?.type) || connectionTypeColorOfKind('terminal')
+  }
+  if ('panelId' in t && t.panelId) {
+    const panel = panelStore.getPanel(t.panelId)
+    const color = panel?.config ? connectionTypeColor(panel.config) : undefined
+    if (color) return color
+  }
+  return connectionTypeColorOfKind(t.type)
 })
 
 const isAILocked = computed(() => {
@@ -449,7 +483,7 @@ const supportsOutputLog = computed(() => {
 // web (embedded browser — a fresh panel/tab re-launches the proxy).
 const canDuplicate = computed(() => {
   const type = props.tab.type
-  return type === 'terminal' || type === 'sftp' || type === 'database' || type === 'mongodb' || type === 'redis' || type === 'elasticsearch' || type === 'opensearch' || type === 'k8s' || type === 'web'
+  return type === 'terminal' || type === 'sftp' || type === 'database' || type === 'mongodb' || type === 'redis' || type === 'elasticsearch' || type === 'opensearch' || type === 'valkey' || type === 'k8s' || type === 'web'
 })
 
 // Channel clone (issue #983): SSH terminal tabs with a live session — the
@@ -458,6 +492,14 @@ const canDuplicateChannel = computed(() => {
   if (props.tab.type !== 'terminal') return false
   const p = panelStore.getPanel((props.tab as TerminalTab).panelId)
   return !!p && p.type === 'ssh' && !!p.sessionId && sessionStore.getStatus(p.sessionId) === 'connected'
+})
+
+// Split panes: terminal tabs backed by a connection that can live in a
+// workspace panel (the split turns the tab into a workspace).
+const canSplit = computed(() => {
+  if (props.tab.type !== 'terminal') return false
+  const p = panelStore.getPanel((props.tab as TerminalTab).panelId)
+  return !!p && !!p.config && isWorkspaceHostType(p.type)
 })
 
 // Reconnectable panels — terminal types that Panel.vue can re-initiate.
@@ -469,7 +511,7 @@ const TTY_RECONNECT_TYPES: readonly string[] = ['ssh', 'telnet', 'serial', 'mosh
 const canReconnect = computed(() => {
   const type = props.tab.type
   if (type === 'rdp' || type === 'vnc' || type === 'spice' || type === 'x11-desktop') return true
-  if (type === 'database' || type === 'redis' || type === 'mongodb' || type === 'elasticsearch' || type === 'opensearch' || type === 'sftp' || type === 'monitor') {
+  if (type === 'database' || type === 'redis' || type === 'mongodb' || type === 'elasticsearch' || type === 'opensearch' || type === 'valkey' || type === 'sftp' || type === 'monitor') {
     return 'panelId' in props.tab && !!panelStore.getPanel(props.tab.panelId)
   }
   if (type === 'k8s' || type === 'container') {
@@ -671,6 +713,11 @@ function onDuplicate() {
 function onDuplicateChannel() {
   closeContextMenu()
   duplicateChannel(props.tab)
+}
+
+function onSplit(direction: 'horizontal' | 'vertical') {
+  closeContextMenu()
+  splitTerminal(props.tab, direction)
 }
 
 // Dissolve: every member panel returns to the tab bar as a live terminal tab
@@ -907,7 +954,6 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 0.375rem;
-  font-weight: 500;
 }
 .tab-name-text {
   overflow: hidden;
@@ -938,8 +984,8 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 0.875rem;
-  height: 0.875rem;
+  width: 1rem;
+  height: 1rem;
   color: var(--text-muted);
 }
 /* Broadcast status icon occupies the exact same far-right slot as the right
@@ -1005,6 +1051,11 @@ onMounted(async () => {
 .tab-item.active .tab-type-icon {
   color: var(--accent);
 }
+/* Semibold the active tab's title so it reads at a glance; the strip's
+   9rem min-width + ellipsis keep any width shift contained. */
+.tab-item.active .tab-name {
+  font-weight: 600;
+}
 /* Locked wins over the active accent: the AI state must stay visible when the
    tab is selected. */
 .tab-item.active .tab-type-icon.ai-locked-icon {
@@ -1030,15 +1081,15 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 0.875rem;
-  height: 0.875rem;
+  width: 1rem;
+  height: 1rem;
   margin-right: 0.25rem;
   padding: 0;
   background: transparent;
   border: none;
   border-radius: var(--radius-sm);
   color: var(--text-muted);
-  font-size: 0.875rem;
+  font-size: 1rem;
   transition: all 0.12s ease;
 }
 .tab-close:hover {

@@ -110,6 +110,7 @@
 | Базы данных | rqlite | Лёгкая распределённая СУБД на основе SQLite с консенсусом Raft |
 | Базы данных | DM (Dameng) | Подключение к DM8 через чистый драйвер на Go |
 | Базы данных | GBase 8s | Подключение к GBase 8s через чистый драйвер на Go |
+| Базы данных | Плагин баз данных JDBC | Подключение к любой базе данных с JDBC-драйвером, встроенные шаблоны для распространённых СУБД |
 | Базы данных | Redis | Хранилище «ключ–значение» в памяти с визуальным просмотром и редактированием ключей |
 | Базы данных | MongoDB | Документная база данных с просмотром в виде дерева, редактором запросов и редактированием на месте |
 | Базы данных | Elasticsearch | Распределённый поисковый и аналитический движок с управлением индексами и документами |
@@ -382,6 +383,12 @@ uniTerm/
   </tr>
   <tr>
     <td align="center"><a href="https://github.com/yydxlv">@yydxlv</a></td>
+    <td align="center"><a href="https://github.com/docooler">@docooler</a></td>
+    <td align="center"><a href="https://github.com/ken3ypa">@ken3ypa</a></td>
+    <td align="center"><a href="https://github.com/sopoka1999">@sopoka1999</a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/Sammi-code-cloud">@Sammi-code-cloud</a></td>
   </tr>
 </table>
 

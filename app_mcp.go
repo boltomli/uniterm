@@ -61,6 +61,7 @@ func (a *App) ensureMCPServer() *mcp.Server {
 			Connect:         a.mcpConnect,
 			OpenTerminal:    a.mcpOpenTerminal,
 			Approve:         a.mcpApprove,
+			ApprovalScope:   a.mcpApprovalScope,
 			Audit:           a.mcpAudit,
 			Policy:          a.mcpPolicy,
 			ResolveToken:    a.mcpResolveToken,
@@ -916,6 +917,35 @@ func (a *App) mcpConnectionLabel(target string) string {
 	return target
 }
 
+// mcpApprovalScope returns a stable key identifying the saved connection a
+// session belongs to, so a remembered decision survives reconnecting to the
+// same profile but never leaks to another host. Empty disables caching.
+func (a *App) mcpApprovalScope(sessionID string) string {
+	if sessionID == "" || a.sessionManager == nil {
+		return ""
+	}
+	s, ok := a.sessionManager.Get(sessionID)
+	if !ok {
+		return ""
+	}
+	// Saved profiles (SSH, local, WSL, telnet, ...) carry a stable config id
+	// that survives reconnect and identifies the connection across session
+	// types.
+	if pi, ok := s.(interface{ ConnectionProfileID() string }); ok {
+		if id := pi.ConnectionProfileID(); id != "" {
+			return "cfg:" + id
+		}
+	}
+	if ssh, ok := s.(*session.SSHSession); ok {
+		if cfg := ssh.ConnectionConfig(); cfg.ID != "" {
+			return "cfg:" + cfg.ID
+		}
+	}
+	// Ad-hoc terminals have no stable profile id; scope to the live session
+	// so a remembered decision never leaks to another terminal or host.
+	return "sess:" + sessionID
+}
+
 // mcpApprove emits mcp:approval-request and blocks for the verdict via
 // ResolveMCPApproval (frontend dialog) or the timeout.
 //
@@ -924,10 +954,9 @@ func (a *App) mcpConnectionLabel(target string) string {
 // dialog in front of the user has been answered. Without this the frontend
 // received both events at once and the newer request replaced the dialog the
 // user was already reading.
-func (a *App) mcpApprove(req mcp.ApprovalRequest) error {
+func (a *App) mcpApprove(req mcp.ApprovalRequest) (bool, error) {
 	a.mcpApprovalSerial.Lock()
 	defer a.mcpApprovalSerial.Unlock()
-
 	ch := make(chan mcpApprovalVerdict, 1)
 	a.mcpApprovalsMu.Lock()
 	a.mcpApprovals[req.ID] = ch
@@ -940,10 +969,15 @@ func (a *App) mcpApprove(req mcp.ApprovalRequest) error {
 
 	a.emit("mcp:approval-request", map[string]interface{}{
 		"id":         req.ID,
+		"kind":       req.Kind,
 		"client":     req.Client,
 		"connection": a.mcpConnectionLabel(req.Connection),
 		"command":    req.Command,
+		"target":     req.Target,
+		"purpose":    req.Purpose,
+		"risk":       req.Risk,
 		"createdAt":  req.CreatedAt,
+		"cacheable":  req.Cacheable,
 	})
 
 	// High-priority surface: the dialog lives in the app window, but a
@@ -957,23 +991,25 @@ func (a *App) mcpApprove(req mcp.ApprovalRequest) error {
 	select {
 	case verdict := <-ch:
 		if !verdict.Approved {
-			return fmt.Errorf("denied by user: %s", verdict.Reason)
+			return false, fmt.Errorf("denied by user: %s", verdict.Reason)
 		}
-		return nil
+		return verdict.Always, nil
 	case <-time.After(mcp.DefaultApprovalTimeout):
-		return fmt.Errorf("approval timed out after %s (user unavailable)", mcp.DefaultApprovalTimeout)
+		return false, fmt.Errorf("approval timed out after %s (user unavailable)", mcp.DefaultApprovalTimeout)
 	}
 }
 
 // mcpApprovalVerdict is the frontend's answer.
 type mcpApprovalVerdict struct {
 	Approved bool
+	Always   bool
 	Reason   string
 }
 
 // ResolveMCPApproval is the Wails binding the frontend calls when the user
-// answers the approval dialog.
-func (a *App) ResolveMCPApproval(requestID string, approved bool, reason string) error {
+// answers the approval dialog. always is only honored for cacheable requests
+// (the mcp package re-checks both cacheability and risk before remembering).
+func (a *App) ResolveMCPApproval(requestID string, approved bool, always bool, reason string) error {
 	a.mcpApprovalsMu.Lock()
 	ch, ok := a.mcpApprovals[requestID]
 	a.mcpApprovalsMu.Unlock()
@@ -981,7 +1017,7 @@ func (a *App) ResolveMCPApproval(requestID string, approved bool, reason string)
 		return fmt.Errorf("no pending approval %s", requestID)
 	}
 	select {
-	case ch <- mcpApprovalVerdict{Approved: approved, Reason: reason}:
+	case ch <- mcpApprovalVerdict{Approved: approved, Always: always, Reason: reason}:
 	default:
 	}
 	return nil

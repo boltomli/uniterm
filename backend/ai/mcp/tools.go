@@ -3,8 +3,10 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -141,6 +143,7 @@ type execIn struct {
 	Command     string `json:"command" jsonschema:"shell command to execute"`
 	TimeoutMs   int    `json:"timeoutMs,omitempty" jsonschema:"sync wait budget in ms before going async (default 20000)"`
 	HardLimitMs int    `json:"hardLimitMs,omitempty" jsonschema:"hard runtime cap in ms (default 300000)"`
+	Purpose     string `json:"purpose,omitempty" jsonschema:"short reason this command is being run; shown in the approval dialog as informational text only"`
 }
 type execOut struct {
 	CommandID string `json:"commandId,omitempty"`
@@ -239,7 +242,7 @@ func (s *Server) toolExecCommand(ctx context.Context, req *mcp.CallToolRequest, 
 	if classifyDownloadPipe(in.Command) {
 		risk = RiskDangerous
 	}
-	if err := s.gateExec(ctx, req, in.SessionID, in.Command, risk); err != nil {
+	if err := s.gateExecOp(ctx, req, in.SessionID, newApprovalCacheOp("exec_command", in.Command), in.Command, risk, in.Purpose); err != nil {
 		return nil, execOut{}, err
 	}
 
@@ -300,8 +303,98 @@ func (s *Server) toolInterruptCommand(ctx context.Context, req *mcp.CallToolRequ
 
 // ── Approval gating ──────────────────────────────────────────────
 
+// newApprovalCacheOp builds a structured operation identity for the approval
+// cache. Fields are length-prefixed so different field splits can never
+// produce the same args string.
+func newApprovalCacheOp(kind string, fields ...string) approvalCacheOp {
+	var b strings.Builder
+	for _, field := range fields {
+		b.WriteString(strconv.Itoa(len(field)))
+		b.WriteByte(':')
+		b.WriteString(field)
+	}
+	return approvalCacheOp{kind: kind, args: b.String()}
+}
+
+// approvalCacheLookup checks a remembered "always allow" decision. A hit also
+// refreshes its expiry so a command in active use does not suddenly start
+// prompting again.
+func (s *Server) approvalCacheLookup(key approvalCacheKey) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.approvalCache == nil {
+		return false
+	}
+	expires, ok := s.approvalCache[key]
+	if !ok {
+		return false
+	}
+	if time.Now().After(expires) {
+		delete(s.approvalCache, key)
+		return false
+	}
+	s.approvalCache[key] = time.Now().Add(ApprovalCacheTTL)
+	return true
+}
+
+// approvalCacheRemember stores a decision only while it stays safe to reuse:
+// never for dangerous commands, and only when a connection scope could be
+// resolved. Oldest-expiring entries are evicted first at the cap.
+func (s *Server) approvalCacheRemember(key approvalCacheKey) {
+	if key.risk >= RiskDangerous || key.scope == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.approvalCache == nil {
+		s.approvalCache = make(map[approvalCacheKey]time.Time)
+	}
+	now := time.Now()
+	if len(s.approvalCache) >= ApprovalCacheMax {
+		var oldestKey approvalCacheKey
+		var oldest time.Time
+		first := true
+		for k, exp := range s.approvalCache {
+			if now.After(exp) {
+				oldestKey, oldest, first = k, exp, false
+				break
+			}
+			if first || exp.Before(oldest) {
+				oldestKey, oldest, first = k, exp, false
+			}
+		}
+		if !first {
+			delete(s.approvalCache, oldestKey)
+		}
+	}
+	s.approvalCache[key] = now.Add(ApprovalCacheTTL)
+}
+
+// ClearApprovalCache drops all remembered decisions. Called when the policy
+// changes so a looser decision cannot survive a switch to a stricter mode.
+func (s *Server) ClearApprovalCache() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.approvalCache = nil
+}
+
 // gateExec applies the policy matrix and, when needed, asks the user.
+// Callers without an agent-supplied purpose use this wrapper; the purpose
+// never affects the policy decision.
 func (s *Server) gateExec(ctx context.Context, req *mcp.CallToolRequest, sessionID, command string, risk RiskClass) error {
+	return s.gateExecOp(ctx, req, sessionID, newApprovalCacheOp("exec", command), command, risk, "")
+}
+
+// gateExecWithPurpose is the same gate with the optional purpose text carried
+// into the dialog. Only exec tools carry a purpose; capture/send-key/file
+// tools keep their descriptive command strings and no purpose.
+func (s *Server) gateExecWithPurpose(ctx context.Context, req *mcp.CallToolRequest, sessionID, command string, risk RiskClass, purpose string) error {
+	return s.gateExecOp(ctx, req, sessionID, newApprovalCacheOp("exec", command), command, risk, purpose)
+}
+
+// gateExecOp applies the policy matrix using op as the cache identity while
+// command remains the human-readable text shown in the dialog and audit log.
+func (s *Server) gateExecOp(ctx context.Context, req *mcp.CallToolRequest, sessionID string, op approvalCacheOp, command string, risk RiskClass, purpose string) error {
 	policy := s.env.Policy()
 	needsDialog := false
 	switch policy {
@@ -320,37 +413,165 @@ func (s *Server) gateExec(ctx context.Context, req *mcp.CallToolRequest, session
 	if !needsDialog {
 		return nil
 	}
-	return s.requestApproval(ctx, req, sessionID, command)
+	key := s.approvalCacheKey(ctx, req, sessionID, op, risk, policy)
+	if key != nil && s.approvalCacheLookup(*key) {
+		s.auditApprovalSource(ApprovalRequest{
+			Client:     s.clientLabel(ctx, req),
+			Kind:       ApprovalKindExec,
+			Connection: sessionID,
+			Command:    command,
+		}, true, "cache")
+		return nil
+	}
+
+	remember, err := s.requestApproval(ctx, req, sessionID, command, purpose, riskLabel(risk), ApprovalKindExec, key, risk < RiskDangerous)
+	if err != nil {
+		return err
+	}
+	if remember && key != nil {
+		s.approvalCacheRemember(*key)
+	}
+	return nil
+}
+
+// approvalCacheKey builds the cache identity. scope=="" disables caching.
+func (s *Server) approvalCacheKey(ctx context.Context, req *mcp.CallToolRequest, sessionID string, op approvalCacheOp, risk RiskClass, policy Policy) *approvalCacheKey {
+	if s.env.ApprovalScope == nil {
+		return nil
+	}
+	scope := s.env.ApprovalScope(sessionID)
+	if scope == "" {
+		return nil
+	}
+	return &approvalCacheKey{
+		client: s.clientLabel(ctx, req),
+		scope:  scope,
+		op:     op,
+		risk:   risk,
+		policy: policy,
+	}
 }
 
 func (s *Server) gateConnect(ctx context.Context, req *mcp.CallToolRequest, connectionID string) error {
 	// Opening a new connection normally always confirms: it dials out with
 	// stored credentials. Under bypass (全部免确认) nothing prompts at all.
+	// Connection approval is never cached regardless of the user's choice.
 	if s.env.Policy() == PolicyBypass {
 		return nil
 	}
-	return s.requestApproval(ctx, req, connectionID, "")
+	_, err := s.requestApproval(ctx, req, connectionID, "", "", "", ApprovalKindConnect, nil, false)
+	return err
 }
 
-func (s *Server) requestApproval(ctx context.Context, req *mcp.CallToolRequest, target, command string) error {
+func (s *Server) requestApproval(ctx context.Context, req *mcp.CallToolRequest, target, command, purpose, risk, kind string, key *approvalCacheKey, cacheable bool) (bool, error) {
 	id := uuid.New().String()
 	areq := ApprovalRequest{
 		ID:         id,
+		Kind:       kind,
 		Client:     s.clientLabel(ctx, req),
 		Connection: target,
 		Command:    command,
+		Purpose:    normalizePurpose(purpose),
+		Risk:       risk,
 		CreatedAt:  time.Now().UnixMilli(),
+		Cacheable:  cacheable && key != nil,
+	}
+	if kind == ApprovalKindConnect {
+		areq.Target = s.approvalTarget(target)
 	}
 	// F-06: a client that spams dialogs wears the user down until an approval
 	// slips through (social engineering), and each prompt blocks the queue.
 	if err := s.allowApproval(areq.Client); err != nil {
-		return err
+		return false, err
 	}
-	err := s.env.Approve(areq)
+	remember, err := s.env.Approve(areq)
 	approved := err == nil
-	s.auditApproval(req, areq, approved)
+	s.auditApproval(areq, approved)
 	if err != nil {
-		return fmt.Errorf("user did not approve: %v", err)
+		return false, fmt.Errorf("user did not approve: %v", err)
+	}
+	return remember && areq.Cacheable, nil
+}
+
+const maxPurposeRunes = 200
+
+// normalizePurpose bounds untrusted agent text before it reaches the UI.
+// Whitespace controls (\n \r \t) are flattened to spaces, and every other
+// control or format rune is dropped — the Cf set (U+200B-200F zero-widths,
+// U+202A-202E bidi overrides, U+2060-206F, …) can reshape or visually
+// reorder the dialog. The result is rendered as plain text and is never used
+// as a safety signal — the risk class is always computed locally from the
+// command.
+func normalizePurpose(p string) string {
+	p = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == '\t' {
+			return ' '
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, p)
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	runes := []rune(p)
+	if len(runes) > maxPurposeRunes {
+		return string(runes[:maxPurposeRunes]) + "…"
+	}
+	return p
+}
+
+// riskLabel exposes the local classification to the frontend in stable,
+// lowercase values. Empty means the request has no locally computed risk
+// (connect dialogs), so the UI omits the badge.
+func riskLabel(risk RiskClass) string {
+	switch risk {
+	case RiskRead:
+		return "read"
+	case RiskWrite:
+		return "write"
+	case RiskDangerous:
+		return "dangerous"
+	default:
+		return ""
+	}
+}
+
+// approvalTarget resolves a connection target into safe, structured details
+// for the connect dialog. Saved profiles are looked up by id; synthetic
+// targets produced by open_terminal for local and WSL terminals are decoded
+// directly. Unknown ids simply omit the card.
+func (s *Server) approvalTarget(target string) *ApprovalTarget {
+	if target == "" {
+		return nil
+	}
+	if strings.HasPrefix(target, "local:") {
+		return &ApprovalTarget{Name: "Local terminal", Type: "local"}
+	}
+	if strings.HasPrefix(target, "wsl:") {
+		distro := strings.TrimPrefix(target, "wsl:")
+		distro = strings.TrimPrefix(distro, "wsl://")
+		name := "WSL"
+		if distro != "" {
+			name = "WSL · " + distro
+		}
+		return &ApprovalTarget{Name: name, Type: "wsl"}
+	}
+	if s.env.ListConnections == nil {
+		return nil
+	}
+	for _, c := range s.env.ListConnections() {
+		if c.ID == target {
+			return &ApprovalTarget{
+				Name: c.Name,
+				Type: c.Type,
+				Host: c.Host,
+				Port: c.Port,
+				User: c.User,
+			}
+		}
 	}
 	return nil
 }
@@ -384,16 +605,18 @@ func (s *Server) allowApproval(client string) error {
 // clientLabel names the calling agent for dialogs: the token name injected by
 // the auth middleware, or the MCP clientInfo as fallback.
 func (s *Server) clientLabel(ctx context.Context, req *mcp.CallToolRequest) string {
+	if name, _ := ctx.Value(tokenNameContextKey{}).(string); name != "" {
+		return name
+	}
 	if tk := tokenFromContext(ctx); tk.Name != "" {
 		return tk.Name
 	}
-	if sess := req.Session; sess != nil {
-		if init := sess.InitializeParams(); init != nil && init.ClientInfo != nil {
-			return init.ClientInfo.Name
+	if req != nil {
+		if sess := req.Session; sess != nil {
+			if init := sess.InitializeParams(); init != nil && init.ClientInfo != nil {
+				return init.ClientInfo.Name
+			}
 		}
-	}
-	if req == nil {
-		return "unknown"
 	}
 	return "unknown"
 }
@@ -417,16 +640,23 @@ func (s *Server) audit(ctx context.Context, req *mcp.CallToolRequest, tool, sess
 	s.env.Audit(e)
 }
 
-func (s *Server) auditApproval(req *mcp.CallToolRequest, areq ApprovalRequest, approved bool) {
+func (s *Server) auditApproval(areq ApprovalRequest, approved bool) {
+	s.auditApprovalSource(areq, approved, "dialog")
+}
+
+func (s *Server) auditApprovalSource(areq ApprovalRequest, approved bool, source string) {
 	if s.env.Audit == nil {
 		return
 	}
 	s.env.Audit(AuditEntry{
-		Time:     time.Now().Format(time.RFC3339),
-		Token:    areq.Client,
-		Tool:     "approval",
-		Command:  areq.Command,
-		Approved: &approved,
+		Time:       time.Now().Format(time.RFC3339),
+		Token:      areq.Client,
+		Tool:       "approval",
+		Kind:       areq.Kind,
+		Connection: areq.Connection,
+		Command:    areq.Command,
+		Approved:   &approved,
+		Source:     source,
 	})
 }
 

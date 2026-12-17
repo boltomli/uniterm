@@ -849,7 +849,14 @@ function onResizeStart(e: MouseEvent) {
   transition: background 0.12s ease;
 }
 .cluster-root:hover { background: var(--bg-hover); }
-.cluster-root.selected { background: var(--bg-hover); }
+.cluster-root.selected {
+  background: var(--bg-hover);
+}
+/* Selected ring only in background-image mode: the translucent wash reads
+   faintly over the wallpaper, so the frame carries the selection there. */
+.app-container.has-bg .cluster-root.selected {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
 .db-arrow {
   width: 0.75rem;
   flex-shrink: 0;
@@ -891,7 +898,13 @@ function onResizeStart(e: MouseEvent) {
   transition: background 0.12s ease;
 }
 .index-item:hover { background: var(--bg-hover); }
-.index-item.selected { background: var(--bg-hover); }
+.index-item.selected {
+  background: var(--bg-hover);
+}
+/* Selected ring only in background-image mode (see .cluster-root.selected). */
+.app-container.has-bg .index-item.selected {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
 .index-name {
   flex: 1;
   min-width: 0;
@@ -921,17 +934,6 @@ function onResizeStart(e: MouseEvent) {
   /* The resizer IS the gutter — tint it with the chrome tier */
   background: var(--bg-titlebar);
   flex-shrink: 0;
-}
-.es-resizer:hover::after,
-.es-resizer.hint::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  background: var(--accent);
-  box-shadow: 0 0 0.375rem var(--accent-glow);
 }
 
 .es-right {

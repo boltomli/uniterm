@@ -47,6 +47,10 @@ func (p *postgresProvider) DSN(host string, port int, user, password, dbName str
 	return u.String()
 }
 
+func (p *postgresProvider) Dialect() Dialect {
+	return postgresDialectInstance
+}
+
 func (p *postgresProvider) DriverName() string {
 	return "pgx"
 }

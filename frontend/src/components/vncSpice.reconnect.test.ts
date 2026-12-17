@@ -11,6 +11,18 @@
 
 import { describe, it, expect } from 'vitest'
 import { hookBody, scriptBody, readSrc } from '../testUtils/sfc'
+/** Unmount teardown as written: the hook body, plus cleanupListeners() when
+ *  the hook delegates to it (the assignee refactor moved the title listeners
+ *  into that shared helper). */
+function unmountBody(src: string): string {
+  const unmount = hookBody(src, 'onBeforeUnmount')
+  if (unmount.includes('cleanupListeners()')) {
+    const m = src.match(/function cleanupListeners\(\)\s*\{[\s\S]*?\n\}/)
+    if (m) return unmount + '\n' + m[0]
+  }
+  return unmount
+}
+
 
 /** Index of the cache-restore branch inside the onMounted body — the early
  *  return that used to skip every registration. */
@@ -24,7 +36,7 @@ describe('VNCTabContent.vue restore wiring (security.md #14)', () => {
   const src = readSrc('components/VNCTabContent.vue')
   const script = scriptBody(src)
   const mounted = hookBody(src, 'onMounted')
-  const unmount = hookBody(src, 'onBeforeUnmount')
+  const unmount = unmountBody(src)
 
   it('registers session:status before the cache-restore early return', () => {
     const statusIdx = mounted.indexOf("Events.On('session:status'")
@@ -83,7 +95,7 @@ describe('SPICETabContent.vue restore wiring (security.md #14)', () => {
   const src = readSrc('components/SPICETabContent.vue')
   const script = scriptBody(src)
   const mounted = hookBody(src, 'onMounted')
-  const unmount = hookBody(src, 'onBeforeUnmount')
+  const unmount = unmountBody(src)
 
   it('registers session:status before the cache-restore early return', () => {
     const statusIdx = mounted.indexOf("Events.On('session:status'")

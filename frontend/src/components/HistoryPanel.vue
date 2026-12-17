@@ -9,6 +9,14 @@
         class="qc-search-input"
         @keydown="onListKeydown"
       />
+      <button
+        class="qc-icon-btn qc-clear-btn"
+        :title="t('settings.historyClearAll')"
+        :disabled="entries.length === 0"
+        @click.stop="clearAllHistory"
+      >
+        <Trash2 :size="15" />
+      </button>
     </div>
 
     <div class="qc-list" ref="listRef" tabindex="0" @keydown="onListKeydown">
@@ -66,7 +74,8 @@
 <script setup lang="ts">
 import { lucideSize } from '../utils/lucideSize'
 import { ref, computed, onMounted, watch } from 'vue'
-import { Play, Clipboard, Copy } from '@lucide/vue'
+import { ElMessageBox } from 'element-plus'
+import { Play, Clipboard, Copy, Trash2 } from '@lucide/vue'
 import { useSuggestions, type HistoryEntry } from '../composables/useSuggestions'
 import { useTabStore } from '../stores/tabStore'
 import { usePanelStore } from '../stores/panelStore'
@@ -105,6 +114,10 @@ const tooltipText = ref('')
 const tooltipStyle = ref({ left: '0px', top: '0px' })
 
 function showTooltip(e: MouseEvent, text: string) {
+  // Only when the command text is actually truncated — a fully visible
+  // command is its own tooltip, showing one would be redundant noise.
+  const cmd = (e.currentTarget as HTMLElement).querySelector('.history-command')
+  if (!cmd || cmd.scrollWidth <= cmd.clientWidth) return
   tooltipText.value = text
   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
   tooltipStyle.value = { left: rect.left + 'px', top: (rect.top - 8) + 'px' }
@@ -251,6 +264,21 @@ function deleteSelected() {
   deleteEntries(ids)
 }
 
+async function clearAllHistory() {
+  if (entries.value.length === 0) return
+  try {
+    await ElMessageBox.confirm(t('settings.historyClearAllConfirm'), t('common.confirm'), {
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  await suggestions.clearHistory()
+  selectedIds.value = new Set()
+  focusedId.value = null
+  lastClickId.value = null
+}
+
 function onContextMenu(e: MouseEvent, entry: HistoryEntry) {
   e.stopPropagation()
   if (!selectedIds.value.has(entry.id)) {
@@ -319,6 +347,33 @@ watch(searchQuery, () => {
 }
 
 .qc-search-input { flex: 1; min-width: 0; }
+
+.qc-icon-btn {
+  width: 1.625rem;
+  height: 1.625rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.qc-icon-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.qc-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.qc-clear-btn:hover:not(:disabled) {
+  color: var(--danger, #e5484d);
+}
 
 .qc-list {
   flex: 1;
