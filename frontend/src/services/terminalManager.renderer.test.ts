@@ -45,6 +45,9 @@ const { FakeWebglAddon, settingsState, createdTerminals, FakeTerminal } = vi.hoi
     onData() {
       return { dispose() {} }
     }
+    onTitleChange() {
+      return { dispose() {} }
+    }
     write() {}
     reset() {}
     open() {

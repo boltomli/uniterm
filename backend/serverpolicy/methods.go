@@ -8,14 +8,14 @@ package serverpolicy
 // generated frontend bindings file, and an unclassified method must fail the
 // AST completeness test instead of silently defaulting to "remote".
 //
-// Source inventory: every exported *App method must appear below. The set
-// grew from 388 at base 60dbd999 with upstream's stateless helpers and the six
-// embedded-browser proxy methods (WebProxyStart, WebProxyStop,
-// WebProxyHistoryBack, WebProxyHistoryForward, WebProxyCurrentURL,
-// WebProxyHistory), plus this branch's DB/Redis/Session helpers. Two dead
-// APIs stay removed (DBPagedTableQuery, OnConnectionsChanged). The exact count
-// is asserted against the AST by TestMethodsCoverEveryAppMethod below, so this
-// comment never has to be kept in sync by hand.
+// Source inventory: 407 unique exported *App methods: the 388 at base
+// 60dbd999 plus nine added upstream on main (CronNextRuns, EncodeString,
+// FormatJSON, GetTOTPCode, HashString, JsonToYaml, LaunchMstsc, TranslateText,
+// YamlToJson) plus the six embedded-browser proxy methods (WebProxyStart,
+// WebProxyStop, WebProxyHistoryBack, WebProxyHistoryForward,
+// WebProxyCurrentURL, WebProxyHistory) plus the two Windows login-startup
+// methods (GetLoginStartup, SetLoginStartup), SftpGetShareLink and
+// StartWebDAVServer.
 //
 // Regenerate/verify with TestMethodsCoverEveryAppMethod in ast_test.go.
 
@@ -100,6 +100,7 @@ var Methods = map[string]Group{
 	"StartSSHServer":     GroupLocalServices,
 	"StartTFTPServer":    GroupLocalServices,
 	"StartTelnetServer":  GroupLocalServices,
+	"StartWebDAVServer":  GroupLocalServices,
 	"StopLocalServer":    GroupLocalServices,
 	// externalEditor
 	"LaunchMstsc":             GroupExternalEditor,
@@ -124,13 +125,14 @@ var Methods = map[string]Group{
 	"SaveFileDialog":          GroupNativeDialogs,
 	"SaveFileDialogFiltered":  GroupNativeDialogs,
 	// mcpServer
-	"EnsureMCPRunning":   GroupMCPServer,
-	"GenerateMCPToken":   GroupMCPServer,
-	"GetMCPStatus":       GroupMCPServer,
-	"ListMCPTokens":      GroupMCPServer,
-	"ResolveMCPApproval": GroupMCPServer,
-	"RevokeMCPToken":     GroupMCPServer,
-	"StartMCP":           GroupMCPServer,
+	"EnsureMCPRunning":          GroupMCPServer,
+	"GenerateMCPToken":          GroupMCPServer,
+	"GenerateMCPTokenWithScope": GroupMCPServer,
+	"GetMCPStatus":              GroupMCPServer,
+	"ListMCPTokens":             GroupMCPServer,
+	"ResolveMCPApproval":        GroupMCPServer,
+	"RevokeMCPToken":            GroupMCPServer,
+	"StartMCP":                  GroupMCPServer,
 	// mcpClientProcess
 	"CallMCPTool":    GroupMCPClientProcess,
 	"StartMCPClient": GroupMCPClientProcess,
@@ -229,6 +231,7 @@ var Methods = map[string]Group{
 	"GetDefaultSessionLogDir":    GroupTenantStore,
 	"GetDefaultShell":            GroupTenantStore,
 	"GetFavoriteConnections":     GroupTenantStore,
+	"GetLoginStartup":            GroupTenantStore,
 	"GetPlatform":                GroupTenantStore,
 	"GetRecentConnections":       GroupTenantStore,
 	"GetSkillBody":               GroupTenantStore,
@@ -278,6 +281,7 @@ var Methods = map[string]Group{
 	"SetCommandLocked":           GroupTenantStore,
 	"SetCommandSortOrder":        GroupTenantStore,
 	"SetDefaultSessionLogDir":    GroupTenantStore,
+	"SetLoginStartup":            GroupTenantStore,
 	"SetMonitorActiveTab":        GroupTenantStore,
 	"SetMonitorPaused":           GroupTenantStore,
 	"SetMonitorSections":         GroupTenantStore,
@@ -518,8 +522,8 @@ var Methods = map[string]Group{
 	"JdbcListJars":                      GroupRemote,
 	"JdbcOpenPluginDir":                 GroupRemote,
 	"JdbcSavePlugin":                    GroupRemote,
-	"SftpGetShareLink":                  GroupRemote,
 	"SftpGetContent":                    GroupRemote,
+	"SftpGetShareLink":                  GroupRemote,
 	"SftpListRemote":                    GroupRemote,
 	"SftpMakeDir":                       GroupRemote,
 	"SftpMove":                          GroupRemote,

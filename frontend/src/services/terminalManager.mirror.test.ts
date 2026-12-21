@@ -36,6 +36,9 @@ const {
       this.dataHandlers.push(cb)
       return { dispose() {} }
     }
+    onTitleChange() {
+      return { dispose() {} }
+    }
     write(data: string, cb?: () => void) {
       this.writes.push({ data, cb })
     }

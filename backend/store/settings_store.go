@@ -41,6 +41,14 @@ type TerminalSettings struct {
 	// SuggestionMinChars: suggestions stay silent until this many characters
 	// are on the line (issue #576). 0/absent reads as 1 on the frontend.
 	SuggestionMinChars int `json:"suggestionMinChars,omitempty"`
+	// SuggestionShowBuiltin / SuggestionShowHistory / SuggestionShowQuickCommand
+	// control whether the suggestion popup includes built-in command
+	// completions, history entries and quick commands (issue #1942). Pointer +
+	// omitempty so older settings.json files still load; the frontend defaults
+	// all three to true.
+	SuggestionShowBuiltin      *bool `json:"suggestionShowBuiltin,omitempty"`
+	SuggestionShowHistory      *bool `json:"suggestionShowHistory,omitempty"`
+	SuggestionShowQuickCommand *bool `json:"suggestionShowQuickCommand,omitempty"`
 	// CursorBlink controls xterm.js's cursor blink. Pointer + omitempty so
 	// settings.json written by older builds (which lack this field) still
 	// load; the frontend falls back to `true` when nil, matching the
@@ -79,6 +87,11 @@ type TerminalSettings struct {
 	// lack this field) still load; the frontend defaults to false when
 	// nil, preserving manual per-panel logging.
 	SessionLogAutoStart *bool `json:"sessionLogAutoStart,omitempty"`
+	// SessionLogTimestamps, when true, prefixes each non-empty session log
+	// line with the local date and time. Pointer + omitempty so older
+	// settings.json files still load; the frontend defaults to false when
+	// nil.
+	SessionLogTimestamps *bool `json:"sessionLogTimestamps,omitempty"`
 	// WordSeparator overrides xterm.js's double-click word-selection
 	// separators. Empty means the frontend falls back to its built-in
 	// default. Mirrors the `wordSeparator` Terminal option.
@@ -101,6 +114,10 @@ type TerminalSettings struct {
 	// the frontend default "auto" (WebGL unless keyword highlighting is on).
 	// String + omitempty so settings.json written by older builds still loads.
 	Renderer string `json:"renderer,omitempty"`
+	// FollowTerminalPath keeps the file sidebar synced with the active
+	// terminal's working directory by default. Pointer + omitempty so older
+	// settings.json files still load; the frontend defaults to false when nil.
+	FollowTerminalPath *bool `json:"followTerminalPath,omitempty"`
 	// ShowLineNumbers / ShowTimestamps toggle the gutter columns in front of
 	// the terminal. Pointer + omitempty so settings.json written by older
 	// builds (which lack these fields) still loads; the frontend defaults
@@ -110,12 +127,6 @@ type TerminalSettings struct {
 	// TimestampFormat renders the gutter time column (e.g. "HH:mm:ss").
 	// Empty means the frontend falls back to its built-in default.
 	TimestampFormat string `json:"timestampFormat,omitempty"`
-	// CommandSendMode controls how the command-send panel delivers
-	// multi-line content (issue #1341): "lines" converts each newline to
-	// Enter so every line executes, "bracketed" sends the block wrapped in
-	// bracketed-paste markers without executing. Empty means the frontend
-	// falls back to "lines".
-	CommandSendMode string `json:"commandSendMode,omitempty"`
 	// ClearToScrollback controls what a clear-screen sequence (ED2, e.g. the
 	// shell's `clear`) does (issue #1551). Pointer + omitempty so settings.json
 	// written by older builds still loads; nil means true (the frontend
@@ -163,12 +174,21 @@ type CustomTerminalTheme struct {
 }
 
 type AIModelConfig struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	APIKey   string `json:"apiKey"`
-	BaseURL  string `json:"baseURL"`
-	Model    string `json:"model"`
-	Protocol string `json:"protocol"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Icon is a brand-icon key shown for this model configuration.
+	Icon string `json:"icon,omitempty"`
+	// Enabled controls whether the model appears in the AI chat model picker.
+	// Pointer + omitempty so older configs without the field load as enabled.
+	Enabled *bool  `json:"enabled,omitempty"`
+	APIKey  string `json:"apiKey"`
+	BaseURL string `json:"baseURL"`
+	Model   string `json:"model"`
+	// Models holds every model name selected for this configuration; Model
+	// mirrors the first entry for older readers. Empty means a legacy single
+	// model configuration where Models is absent.
+	Models   []string `json:"models,omitempty"`
+	Protocol string   `json:"protocol"`
 	// ChatGPTAccountID is an opaque local account reference; OAuth credentials
 	// remain in the OS keychain rather than in persisted frontend settings.
 	ChatGPTAccountID string `json:"chatGPTAccountID,omitempty"`
@@ -230,10 +250,20 @@ type AISettings struct {
 type MCPSettings struct {
 	// Enabled starts the Streamable HTTP endpoint on launch.
 	Enabled bool `json:"enabled"`
-	// AllowRemote opts into listening on all IPv4 interfaces and accepting
-	// non-local Host headers, including requests forwarded over SSH.
-	// Defaults to false so existing installations stay loopback-only.
+	// AllowRemote opts into listening on all interfaces (IPv4 and, when
+	// available, IPv6) and accepting non-local Host headers, including
+	// requests forwarded over SSH. Defaults to false so existing installations
+	// stay loopback-only.
 	AllowRemote bool `json:"allowRemote,omitempty"`
+	// AllowedHosts restricts Host header values accepted while AllowRemote is
+	// enabled: hostnames (case-insensitive) or "*.example.com" wildcards.
+	// Loopback names and IP literals are always accepted; an empty list keeps
+	// the permissive remote behaviour.
+	AllowedHosts []string `json:"allowedHosts,omitempty"`
+	// AllowedOrigins lists extra browser Origin values accepted besides
+	// same-origin requests (scheme + host, e.g. "http://localhost:3000").
+	// Entries with a path, credentials or wildcards are ignored.
+	AllowedOrigins []string `json:"allowedOrigins,omitempty"`
 	// Port for the HTTP listener; 0 = DefaultPort.
 	Port int `json:"port,omitempty"`
 	// Policy is the approval policy: confirm_write (default) / confirm_all /
@@ -277,8 +307,16 @@ type KeyBinding struct {
 }
 
 type AppSettings struct {
-	Theme    string `json:"theme"`
-	Language string `json:"language"`
+	Theme string `json:"theme"`
+	// ThemeColorPreset selects a preset accent palette ("default", "red",
+	// "orange", "yellow", "green", "cyan", "blue", "purple", "pink", "brown") that the
+	// frontend expands into a full light/dark palette. Empty means "default".
+	// Stored per device on purpose — settings.json is not synced.
+	ThemeColorPreset string `json:"themeColorPreset,omitempty"`
+	// ThemeCustomColor is the #rrggbb seed color used when ThemeColorPreset
+	// is "custom". Empty means the frontend default (#3b82f6).
+	ThemeCustomColor string `json:"themeCustomColor,omitempty"`
+	Language         string `json:"language"`
 	// UiFontSize is the UI design baseline in px (how large "normal" text
 	// renders): the rem root derives from it as uiFontSize/12*16. Pointer +
 	// omitempty so settings.json written by older builds still loads; nil
@@ -300,11 +338,20 @@ type AppSettings struct {
 	// written by older builds still loads; nil/empty means "use the built-in
 	// default" (JetBrains Mono Variable). Stored per device on purpose —
 	// settings.json is not synced.
-	UiMonoFontFamily *string               `json:"uiMonoFontFamily,omitempty"`
-	Terminal         TerminalSettings      `json:"terminal"`
-	AI               AISettings            `json:"ai"`
-	Keyboard         map[string]KeyBinding `json:"keyboard"`
-	AutoCheckUpdate  *bool                 `json:"autoCheckUpdate"`
+	UiMonoFontFamily *string `json:"uiMonoFontFamily,omitempty"`
+	// UiControlRadius is the corner-radius level for UI controls (buttons,
+	// inputs, tags) on a 0-12 scale, converted to rem (value/16) for --radius-sm. Pointer +
+	// omitempty so settings.json written by older builds still loads; nil
+	// means the default (6). Stored per device on purpose.
+	UiControlRadius *int `json:"uiControlRadius,omitempty"`
+	// UiPanelRadius is the corner-radius level for panels, cards and dialogs
+	// on a 0-12 scale, converted to rem (value/16) for --radius-md/--radius-lg. Same semantics as
+	// UiControlRadius; nil means the default (8).
+	UiPanelRadius   *int                  `json:"uiPanelRadius,omitempty"`
+	Terminal        TerminalSettings      `json:"terminal"`
+	AI              AISettings            `json:"ai"`
+	Keyboard        map[string]KeyBinding `json:"keyboard"`
+	AutoCheckUpdate *bool                 `json:"autoCheckUpdate"`
 	// UpdateSource selects where update checks and downloads come from:
 	// "auto" (default, picks by UI language with fallback), "github" or
 	// "gitee" (domestic mirror). Pointer + omitempty so settings.json written
@@ -341,9 +388,8 @@ type AppSettings struct {
 	// MinimizeToTray sends the minimize button to the tray instead of the
 	// taskbar (issue #1556): tabs and sessions keep running, restore via the
 	// tray icon — which is forced on while this is enabled so the hidden
-	// window stays recoverable. Close paths are untouched and keep quitting.
-	// Pointer + omitempty so settings.json written by older builds still
-	// loads; nil means "off" (minimise as usual).
+	// window stays recoverable. Pointer + omitempty so settings.json written
+	// by older builds still loads; nil means "off" (minimise as usual).
 	MinimizeToTray *bool `json:"minimizeToTray,omitempty"`
 	// HostListMenuStyle selects how the host list opens the connection
 	// menu: "button" (hover buttons) or "rightclick". Empty means the
@@ -514,9 +560,26 @@ func (s *SettingsStore) Load() (AppSettings, error) {
 		settings.AI.ExecutionMode = strPtr(defaultExecutionMode)
 		needsSave = true
 	}
+	// Legacy 'deep-blue' app theme was removed: migrate it to the dark base
+	// with the blue color preset so existing users keep the navy look.
+	if settings.Theme == "deep-blue" {
+		settings.Theme = "dark"
+		if settings.ThemeColorPreset == "" || settings.ThemeColorPreset == "default" {
+			settings.ThemeColorPreset = "blue"
+		}
+		needsSave = true
+	}
 	if settings.UiFontSize == nil {
 		n := defaultUiFontSize()
 		settings.UiFontSize = &n
+		needsSave = true
+	}
+	if settings.UiControlRadius == nil || *settings.UiControlRadius < 0 || *settings.UiControlRadius > maxUiRadius {
+		settings.UiControlRadius = intPtr(defaultUiControlRadius)
+		needsSave = true
+	}
+	if settings.UiPanelRadius == nil || *settings.UiPanelRadius < 0 || *settings.UiPanelRadius > maxUiRadius {
+		settings.UiPanelRadius = intPtr(defaultUiPanelRadius)
 		needsSave = true
 	}
 	if settings.CloseTabPrompt == nil {
@@ -541,17 +604,22 @@ func (s *SettingsStore) Load() (AppSettings, error) {
 func defaultSettings() AppSettings {
 	n := defaultUiFontSize()
 	return AppSettings{
-		Theme:      "dark",
-		Language:   "system",
-		UiFontSize: &n,
+		Theme:            "dark",
+		ThemeColorPreset: "default",
+		Language:         "system",
+		UiFontSize:       &n,
+		UiControlRadius:  intPtr(defaultUiControlRadius),
+		UiPanelRadius:    intPtr(defaultUiPanelRadius),
 		Terminal: TerminalSettings{
-			Theme:            "uniterm-dark",
-			FontFamily:       "Consolas, \"Courier New\", monospace",
-			FontSize:         14,
-			SelectionAction:  "none",
-			RightClickAction: "menu",
-			Osc52Clipboard:   "ask",
-			MaxHistoryLines:  5000,
+			Theme:                "follow-app",
+			FontFamily:           "JetBrains Mono Variable",
+			FontSize:             14,
+			SelectionAction:      "none",
+			RightClickAction:     "menu",
+			Osc52Clipboard:       "ask",
+			MaxHistoryLines:      5000,
+			FollowTerminalPath:   boolPtr(false),
+			SessionLogTimestamps: boolPtr(false),
 		},
 		AI:              defaultAISettings(),
 		Keyboard:        defaultKeyboard(),
@@ -581,6 +649,9 @@ const (
 	defaultMaxTurns        = 20
 	defaultAIRetryCount    = 5
 	defaultAIRetryInterval = 2
+	defaultUiControlRadius = 6
+	defaultUiPanelRadius   = 8
+	maxUiRadius            = 12
 )
 
 func normalizeAIRetryValue(value *int, fallback, maximum int) *int {

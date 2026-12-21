@@ -52,12 +52,12 @@
 
     <!-- Context menu -->
     <Menu ref="ctxMenuRef" v-model:visible="ctxMenuVisible" v-slot="{ current: ctxEntryRaw }">
-      <MenuItem :class="{ disabled: selectedIds.size > 1 }" @click="selectedIds.size <= 1 && ctxEntryRaw && runCommand(ctxEntryRaw as HistoryEntry)">{{ t('quickCommands.run') }}</MenuItem>
-      <MenuItem :class="{ disabled: selectedIds.size > 1 }" @click="selectedIds.size <= 1 && ctxEntryRaw && pasteCommand(ctxEntryRaw as HistoryEntry)">{{ t('common.paste') }}</MenuItem>
-      <MenuItem :class="{ disabled: selectedIds.size > 1 }" @click="selectedIds.size <= 1 && ctxEntryRaw && copyCommand(ctxEntryRaw as HistoryEntry); ctxMenuVisible = false">{{ t('common.copy') }}</MenuItem>
-      <MenuItem :class="{ disabled: selectedIds.size > 1 }" @click="selectedIds.size <= 1 && ctxEntryRaw && saveAsQuickCommand(ctxEntryRaw as HistoryEntry)">{{ t('quickCommands.saveAs') }}</MenuItem>
+      <MenuItem iconic :icon="Play" :class="{ disabled: selectedIds.size > 1 }" @click="selectedIds.size <= 1 && ctxEntryRaw && runCommand(ctxEntryRaw as HistoryEntry)">{{ t('quickCommands.run') }}</MenuItem>
+      <MenuItem iconic :icon="Clipboard" :class="{ disabled: selectedIds.size > 1 }" @click="selectedIds.size <= 1 && ctxEntryRaw && pasteCommand(ctxEntryRaw as HistoryEntry)">{{ t('common.paste') }}</MenuItem>
+      <MenuItem iconic :icon="Copy" :class="{ disabled: selectedIds.size > 1 }" @click="selectedIds.size <= 1 && ctxEntryRaw && copyCommand(ctxEntryRaw as HistoryEntry); ctxMenuVisible = false">{{ t('common.copy') }}</MenuItem>
+      <MenuItem iconic :icon="BookmarkPlus" :class="{ disabled: selectedIds.size > 1 }" @click="selectedIds.size <= 1 && ctxEntryRaw && saveAsQuickCommand(ctxEntryRaw as HistoryEntry)">{{ t('quickCommands.saveAs') }}</MenuItem>
       <MenuDivider />
-      <MenuItem class="danger" @click="deleteSelected(); ctxMenuVisible = false">{{ t('common.delete') }}</MenuItem>
+      <MenuItem iconic :icon="Trash2" class="danger" @click="deleteSelected(); ctxMenuVisible = false">{{ t('common.delete') }}</MenuItem>
     </Menu>
 
     <!-- Custom tooltip -->
@@ -75,7 +75,7 @@
 import { lucideSize } from '../utils/lucideSize'
 import { ref, computed, onMounted, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
-import { Play, Clipboard, Copy, Trash2 } from '@lucide/vue'
+import { Play, Clipboard, Copy, Trash2, BookmarkPlus } from '@lucide/vue'
 import { useSuggestions, type HistoryEntry } from '../composables/useSuggestions'
 import { useTabStore } from '../stores/tabStore'
 import { usePanelStore } from '../stores/panelStore'

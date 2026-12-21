@@ -7,7 +7,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 vi.mock('../../bindings/github.com/ys-ll/uniterm/app', () => ({ LoadLocalState: vi.fn(), SaveLocalState: vi.fn() }))
 
-import { useLocalStateStore } from './localStateStore'
+import { useLocalStateStore, normalizeCommandSendDelayMs, DEFAULT_COMMAND_SEND_DELAY_MS, MAX_COMMAND_SEND_DELAY_MS } from './localStateStore'
 import { LoadLocalState, SaveLocalState } from '../../bindings/github.com/ys-ll/uniterm/app'
 
 const saveMock = vi.mocked(SaveLocalState)
@@ -133,14 +133,12 @@ describe('local AI preferences', () => {
     expect(store.state.ai?.activeModelId).toBe('b')
   })
 
-  it('remembers independent model choices after restart', async () => {
+  it('keeps the reasoning effort when switching models and persists it across restart', async () => {
     const store = useLocalStateStore()
     await store.ensureAISelection(['a', 'b'])
-    await Promise.all([
-      store.setAIReasoning('a', { reasoningEffort: 'high' }),
-      store.setAIReasoning('b', { reasoningEffort: 'default' }),
-    ])
+    await store.setAIReasoning('a', { reasoningEffort: 'high' })
     await store.setActiveAIModel('b')
+    expect(store.state.ai?.modelPreferences.b).toEqual({ reasoningEffort: 'high' })
     const saved = vi.mocked(SaveLocalState).mock.calls.at(-1)![0]
     vi.mocked(LoadLocalState).mockResolvedValue(saved)
     setActivePinia(createPinia())
@@ -148,7 +146,7 @@ describe('local AI preferences', () => {
     await restarted.init()
     expect(restarted.state.ai).toEqual({ activeModelId: 'b', modelPreferences: {
       a: { reasoningEffort: 'high' },
-      b: { reasoningEffort: 'default' },
+      b: { reasoningEffort: 'high' },
     } })
   })
 
@@ -195,5 +193,19 @@ describe('local AI preferences', () => {
     expect(vi.mocked(SaveLocalState).mock.calls.at(-1)![0].ai).toEqual(store.state.ai)
     await store.setAIReasoning('a', { thinkingMode: 'disabled', reasoningEffort: 'low' } as any)
     expect(vi.mocked(SaveLocalState).mock.calls.at(-1)![0].ai.modelPreferences.a).toEqual({ reasoningEffort: 'low' })
+  })
+})
+
+describe('command send delay', () => {
+  it('clamps out-of-range values to the nearest bound', () => {
+    expect(normalizeCommandSendDelayMs(20000)).toBe(MAX_COMMAND_SEND_DELAY_MS)
+    expect(normalizeCommandSendDelayMs(-5)).toBe(0)
+    expect(normalizeCommandSendDelayMs(1500)).toBe(1500)
+  })
+
+  it('falls back to the default for missing or invalid values', () => {
+    expect(normalizeCommandSendDelayMs(undefined)).toBe(DEFAULT_COMMAND_SEND_DELAY_MS)
+    expect(normalizeCommandSendDelayMs(null)).toBe(DEFAULT_COMMAND_SEND_DELAY_MS)
+    expect(normalizeCommandSendDelayMs(Number.NaN)).toBe(DEFAULT_COMMAND_SEND_DELAY_MS)
   })
 })

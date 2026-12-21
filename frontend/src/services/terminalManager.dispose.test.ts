@@ -31,6 +31,9 @@ vi.mock('@xterm/xterm', () => ({
     onData() {
       return { dispose() {} }
     }
+    onTitleChange() {
+      return { dispose() {} }
+    }
     write() {}
     resize(_cols: number, _rows: number) {}
     dispose() {}

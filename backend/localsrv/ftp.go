@@ -47,7 +47,7 @@ func (m *Manager) StartFTPServer(cfg FTPConfig) (string, error) {
 	id, ctx := m.newServer()
 	m.log(ServiceFTP, id, fmt.Sprintf("Starting FTP server on port %d ...", cfg.Port))
 
-	ln, err := listen(ctx, "tcp", listenAddr(cfg.Port))
+	ln, err := listen(ctx, listenAddr(cfg.Port))
 	if err != nil {
 		m.finish(id)
 		return "", fmt.Errorf("failed to listen on port %d: %w", cfg.Port, err)
@@ -299,7 +299,7 @@ func (m *Manager) handleFTPConn(ctx context.Context, id string, conn net.Conn, r
 			m.ftpMdtm(sess, arg, writeFTP)
 
 		case "PASV":
-			m.ftpPasv(sess, conn.LocalAddr(), writeFTP)
+			m.ftpPasv(ctx, sess, conn.LocalAddr(), writeFTP)
 
 		case "EPSV":
 			m.ftpEpsv(ctx, sess, writeFTP)
@@ -470,7 +470,7 @@ func (m *Manager) ftpMdtm(sess *ftpSession, arg string, writeFTP func(string, ..
 }
 
 // ftpPasv opens a passive-mode listener and reports its address.
-func (m *Manager) ftpPasv(sess *ftpSession, controlAddr net.Addr, writeFTP func(string, ...any)) {
+func (m *Manager) ftpPasv(ctx context.Context, sess *ftpSession, controlAddr net.Addr, writeFTP func(string, ...any)) {
 	sess.closeData()
 	controlTCPAddr := controlAddr.(*net.TCPAddr)
 	ip := controlTCPAddr.IP.To4()
@@ -478,7 +478,7 @@ func (m *Manager) ftpPasv(sess *ftpSession, controlAddr net.Addr, writeFTP func(
 		writeFTP("502 PASV requires IPv4. Use EPSV.")
 		return
 	}
-	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: ip})
+	ln, err := listenTCP(ctx, "tcp4", net.JoinHostPort(ip.String(), "0"))
 	if err != nil {
 		writeFTP("425 Can't open data connection")
 		return
@@ -493,7 +493,7 @@ func (m *Manager) ftpPasv(sess *ftpSession, controlAddr net.Addr, writeFTP func(
 // ftpEpsv opens an extended passive-mode listener.
 func (m *Manager) ftpEpsv(ctx context.Context, sess *ftpSession, writeFTP func(string, ...any)) {
 	sess.closeData()
-	ln, err := net.Listen("tcp", listenAddr(0))
+	ln, err := listenTCP(ctx, "tcp", listenAddr(0))
 	if err != nil {
 		writeFTP("425 Can't open data connection")
 		return

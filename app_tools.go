@@ -554,3 +554,18 @@ func (a *App) requireLocalServiceRoot(rootDir string) error {
 	_, err := a.confineLocalPath(rootDir)
 	return err
 }
+
+// StartWebDAVServer starts a WebDAV server serving rootDir on port, secured by
+// HTTP Basic authentication (username/password). Returns the server id.
+func (a *App) StartWebDAVServer(rootDir string, port int, username, password string, timeoutSeconds int) (string, error) {
+	if err := a.requireLocalServiceRoot(rootDir); err != nil {
+		return "", err
+	}
+	return a.localsrvManager.StartWebDAVServer(localsrv.WebDAVConfig{
+		RootDir:        rootDir,
+		Port:           port,
+		Username:       username,
+		Password:       password,
+		TimeoutSeconds: timeoutSeconds,
+	})
+}

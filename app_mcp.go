@@ -32,6 +32,12 @@ type MCPTokenRecord struct {
 	Scope string `json:"scope,omitempty"`
 }
 
+// MCPTokenView is the safe token listing returned to the settings UI.
+type MCPTokenView struct {
+	Name  string `json:"name"`
+	Scope string `json:"scope,omitempty"`
+}
+
 // MCPTokensFile is the on-disk shape of mcp.json.
 type MCPTokensFile struct {
 	Tokens []MCPTokenRecord `json:"tokens"`
@@ -39,8 +45,11 @@ type MCPTokensFile struct {
 
 // MCPStatus reports runtime state to the frontend.
 type MCPStatus struct {
-	Running bool `json:"running"`
-	Port    int  `json:"port"`
+	Running     bool   `json:"running"`
+	Port        int    `json:"port"`
+	BindHost    string `json:"bindHost,omitempty"`
+	AllowRemote bool   `json:"allowRemote"`
+	LastError   string `json:"lastError,omitempty"`
 }
 
 const mcpTokensFileName = "mcp.json"
@@ -54,23 +63,26 @@ func (a *App) mcpTokensPath() string {
 func (a *App) ensureMCPServer() *mcp.Server {
 	a.mcpOnce.Do(func() {
 		env := mcp.Env{
-			Sessions:        a.mcpSessionExec,
-			Commands:        a.mcpCommandOwner,
-			ListSessions:    a.mcpListSessions,
-			ListConnections: a.mcpListConnections,
-			Connect:         a.mcpConnect,
-			OpenTerminal:    a.mcpOpenTerminal,
-			Approve:         a.mcpApprove,
-			ApprovalScope:   a.mcpApprovalScope,
-			Audit:           a.mcpAudit,
-			Policy:          a.mcpPolicy,
-			ResolveToken:    a.mcpResolveToken,
-			FileSession:     a.mcpFileSession,
-			Foreground:      a,
-			ExecMode:        a.mcpExecMode,
-			Capture:         a.CaptureScreen,
-			SendKey:         a.SendKey,
-			Collect:         a.StartForegroundCapture,
+			Sessions:         a.mcpSessionExec,
+			Commands:         a.mcpCommandOwner,
+			ListSessions:     a.mcpListSessions,
+			ListConnections:  a.mcpListConnections,
+			Connect:          a.mcpConnect,
+			OpenTerminal:     a.mcpOpenTerminal,
+			Approve:          a.mcpApprove,
+			ApprovalScope:    a.mcpApprovalScope,
+			Audit:            a.mcpAudit,
+			Policy:           a.mcpPolicy,
+			ResolveToken:     a.mcpResolveToken,
+			ResolveTokenInfo: a.mcpResolveTokenInfo,
+			AllowedHosts:     a.mcpAllowedHosts,
+			AllowedOrigins:   a.mcpAllowedOrigins,
+			FileSession:      a.mcpFileSession,
+			Foreground:       a,
+			ExecMode:         a.mcpExecMode,
+			Capture:          a.CaptureScreen,
+			SendKey:          a.SendKey,
+			Collect:          a.StartForegroundCapture,
 		}
 		a.mcpServer = mcp.NewServer(env)
 	})
@@ -186,19 +198,41 @@ func (a *App) GetMCPStatus() MCPStatus {
 	if a.mcpServer == nil {
 		return MCPStatus{}
 	}
-	return MCPStatus{Running: a.mcpServer.Running(), Port: a.mcpServer.Port()}
+	return MCPStatus{
+		Running:     a.mcpServer.Running(),
+		Port:        a.mcpServer.Port(),
+		BindHost:    a.mcpServer.BindHost(),
+		AllowRemote: a.mcpServer.AllowRemote(),
+		LastError:   a.mcpServer.LastError(),
+	}
 }
 
-// GenerateMCPToken creates a new named token, persists its hash, and returns
-// the plaintext exactly once.
+// GenerateMCPToken creates a new named full-access token, persists its hash,
+// and returns the plaintext exactly once. New tokens minted by the UI go
+// through GenerateMCPTokenWithScope so they carry an explicit capability scope
+// instead of the legacy empty (= full) form (X-19adcb8c7d).
+func (a *App) GenerateMCPToken(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", fmt.Errorf("token name is required")
+	}
+	token, hash := mcp.GenerateToken()
+	if err := a.mcpSaveToken(MCPTokenRecord{Name: name, Hash: hash}); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// GenerateMCPTokenWithScope creates a new named token restricted to scope,
+// persists its hash, and returns the plaintext exactly once.
 //
 // scope restricts which capability classes the token may use (see
-// backend/ai/mcp requireScope): "readonly", "exec", "files", "full", or a
-// combination like "readonly,files" / "exec,files". An empty scope means
+// backend/ai/mcp requireScope): "read"/"readonly", "exec", "files", "full",
+// or a combination like "readonly,files" / "exec,files". An empty scope means
 // "readonly" for a NEW token — the server treats an empty stored scope as full
 // access for backward compatibility, so the app must never create one by
 // accident (X-19adcb8c7d).
-func (a *App) GenerateMCPToken(name, scope string) (string, error) {
+func (a *App) GenerateMCPTokenWithScope(name, scope string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", fmt.Errorf("token name is required")
@@ -227,9 +261,9 @@ func normalizeMCPScope(scope string) (string, error) {
 	out := make([]string, 0, len(raw))
 	for _, word := range raw {
 		switch mcp.Scope(word) {
-		case mcpScopeReadonly, mcp.ScopeExec, mcp.ScopeFiles, "full":
+		case mcp.TokenScopeRead, mcpScopeReadonly, mcp.ScopeExec, mcp.ScopeFiles, "full":
 		default:
-			return "", fmt.Errorf("unknown token scope %q: use readonly, exec, files or full", word)
+			return "", fmt.Errorf("unknown token scope %q: use readonly, read, exec, files or full", word)
 		}
 		if word == "full" {
 			if len(raw) > 1 {
@@ -265,24 +299,17 @@ func (a *App) RevokeMCPToken(name string) error {
 	return a.mcpWriteTokens(data)
 }
 
-// MCPTokenInfo is one listed token: its name and the capability classes it
-// carries (empty means full access, the legacy on-disk form).
-type MCPTokenInfo struct {
-	Name  string `json:"name"`
-	Scope string `json:"scope"`
-}
-
 // ListMCPTokens returns token names and scopes (no hashes).
-func (a *App) ListMCPTokens() ([]MCPTokenInfo, error) {
+func (a *App) ListMCPTokens() ([]MCPTokenView, error) {
 	data, err := a.mcpReadTokens()
 	if err != nil {
 		return nil, err
 	}
-	out := make([]MCPTokenInfo, 0, len(data.Tokens))
+	views := make([]MCPTokenView, 0, len(data.Tokens))
 	for _, t := range data.Tokens {
-		out = append(out, MCPTokenInfo{Name: t.Name, Scope: t.Scope})
+		views = append(views, MCPTokenView{Name: t.Name, Scope: t.Scope})
 	}
-	return out, nil
+	return views, nil
 }
 
 func (a *App) mcpSaveToken(rec MCPTokenRecord) error {
@@ -293,9 +320,8 @@ func (a *App) mcpSaveToken(rec MCPTokenRecord) error {
 	// Replace a token with the same name (regenerate = rotate).
 	for i, t := range data.Tokens {
 		if t.Name == rec.Name {
-			// F-06: rotating the secret must not silently widen a restricted
-			// token — carry its scope over to the new record.
-			rec.Scope = t.Scope
+			// Regenerating the same name replaces the record including its
+			// scope: the caller (UI selector / GenerateMCPToken) chose it.
 			data.Tokens[i] = rec
 			return a.mcpWriteTokens(data)
 		}
@@ -368,34 +394,65 @@ func (a *App) mcpLoadTokens() map[string]mcp.TokenInfo {
 	return out
 }
 
-// mcpResolveToken backs Env.ResolveToken: resolves a token hash to its name
-// and scope, re-reading mcp.json when its mtime OR size changed (tokens
-// generated/revoked from the UI also reset the cache directly in
-// mcpWriteTokens, so a revoke takes effect on the very next request; the
-// stat check only covers external writers).
-func (a *App) mcpResolveToken(hash string) (string, string) {
+// mcpResolveTokenInfo resolves a token hash to its name and scope, re-reading
+// mcp.json when its mtime OR size changed (tokens generated/revoked from the
+// UI also reset the cache directly in mcpWriteTokens, so a revoke takes effect
+// on the very next request; the stat check only covers external writers, where
+// the size participates so an external write that keeps the same-second mtime
+// still invalidates the cache).
+// The stat and the common-case lookup happen under a shared read lock; only a
+// changed file or a missing file needs the write lock. A missing file clears
+// the cache instead of dereferencing a nil FileInfo.
+func (a *App) mcpResolveTokenInfo(hash string) mcp.TokenInfo {
+	fi, statErr := os.Stat(a.mcpTokensPath())
+	if statErr == nil {
+		a.mcpTokenCacheMu.RLock()
+		if fi.ModTime().Equal(a.mcpTokenCacheMtime) && fi.Size() == a.mcpTokenCacheSize {
+			info, ok := a.mcpTokenCache[hash]
+			a.mcpTokenCacheMu.RUnlock()
+			if ok {
+				return info
+			}
+			return mcp.TokenInfo{}
+		}
+		a.mcpTokenCacheMu.RUnlock()
+	}
 	a.mcpTokenCacheMu.Lock()
 	defer a.mcpTokenCacheMu.Unlock()
-	// Stat may fail (mcp.json not created yet): use the zero time / -1 size so
-	// a missing file never dereferences a nil FileInfo, and the cache is only
-	// re-read when the file actually changed (including appearing).
-	var mod time.Time
-	var size int64 = -1
-	if fi, err := os.Stat(a.mcpTokensPath()); err == nil {
-		mod = fi.ModTime()
-		size = fi.Size()
+	if statErr != nil {
+		a.mcpTokenCache = map[string]mcp.TokenInfo{}
+		a.mcpTokenCacheMtime = time.Time{}
+		a.mcpTokenCacheSize = -1
+		return mcp.TokenInfo{}
 	}
-	if mod != a.mcpTokenCacheMtime || size != a.mcpTokenCacheSize {
-		// Reload (also resets the stamp on failure so we don't hammer the
-		// disk on every request when the file is unreadable).
+	// Re-check under the write lock: another goroutine may have reloaded the
+	// file while we waited for the lock.
+	if !fi.ModTime().Equal(a.mcpTokenCacheMtime) || fi.Size() != a.mcpTokenCacheSize {
 		a.mcpTokenCache = a.mcpLoadTokens()
-		a.mcpTokenCacheMtime = mod
-		a.mcpTokenCacheSize = size
+		a.mcpTokenCacheMtime = fi.ModTime()
+		a.mcpTokenCacheSize = fi.Size()
 	}
 	if info, ok := a.mcpTokenCache[hash]; ok {
-		return info.Name, info.Scope
+		return info
 	}
-	return "", ""
+	return mcp.TokenInfo{}
+}
+
+// mcpResolveToken backs Env.ResolveToken (name-only legacy hook).
+func (a *App) mcpResolveToken(hash string) string {
+	return a.mcpResolveTokenInfo(hash).Name
+}
+
+// mcpAllowedHosts backs Env.AllowedHosts: inbound Host header allowlist for
+// remote mode (read per request so settings save takes effect immediately).
+func (a *App) mcpAllowedHosts() []string {
+	return a.mcpSettings().AllowedHosts
+}
+
+// mcpAllowedOrigins backs Env.AllowedOrigins: extra browser origins accepted
+// besides same-origin requests (read per request so settings apply at once).
+func (a *App) mcpAllowedOrigins() []string {
+	return a.mcpSettings().AllowedOrigins
 }
 
 // ── Env glue ─────────────────────────────────────────────────────
@@ -1032,6 +1089,31 @@ var mcpAuditMu sync.Mutex
 // to mcp-audit.log.1 (one previous generation kept). var for tests.
 var maxAuditBytes int64 = 8 << 20
 
+// mcpAuditMaxBytes caps one audit log file before it is rotated to a single
+// ".1" backup, so long-lived installations do not grow the file unbounded.
+const mcpAuditMaxBytes = 5 << 20
+
+// auditLogLimit is the effective rotation threshold: the smaller of the
+// test-overridable cap and the hard production cap.
+func auditLogLimit() int64 {
+	if maxAuditBytes < mcpAuditMaxBytes {
+		return maxAuditBytes
+	}
+	return mcpAuditMaxBytes
+}
+
+// rotateMCPAuditLog moves an oversized log to path+".1", replacing any older
+// backup. Callers hold mcpAuditMu.
+func rotateMCPAuditLog(path string) {
+	fi, err := os.Stat(path)
+	if err != nil || fi.Size() < auditLogLimit() {
+		return
+	}
+	backup := path + ".1"
+	_ = os.Remove(backup)
+	_ = os.Rename(path, backup)
+}
+
 func (a *App) mcpAudit(entry mcp.AuditEntry) {
 	if a.dataDir == "" {
 		return
@@ -1039,10 +1121,7 @@ func (a *App) mcpAudit(entry mcp.AuditEntry) {
 	mcpAuditMu.Lock()
 	defer mcpAuditMu.Unlock()
 	path := filepath.Join(a.dataDir, mcpAuditFileName)
-	if fi, err := os.Stat(path); err == nil && fi.Size() >= maxAuditBytes {
-		_ = os.Remove(path + ".1")
-		_ = os.Rename(path, path+".1")
-	}
+	rotateMCPAuditLog(path)
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
 		return
@@ -1124,6 +1203,7 @@ var mcpNotifyLabels = map[string]mcpNotifyStrings{
 	"ru":    {"uniTerm · запрос на одобрение MCP", "%s запрашивает выполнение команды — подтвердите в uniTerm", "%s запрашивает новое подключение — подтвердите в uniTerm"},
 	"pt":    {"uniTerm · Solicitação de aprovação MCP", "%s solicita executar um comando — confirme no uniTerm", "%s solicita uma nova conexão — confirme no uniTerm"},
 	"vi":    {"uniTerm · Yêu cầu phê duyệt MCP", "%s yêu cầu chạy lệnh — xác nhận trong uniTerm", "%s yêu cầu kết nối mới — xác nhận trong uniTerm"},
+	"tr":    {"uniTerm · MCP onay isteği", "%s bir komut çalıştırmak istiyor — uniTerm'de onaylayın", "%s yeni bir bağlantı açmak istiyor — uniTerm'de onaylayın"},
 }
 
 // mcpNotifyStringsFor returns the string set for lang, English fallback.

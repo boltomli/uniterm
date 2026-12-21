@@ -64,7 +64,7 @@ func (m *Manager) StartTFTPServer(cfg TFTPConfig) (string, error) {
 	id, ctx := m.newServer()
 	m.log(ServiceTFTP, id, fmt.Sprintf("Starting TFTP server on port %d (block size %d) ...", cfg.Port, blockSize))
 
-	conn, err := net.ListenPacket("udp", listenAddr(cfg.Port))
+	conn, err := listenUDP(listenAddr(cfg.Port))
 	if err != nil {
 		m.finish(id)
 		return "", fmt.Errorf("failed to listen on UDP port %d: %w", cfg.Port, err)
@@ -183,7 +183,7 @@ func (m *Manager) handleTFTPRequest(ctx context.Context, id string, clientAddr n
 	// The transfer socket lives on the same host as the listener: a client that
 	// reached us on a specific address must be able to reach the TID we answer
 	// from, and a test-time loopback bind must not widen to all interfaces.
-	conn, err := net.ListenPacket("udp", listenAddr(0))
+	conn, err := listenUDP(listenAddr(0))
 	if err != nil {
 		m.sendTFTPError(clientAddr, tftpErrNotDefined, "no resources")
 		return

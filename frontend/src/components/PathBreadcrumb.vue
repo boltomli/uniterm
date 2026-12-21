@@ -30,7 +30,7 @@
           @click.stop="toggleMenu(driveMenuRef, $event)"
         >
           {{ item }}
-          <span class="drive-arrow"><ChevronDown :size="'0.75rem'" /></span>
+          <span class="drive-arrow"><ChevronDown :size="lucideSize('0.75rem')" /></span>
         </span>
         <span
           v-else
@@ -39,7 +39,7 @@
         >
           {{ item }}
         </span>
-        <span v-if="idx < visibleParts.length - 1" class="separator" @click="startEdit"><ChevronRight :size="'0.75rem'" /></span>
+        <span v-if="idx < visibleParts.length - 1" class="separator" @click="startEdit"><ChevronRight :size="lucideSize('0.75rem')" /></span>
       </template>
       <button
         v-if="bookmarkMode"
@@ -67,6 +67,8 @@
       <MenuItem
         v-for="drive in drives"
         :key="drive"
+        iconic
+        :icon="HardDrive"
         :class="{ active: drive === currentDrive }"
         @click="onDriveSelect(drive)"
       >
@@ -98,6 +100,7 @@
         v-for="savedPath in savedPaths"
         :key="savedPath"
         iconic
+        :icon="Bookmark"
         class="bookmark-path-item"
         :class="{ active: savedPath === currentPath }"
         @click="onBookmarkClick(savedPath)"
@@ -115,6 +118,8 @@
       </MenuItem>
       <MenuItem
         v-if="!savedPaths?.length"
+        iconic
+        :icon="Bookmark"
         class="bookmark-empty"
       >
         {{ t('sftp.bookmark.empty') }}
@@ -126,7 +131,7 @@
 <script setup lang="ts">
 import { lucideSize } from '../utils/lucideSize'
 import { computed, ref, nextTick, watch, onMounted, onUnmounted } from 'vue'
-import { Bookmark, BookmarkPlus, BookmarkCheck, Trash2, MoreHorizontal, FolderOpen } from '@lucide/vue'
+import { Bookmark, BookmarkPlus, BookmarkCheck, Trash2, MoreHorizontal, FolderOpen, ChevronRight, ChevronDown, HardDrive } from '@lucide/vue'
 import { useI18n } from '../i18n'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'

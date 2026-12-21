@@ -955,6 +955,8 @@ func langIDToLocale(langid uint16) string {
 		return "pt"
 	case 0x002A:
 		return "vi"
+	case 0x001F:
+		return "tr"
 	}
 	return ""
 }

@@ -288,6 +288,10 @@ func (c *fakeWebdavClient) WriteStream(string, io.Reader, os.FileMode) error {
 	return errors.New("fake webdav client: writeStream not supported")
 }
 
+func (c *fakeWebdavClient) WriteStreamWithLength(string, io.Reader, int64, os.FileMode) error {
+	return errors.New("fake webdav client: writeStreamWithLength not supported")
+}
+
 // errAfterReader serves data once, then fails with err — a mid-body stream
 // failure like a dropped link.
 type errAfterReader struct {

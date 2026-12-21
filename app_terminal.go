@@ -1550,6 +1550,7 @@ func (a *App) EnableSessionOutputLog(panelID, dir string) (string, error) {
 	name, host, protocol := a.panelLogTitle(panelID)
 	a.sessionLogSettingsMu.RLock()
 	filenameTemplate := a.sessionLogFilename
+	timestamps := a.sessionLogTimestamps
 	a.sessionLogSettingsMu.RUnlock()
 
 	a.panelLogMu.Lock()
@@ -1570,6 +1571,7 @@ func (a *App) EnableSessionOutputLog(panelID, dir string) (string, error) {
 	}
 	a.panelLogMu.Unlock()
 
+	logger.SetTimestamps(timestamps)
 	path, err := logger.Enable(dir, filenameTemplate, name, host, protocol)
 	if err != nil {
 		return "", err
@@ -1697,6 +1699,25 @@ func (a *App) setSessionLogAutoStart(v bool) {
 	a.sessionLogSettingsMu.Lock()
 	a.sessionLogAutoStart = v
 	a.sessionLogSettingsMu.Unlock()
+}
+
+// setSessionLogTimestamps installs the per-line timestamp preference and
+// applies it to any logs that are already open.
+func (a *App) setSessionLogTimestamps(v bool) {
+	a.sessionLogSettingsMu.Lock()
+	a.sessionLogTimestamps = v
+	a.sessionLogSettingsMu.Unlock()
+	a.panelLogMu.Lock()
+	loggers := make([]*session.OutputLogger, 0, len(a.panelLogs))
+	for _, l := range a.panelLogs {
+		if l != nil {
+			loggers = append(loggers, l)
+		}
+	}
+	a.panelLogMu.Unlock()
+	for _, l := range loggers {
+		l.SetTimestamps(v)
+	}
 }
 
 // autoLogRequested reports whether a freshly created session should have

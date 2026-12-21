@@ -319,6 +319,7 @@ func main() {
 	winW, winH := 1200, 800 // fallback before any saved geometry is applied
 	savedX, savedY := 0, 0
 	savedMaxed := false
+	savedCloseToTray := false
 	savedTheme := ""
 	var savedSettings store.AppSettings
 
@@ -358,6 +359,7 @@ func main() {
 			}
 			savedX, savedY = state.WindowX, state.WindowY
 			savedMaxed = state.WindowMaximised
+			savedCloseToTray = state.CloseToTray
 		case <-deadline:
 			// Slow disk — paint the defaults. The goroutine continues to load
 			// in the background; its result is discarded because the window
@@ -371,6 +373,7 @@ func main() {
 	case <-deadline:
 		// Too slow — windowBackgroundColour falls back to the dark default.
 	}
+	app.closeToTray.Store(savedCloseToTray)
 
 	// Theme for the injected <meta name="uniterm-theme">: same resolution as
 	// windowBackgroundColour ('' / system → OS preference). Empty only on a
@@ -581,7 +584,7 @@ func main() {
 	// WebView2 controller still alive — the DLL-detach teardown inside
 	// ExitProcess blocks on the browser subprocess, leaving a frozen residual
 	// process that still holds the single-instance lock, so relaunching fails.
-	// Cancel the native close and reroute it through the same
+	// Cancel the native close and either hide the window or run the same
 	// full quit path as the in-app close button. The hook must run on Windows
 	// only: on macOS Cmd+Q terminates via AppKit's terminate (cleanup runs),
 	// and on Linux the GTK delete-event handler calls cleanup directly.
@@ -596,6 +599,10 @@ func main() {
 			event.Cancel()
 			go func() {
 				app.saveWindowStateFromRuntime()
+				if app.closeToTray.Load() && !serverMode {
+					window.Hide()
+					return
+				}
 				app.app.Quit()
 			}()
 		})
@@ -674,7 +681,7 @@ func main() {
 	// exists so the click handlers can drive it. Skipped entirely when the
 	// user turned the icon off; created lazily if re-enabled at runtime
 	// (see applyTrayVisibility).
-	if trayIconEnabled(&savedSettings) || minimizeToTrayEnabled(&savedSettings) || app.startHidden {
+	if trayRequired(&savedSettings, savedCloseToTray) || app.startHidden {
 		setupTray(w3app, app, window, savedSettings.Language)
 	}
 
@@ -804,8 +811,6 @@ func windowBackgroundColour(theme string) application.RGBA {
 		}
 	}
 	switch resolved {
-	case "deep-blue":
-		return application.RGBA{Red: 11, Green: 19, Blue: 34, Alpha: 255} // #0b1322
 	case "light":
 		return application.RGBA{Red: 255, Green: 255, Blue: 255, Alpha: 255} // #ffffff
 	default:
@@ -835,6 +840,7 @@ var trayLabels = map[string][6]string{
 	"ru":    {"Показать главное окно", "Свернуть в трей", "Сбросить положение окна", "Настройки", "О программе", "Выход"},
 	"pt":    {"Mostrar janela principal", "Ocultar na bandeja", "Redefinir posição da janela", "Configurações", "Sobre", "Sair"},
 	"vi":    {"Hiện cửa sổ chính", "Ẩn vào khay hệ thống", "Đặt lại vị trí cửa sổ", "Cài đặt", "Giới thiệu", "Thoát"},
+	"tr":    {"Ana Pencereyi Göster", "Tepsiye Gizle", "Pencere Konumunu Sıfırla", "Ayarlar", "Hakkında", "Çıkış"},
 }
 
 func trayLabel(lang string, idx int) string {
@@ -965,6 +971,22 @@ func trayIconEnabled(s *store.AppSettings) bool {
 // settings.json without the field) means off — minimise as usual.
 func minimizeToTrayEnabled(s *store.AppSettings) bool {
 	return s.MinimizeToTray != nil && *s.MinimizeToTray
+}
+
+func trayRequired(s *store.AppSettings, closeToTray bool) bool {
+	return trayIconEnabled(s) || minimizeToTrayEnabled(s) ||
+		(runtime.GOOS == "windows" && !serverMode && closeToTray)
+}
+
+func (a *App) applyTraySettings(s *store.AppSettings) {
+	closeToTray := a.closeToTray.Load()
+	if a.localStateStore != nil {
+		if state, err := a.localStateStore.Load(); err == nil {
+			closeToTray = state.CloseToTray
+		}
+	}
+	a.closeToTray.Store(closeToTray)
+	a.applyTrayVisibility(trayRequired(s, closeToTray) || a.startHidden, s.Language)
 }
 
 // applyTrayVisibility shows or hides the tray icon when the setting changes

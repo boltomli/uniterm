@@ -67,13 +67,21 @@ type App struct {
 	// quitting marks that the full shutdown sequence (App.shutdown) has begun.
 	// Set by shutdown(); the native-close hook (main.go) reads it to let
 	// already-quitting closes pass through to the default close handler.
-	quitting atomic.Bool
+	quitting    atomic.Bool
+	closeToTray atomic.Bool
 	// Launch / deep-link state (issue #1571).
-	startHidden          bool
-	forceStartMCP        bool
-	deepLinkMu           stdsync.Mutex
-	deepLinkReady        bool
-	pendingDeepLink      *DeepLinkAction
+	startHidden      bool
+	forceStartMCP    bool
+	deepLinkMu       stdsync.Mutex
+	deepLinkReady    bool
+	pendingDeepLinks []DeepLinkAction
+	// launchEcho holds the launch URLs parsed from argv during cold start.
+	// Windows/Linux deliver a single URL argument both in os.Args and (via
+	// Wails) as an ApplicationLaunchedWithUrl event, so the event is matched
+	// against this set and dropped instead of opening the link twice. Cleared
+	// once the frontend is ready.
+	launchEchoMu         stdsync.Mutex
+	launchEcho           map[string]struct{}
 	connectionStore      *store.ConnectionStore
 	jdbcPluginStore      *store.JDBCPluginStore
 	aiSessionStore       *store.AISessionStore
@@ -213,7 +221,7 @@ type App struct {
 	// Token hot-reload cache: mcp.json (mtime,size) → parsed token map. The
 	// size participates so an external write that keeps mtime (same second)
 	// still invalidates; UI-driven writes reset the cache directly.
-	mcpTokenCacheMu    stdsync.Mutex
+	mcpTokenCacheMu stdsync.RWMutex
 	mcpTokenCache      map[string]mcp.TokenInfo
 	mcpTokenCacheMtime time.Time
 	mcpTokenCacheSize  int64
@@ -262,6 +270,7 @@ type App struct {
 	customLogDir         string
 	sessionLogFilename   string
 	sessionLogAutoStart  bool
+	sessionLogTimestamps bool
 	sessionLogSettingsMu stdsync.RWMutex
 
 	// errCh accumulates non-fatal init failures during startup() so the
@@ -639,6 +648,8 @@ func (a *App) bootstrapStores(dataDir string, upgrade bool) {
 		a.aiSessionStore = ass
 	}
 
+	a.localStateStore = store.NewLocalStateStore(dataDir)
+
 	ss, err := store.NewSettingsStore(dataDir)
 	if err != nil {
 		log.Writef("Failed to init settings store: %v", err)
@@ -651,10 +662,12 @@ func (a *App) bootstrapStores(dataDir string, upgrade bool) {
 		// trusted path source (mirrors the zmodem dir grant in LoadSettings),
 		// so grant it before the binding-level check applies.
 		if settings, err := ss.Load(); err == nil {
+			a.applyTraySettings(&settings)
 			fileGrants.addDir(settings.Terminal.SessionLogDir)
 			_ = a.SetDefaultSessionLogDir(settings.Terminal.SessionLogDir)
 			a.setSessionLogFilename(settings.Terminal.SessionLogFilename)
 			a.setSessionLogAutoStart(settings.Terminal.SessionLogAutoStart != nil && *settings.Terminal.SessionLogAutoStart)
+			a.setSessionLogTimestamps(settings.Terminal.SessionLogTimestamps != nil && *settings.Terminal.SessionLogTimestamps)
 		}
 	}
 
@@ -690,7 +703,6 @@ func (a *App) bootstrapStores(dataDir string, upgrade bool) {
 	a.skillsStore = store.NewSkillsStore(dataDir)
 	a.commandsStore = store.NewCommandsStore(dataDir)
 	a.tunnelStore = store.NewTunnelStore(dataDir)
-	a.localStateStore = store.NewLocalStateStore(dataDir)
 	a.recentStore = store.NewRecentStore(dataDir)
 	if _, err := a.recentStore.Load(); err != nil {
 		log.Writef("recentStore.Load: %v", err)
@@ -2485,6 +2497,11 @@ func (a *App) SaveLocalState(state store.LocalState) error {
 	oldPolicy := a.mcpPolicy()
 	err := a.localStateStore.Save(state)
 	if err == nil {
+		if a.closeToTray.Swap(state.CloseToTray) != state.CloseToTray && a.settingsStore != nil {
+			if settings, err := a.settingsStore.Load(); err == nil {
+				a.applyTraySettings(&settings)
+			}
+		}
 		if a.mcpPolicy() != oldPolicy && a.mcpServer != nil {
 			a.mcpServer.ClearApprovalCache()
 		}
@@ -2678,6 +2695,7 @@ func (a *App) reloadStoresAfterSync() {
 			// model list carries plaintext API keys. Broadcast the masked view
 			// only — same shape LoadSettings returns.
 			settings.AI.Models = maskAIModelKeys(settings.AI.Models)
+			a.applyTraySettings(&settings)
 			a.emit("store:settings:changed", settings)
 		}
 	}
@@ -3030,9 +3048,11 @@ func (a *App) SaveSettings(settings store.AppSettings) error {
 		// The binding only applies a log-dir override the user picked through
 		// the directory dialog (which grants it); the persisted value is
 		// granted on the next startup / LoadSettings, mirroring the zmodem dir.
+		a.applyTraySettings(&settings)
 		_ = a.SetDefaultSessionLogDir(settings.Terminal.SessionLogDir)
 		a.setSessionLogFilename(settings.Terminal.SessionLogFilename)
 		a.setSessionLogAutoStart(settings.Terminal.SessionLogAutoStart != nil && *settings.Terminal.SessionLogAutoStart)
+		a.setSessionLogTimestamps(settings.Terminal.SessionLogTimestamps != nil && *settings.Terminal.SessionLogTimestamps)
 		a.triggerAutoSync()
 		// Re-apply the global show/hide hotkey so binding changes (and the
 		// enable switch) take effect immediately. No-op when unchanged.
@@ -3040,11 +3060,6 @@ func (a *App) SaveSettings(settings store.AppSettings) error {
 		// Rebuild the tray menu when the UI language changed (issue #1215).
 		// No-op when the resolved language is unchanged.
 		a.refreshTrayLanguage(settings.Language)
-		// Show/hide the tray icon when that toggle changed; creates the
-		// tray lazily if the app started with it disabled. Minimize-to-tray
-		// leaves no taskbar button, so the tray is the only way back to the
-		// hidden window — it forces the icon on.
-		a.applyTrayVisibility(trayIconEnabled(&settings) || minimizeToTrayEnabled(&settings), settings.Language)
 	}
 	return err
 }

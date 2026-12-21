@@ -25,6 +25,7 @@ const localeLoaders: Record<Locale, () => Promise<{ default: MessageTable }>> = 
   ru: () => import('./locales/ru.json'),
   pt: () => import('./locales/pt.json'),
   vi: () => import('./locales/vi.json'),
+  tr: () => import('./locales/tr.json'),
 }
 
 // element-plus ships its own translation tables (date pickers, pagination,
@@ -44,6 +45,7 @@ const epLocaleLoaders: Record<Locale, () => Promise<{ default: ElementPlusLangua
   ru: () => import('element-plus/es/locale/lang/ru'),
   pt: () => import('element-plus/es/locale/lang/pt'),
   vi: () => import('element-plus/es/locale/lang/vi'),
+  tr: () => import('element-plus/es/locale/lang/tr'),
 }
 
 // Loaded tables only. Replaced (not mutated) on every load so every t()
