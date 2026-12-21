@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "policy": "All go.mod replace directives must point into ./third_party/. No external personal forks are allowed; see third_party/README.md.",
+  "modules": [
+    {
+      "module": "github.com/jlaffaye/ftp",
+      "dir": "third_party/ftp",
+      "upstream": "github.com/jlaffaye/ftp",
+      "upstream_version": "v0.2.4",
+      "upstream_commit": "81e548ee53",
+      "license": "MIT",
+      "patches": [
+        "Clear the control-connection deadline after reading the 226 shut reply (checkDataShut); carried from the former ys-ll/ftp v0.2.1-uniterm.1. Upgrade from v0.2.1 also brings upstream command-injection and PASV-host hardening."
+      ]
+    },
+    {
+      "module": "github.com/unixshells/mosh-go",
+      "dir": "third_party/mosh-go",
+      "upstream": "github.com/unixshells/mosh-go",
+      "upstream_version": "v0.5.2",
+      "upstream_commit": "8dca5c67ec",
+      "license": "MIT",
+      "patches": [
+        "fix: prevent Mosh character ghosting caused by overlapping diffs (e17b92cd9dab, former ys-ll/mosh-go fork)."
+      ]
+    },
+    {
+      "module": "github.com/rhnvrm/simples3",
+      "dir": "third_party/simples3",
+      "upstream": "github.com/rhnvrm/simples3",
+      "upstream_version": "v0.11.1",
+      "upstream_commit": "57fa0ece6f",
+      "license": "MIT",
+      "patches": [
+        "fix: use path.Clean instead of filepath.Clean for cross-platform URI canonicalization (1d8c6e314b).",
+        "feat: add UseVirtualHostedStyle flag for S3-compatible services (9210db974c).",
+        "fix: support zero-byte uploads in FilePut (3357c14e91)."
+      ]
+    },
+    {
+      "module": "golang.org/x/crypto",
+      "dir": "third_party/x-crypto",
+      "upstream": "golang.org/x/crypto",
+      "upstream_version": "v0.62.0",
+      "upstream_commit": "v0.62.0",
+      "license": "BSD-3-Clause",
+      "patches": [
+        "ssh: add aes192-cbc and aes256-cbc cipher modes (InsecureCipherAES192CBC / InsecureCipherAES256CBC) for legacy-server compatibility mode."
+      ]
+    },
+    {
+      "module": "github.com/wailsapp/wails/v3",
+      "dir": "third_party/wails",
+      "upstream": "github.com/wailsapp/wails/v3",
+      "upstream_version": "v3.1.0",
+      "upstream_commit": "1e7a88809cd3833587b43bff13a13cf72c4cbaab",
+      "license": "MIT",
+      "patches": [
+        "feat(v3/application): add ServiceOptions.MethodFilter to gate bound methods (4f10806155).",
+        "fix(windows): defer moving focus into the webview until activation completes (1108f3295e).",
+        "fix(windows): only restore webview focus when this window still owns it (42d2d55031).",
+        "fix(windows): recheck tab focus handoff before the deferred webview focus restore (1143f7a414).",
+        "fix(windows): delay first window show until the webview surface re-presents (34c7a5e9a4).",
+        "fix(windows): prevent quit teardown callback re-entry race (acaf3ebf45).",
+        "fix(windows): correct stale WebView2 rasterization scale after un-minimise (b2105dd2a7)."
+      ],
+      "note": "Source base is upstream main at 1e7a88809c (2026-11-10, post-v3.1.0); only the package closure imported by uniterm across windows/linux/darwin is copied, tests stripped. upstream_version stays v3.1.0 for go.mod/OSV lookup."
+    },
+    {
+      "module": "github.com/refraction-networking/utls",
+      "dir": "third_party/utls",
+      "upstream": "github.com/refraction-networking/utls",
+      "upstream_version": "v1.8.2",
+      "upstream_commit": "v1.8.2",
+      "license": "BSD-3-Clause",
+      "patches": [
+        "tls: stop splitting application records on TLS 1.0 CBC (dc4119e680f1) so legacy Windows schannel accepts CredSSP."
+      ]
+    },
+    {
+      "module": "gitee.com/GBase8s/go-gbase8s",
+      "dir": "third_party/go-gbase8s",
+      "upstream": "gitee.com/GBase8s/go-gbase8s",
+      "upstream_version": "v1.0.5",
+      "upstream_commit": "v1.0.5",
+      "license": "GRSL (see LICENSE/NOTICE)",
+      "patches": [],
+      "note": "Unmodified upstream copy, vendored for hermetic builds (Gitee-only module path)."
+    },
+    {
+      "module": "gitee.com/travelliu/dm",
+      "dir": "third_party/dm",
+      "upstream": "gitee.com/travelliu/dm",
+      "upstream_version": "v1.8.11192",
+      "upstream_commit": "v1.8.11192",
+      "license": "No LICENSE file in the upstream module zip; see gitee.com/travelliu/dm",
+      "patches": [],
+      "note": "Unmodified upstream copy; imports changed from the former github.com/ys-ll/dm path to the upstream module path."
+    }
+  ]
+}

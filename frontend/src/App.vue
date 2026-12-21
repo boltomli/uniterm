@@ -24,7 +24,7 @@
     <div class="main-content">
       <!-- Left dock: the Sidebar shell (dock="sidebar") hosting the panel
            bodies (SidebarPanels) in its slot. -->
-      <Sidebar ref="sidebarRef" dock="sidebar" :visible="sidebarVisible" @collapse="sidebarVisible = !sidebarVisible" @select="onSidebarStripSelect">
+      <Sidebar dock="sidebar" :visible="sidebarVisible" @collapse="sidebarVisible = !sidebarVisible" @select="onSidebarStripSelect">
         <SidebarPanels ref="sidebarPanelsRef" @connect="onSidebarConnect" @connect-to-workspace="onSidebarConnectToWorkspace" @create-workspace="(configs: any) => onCreateWorkspaceFromConfigs(configs)" @connect-only="onConnectOnly" @open-netscan="openNetscan" @open-settings="openSettings" />
       </Sidebar>
       <div class="center-column">
@@ -607,7 +607,6 @@ async function checkCredentials() {
 }
 const showConnectionForm = ref(false)
 const sidebarVisible = ref(false)
-const sidebarRef = ref<any>(null)
 // The left dock's panel bodies (connection tree, view hosts, dialogs) —
 // mounted inside the Sidebar shell's slot.
 const sidebarPanelsRef = ref<any>(null)

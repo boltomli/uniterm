@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	dm "github.com/ys-ll/dm"
+	dm "gitee.com/travelliu/dm"
 )
 
 // dmDialect assembles SQL for DM (达梦) and DM-dialect JDBC plugins.

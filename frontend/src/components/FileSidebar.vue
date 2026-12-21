@@ -598,6 +598,9 @@ const { chmodVisible, chmodItem, onChmod, onChmodConfirm } = chmod
 // ── Editor dialog bridge (shared FileEditorDialog) ──
 const editor = useEditorBridge({ saved: () => onRefresh() })
 const { editorVisible, fileEditorRef } = editor
+// Bound through the template ref on FileEditorDialog; useEditorBridge().openEditor
+// writes editorMode and awaits this ref, so it must stay in setup scope.
+void fileEditorRef
 
 // ── Shared panel logic (clipboard, dialogs, file ops) — mirrors the SFTP tab ──
 // The "new link" entry is always shown: companion panels are SSH (SFTP/SCP) or

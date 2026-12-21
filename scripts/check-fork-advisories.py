@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""F-12.8: advisory lookup for FORKED Go modules under their UPSTREAM names.
+"""Supply-chain checks for in-repo third_party modules.
 
-golang.org/x/vuln/cmd/govulncheck matches advisories against module names as
-they appear in go.mod — after a `replace` points a module at a personal fork,
-upstream CVEs silently stop matching (the fork path is not the module path
-the advisory was written for). This script restores the upstream view:
+uniterm used to `replace` modules to personal forks (github.com/ys-ll/*).
+govulncheck matches advisories against the module paths in go.mod, so those
+redirects hid upstream advisories from the scanner. Patched modules now live in
+third_party/ (see third_party/README.md and third_party/modules.json). This
+script:
 
-  1. parse go.mod require + replace directives,
-  2. map every replaced module back to (upstream path, upstream version),
-  3. query the OSV API for those pairs (ecosystem: Go),
-  4. exit 1 when any vulnerability is found (CI step in security.yml).
+  1. enforces that every go.mod replace points at ./third_party/ (no external
+     forks) and that each replaced module has a modules.json entry,
+  2. rejects remote personal-fork specs in go.mod and frontend/package.json,
+  3. queries OSV under each entry's UPSTREAM module name + version, so a local
+     patch cannot hide upstream advisories again, and
+  4. skips module-level advisories whose packages are not imported by the
+     build where OSV lists import paths.
 
-Stdlib only — runs anywhere python3 exists. See docs/dev/go-fork-baselines.md.
+Stdlib only — runs anywhere python3 exists (CI: .github/workflows/security.yml).
 """
 
 from __future__ import annotations
@@ -24,31 +28,101 @@ import urllib.request
 from pathlib import Path
 
 OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch"
+REMOTE_PREFIXES = ("github:", "git+", "http://", "https://", "git://")
 
 
-def parse_go_mod(path: Path) -> tuple[dict[str, str], list[tuple[str, str, str]]]:
-    """Returns (require versions, [(upstream, version, fork)]) from go.mod."""
-    text = path.read_text(encoding="utf-8")
+def strip_comments(text: str) -> str:
+    return "\n".join(line.split("//", 1)[0] for line in text.splitlines())
 
-    def strip_comments(s: str) -> str:
-        return "\n".join(line.split("//", 1)[0] for line in s.splitlines())
 
-    body = strip_comments(text)
+def parse_go_mod(path: Path) -> tuple[dict[str, str], list[tuple[str, str, str, str | None]]]:
+    """Returns (require versions, [(upstream, version, target, right_version)])."""
+    body = strip_comments(path.read_text(encoding="utf-8"))
+
     requires: dict[str, str] = {}
-    for m in re.finditer(r"^\s*([^\s]+)\s+(v[^\s]+)", body, re.M):
-        requires[m.group(1)] = m.group(2)
+    for m in re.finditer(r"^\s*([^\s()]+)\s+(v[^\s]+)", body, re.M):
+        requires.setdefault(m.group(1), m.group(2))
 
-    replaces: list[tuple[str, str, str]] = []
+    replaces: list[tuple[str, str, str, str | None]] = []
     for m in re.finditer(
-        r"replace\s+([^\s]+)(?:\s+(v[^\s]+))?\s*=>\s*([^\s]+)\s+(v[^\s]+)", body
+        r"^\s*replace\s+([^\s]+)(?:\s+(v[^\s]+))?\s*=>\s*([^\s]+)(?:\s+(v[^\s]+))?\s*$",
+        body,
+        re.M,
     ):
-        upstream, left_ver, fork, fork_ver = m.groups()
+        upstream, left_ver, target, right_ver = m.groups()
         version = left_ver or requires.get(upstream)
         if version is None:
             print(f"warning: no require version for replaced module {upstream}", file=sys.stderr)
-            continue
-        replaces.append((upstream, version, f"{fork}@{fork_ver}"))
+            version = "unknown"
+        replaces.append((upstream, version, target, right_ver))
     return requires, replaces
+
+
+def load_manifest(root: Path) -> list[dict]:
+    path = root / "third_party" / "modules.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    modules = data.get("modules")
+    if not isinstance(modules, list) or not modules:
+        raise ValueError(f"{path}: missing modules list")
+    return modules
+
+
+def policy_problems(root: Path, replaces: list[tuple[str, str, str, str | None]], manifest: list[dict]) -> list[str]:
+    problems: list[str] = []
+    by_module = {}
+    for entry in manifest:
+        for key in ("module", "dir", "upstream", "upstream_version", "license"):
+            if not entry.get(key):
+                problems.append(f"third_party/modules.json entry missing {key!r}: {entry}")
+        module = entry.get("module", "")
+        if module in by_module:
+            problems.append(f"duplicate modules.json entry for {module}")
+        by_module[module] = entry
+
+    replaced: set[str] = set()
+    for upstream, _version, target, right_version in replaces:
+        replaced.add(upstream)
+        if not target.startswith("./third_party/") or right_version:
+            problems.append(f"external replace forbidden (must be local ./third_party/...): {upstream} => {target}")
+            continue
+        entry = by_module.get(upstream)
+        if entry is None:
+            problems.append(f"replace {upstream} => {target} has no third_party/modules.json entry")
+            continue
+        if entry.get("dir") != target[2:]:
+            problems.append(f"manifest dir mismatch for {upstream}: {entry.get('dir')} != {target[2:]}")
+        if not (root / target[2:] / "go.mod").is_file():
+            problems.append(f"missing go.mod in {target}")
+    for module in by_module:
+        if module not in replaced:
+            problems.append(f"manifest module {module} is not referenced by a go.mod replace")
+
+    # go.mod dependency lines must not reference personal forks. The main
+    # module path itself (module github.com/ys-ll/uniterm) is allowed.
+    go_body = strip_comments((root / "go.mod").read_text(encoding="utf-8"))
+    for line in go_body.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("module "):
+            continue
+        if "github.com/ys-ll/" in stripped:
+            problems.append(f"go.mod still references a personal fork: {stripped}")
+
+    pkg_path = root / "frontend" / "package.json"
+    if pkg_path.is_file():
+        pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
+        for section in ("dependencies", "devDependencies", "optionalDependencies"):
+            for name, spec in (pkg.get(section) or {}).items():
+                spec_l = str(spec).lower()
+                if spec_l.startswith(REMOTE_PREFIXES):
+                    problems.append(f"frontend {section} {name} uses a remote spec: {spec!r}")
+                if name.startswith("@ys-ll/") and not spec_l.startswith("file:vendor/"):
+                    problems.append(f"frontend {section} {name} must be a vendored file: tarball, got {spec!r}")
+                if spec_l.startswith("file:"):
+                    rel = str(spec)[len("file:"):].lstrip("/")
+                    target = root / "frontend" / rel
+                    if not str(target).lower().endswith(".tgz") or not target.is_file():
+                        problems.append(f"frontend {section} {name}: vendored tarball missing: {rel}")
+    return problems
 
 
 def query_osv(packages: list[tuple[str, str]]) -> list[dict]:
@@ -67,12 +141,7 @@ def query_osv(packages: list[tuple[str, str]]) -> list[dict]:
 
 
 def imported_packages(go_mod_dir: Path) -> set[str] | None:
-    """Package paths of the build (`go list -deps ./...`), or None on failure.
-
-    Module-level advisories such as "x/crypto/openpgp is unsafe" affect every
-    version yet are only relevant when the package is actually imported —
-    without this filter the script would cry wolf on non-reachable modules.
-    """
+    """Package paths of the build (go list -deps ./...), or None on failure."""
     try:
         proc = subprocess.run(
             ["go", "list", "-deps", "./..."],
@@ -91,7 +160,7 @@ def imported_packages(go_mod_dir: Path) -> set[str] | None:
 def vuln_reachable(vuln: dict, imported: set[str] | None) -> bool:
     """True when the advisory's affected packages intersect the build.
 
-    Unknown data (no imports listed, `go list` unavailable) reports the
+    Unknown data (no imports listed, go list unavailable) reports the
     advisory — never hide a hit we cannot evaluate.
     """
     if imported is None:
@@ -100,7 +169,6 @@ def vuln_reachable(vuln: dict, imported: set[str] | None) -> bool:
     for affected in vuln.get("affected", []):
         spec = affected.get("ecosystem_specific", {})
         for entry in spec.get("imports", []):
-            # OSV allows both "path" strings and {"path": ...} objects.
             if isinstance(entry, str):
                 packages.append(entry)
             elif isinstance(entry, dict):
@@ -112,31 +180,47 @@ def vuln_reachable(vuln: dict, imported: set[str] | None) -> bool:
 
 
 def main() -> int:
-    go_mod = Path(__file__).resolve().parent.parent / "go.mod"
+    root = Path(__file__).resolve().parent.parent
+    go_mod = root / "go.mod"
     if not go_mod.exists():
         print(f"error: {go_mod} not found", file=sys.stderr)
         return 2
-    _, replaces = parse_go_mod(go_mod)
-    if not replaces:
-        print("no replace directives found — nothing to check")
-        return 0
-    imported = imported_packages(go_mod.parent)
 
-    print("checking forked modules under their upstream identities:")
-    for upstream, version, fork in replaces:
-        print(f"  - {upstream}@{version}  (replaced by {fork})")
+    _, replaces = parse_go_mod(go_mod)
+    try:
+        manifest = load_manifest(root)
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    problems = policy_problems(root, replaces, manifest)
+    if problems:
+        print("supply-chain policy violations:")
+        for p in problems:
+            print(f"  - {p}")
+        return 1
+
+    imported = imported_packages(root)
+
+    print("checking third_party modules under their upstream identities:")
+    for entry in manifest:
+        print(
+            f"  - {entry['module']} -> {entry['upstream']}@{entry['upstream_version']} "
+            f"({entry['dir']})"
+        )
 
     try:
-        results = query_osv([(u, v) for u, v, _ in replaces])
+        results = query_osv([(e["upstream"], e["upstream_version"]) for e in manifest])
     except Exception as exc:  # network/parse failures must not pass silently
         print(f"error: OSV query failed: {exc}", file=sys.stderr)
         return 2
 
     vulnerable = 0
     skipped = 0
-    for (upstream, version, _), result in zip(replaces, results):
+    for entry, result in zip(manifest, results):
+        upstream = entry["upstream"]
+        version = entry["upstream_version"]
         vulns = result.get("vulns", [])
-        # Full records (the batch endpoint only returns ids).
         records = [fetch_vuln(v.get("id")) for v in vulns]
         records = [r for r in records if r]
         hits = [r for r in records if vuln_reachable(r, imported)]
@@ -152,21 +236,21 @@ def main() -> int:
                 print(f"  ok: {upstream}@{version} — no known advisories")
             continue
         vulnerable += len(hits)
-        print(f"  VULNERABLE: {upstream}@{version}")
+        print(f"  VULNERABLE: {upstream}@{version}  (third_party: {entry['dir']})")
         for v in hits:
             print(f"    - {v.get('id')}: {v.get('summary') or v.get('details', '')[:120]}")
         fix = fixable_hint(hits)
         if fix:
             print(
-                f"    -> bump upstream baseline and rebase the fork "
-                f"(see docs/dev/go-fork-baselines.md); candidates: {fix}"
+                "    -> bump the upstream base in third_party/ and re-apply the "
+                f"patches listed in third_party/modules.json; candidates: {fix}"
             )
 
     if vulnerable:
-        print(f"\n{vulnerable} reachable advisory(ies) affect forked modules (hidden from govulncheck)")
+        print(f"\n{vulnerable} reachable advisory(ies) affect third_party modules (hidden from govulncheck)")
         return 1
     suffix = f" ({skipped} advisory(ies) skipped as not imported)" if skipped else ""
-    print(f"\nall forked modules are clean against the OSV database{suffix}")
+    print(f"\nall third_party modules are clean against the OSV database{suffix}")
     return 0
 
 

@@ -1,0 +1,240 @@
+GBase8s Go Driver  
+Restricted Source License (GRSL)  
+Version 1.0
+
+Copyright (c) 2025-present 南大通用数据技术股份有限公司 (GBase).
+All rights reserved.
+
+Website: https://www.gbase.cn
+
+# TERMS AND CONDITIONS
+
+## 1. DEFINITIONS
+
+**1.1 "Software"** means the GBase8s Go Driver, including its source code, compiled binaries, object code, documentation, examples, and other files distributed by the Licensor under this License.
+
+**1.2 "Licensor"** means 南大通用数据技术股份有限公司 (GBase).
+
+**1.3 "You"** means the individual or legal entity accessing or exercising rights in the Software.
+
+**1.4 "GBase Customer"** means an individual or legal entity that holds a valid license or other authorization agreement for GBase database products issued by the Licensor or an entity authorized by the Licensor, and whose use of the Software is within the scope of that agreement.
+
+**1.5 "Commercial Use"** means any use of the Software, directly or indirectly, for commercial advantage or monetary benefit, including but not limited to:
+
+(a) incorporating the Software into a product or service offered to third parties;
+
+(b) distributing, licensing, sublicensing, selling, or otherwise commercially exploiting the Software;
+
+(c) operating the Software in production systems for business operations or revenue-generating activities; or
+
+(d) using the Software in any other activity primarily intended for commercial advantage or monetary benefit.
+
+**1.6 "Production Use"** means deploying or operating the Software in a live environment to support actual business or operational workloads, rather than solely for learning, evaluation, research, or testing.
+
+**1.7 "Distribution"** means providing, transferring, publishing, or otherwise making the Software, or a copy or derivative version of it, available to another person or entity, whether in source code, binary, embedded, or other form.
+
+## 2. LIMITED GRANT OF RIGHTS
+
+Subject to the terms and conditions of this License, the Licensor grants You only the limited rights expressly described in this Section.
+
+### 2.1 Public Access and Download
+
+The Licensor may make the Software available for public download in source-code and compiled-binary form.
+
+Public availability permits access to and downloading of the Software solely for purposes permitted by this License. It does not grant any unrestricted right to use, modify, distribute, sublicense, sell, or commercially exploit the Software.
+
+No rights are granted by implication, estoppel, or otherwise, except as expressly stated in this License or separately authorized in writing by the Licensor.
+
+### 2.2 Personal Learning and Academic Research
+
+Individuals may access, download, view, copy, and study the Software for personal learning, educational purposes, or academic research, free of charge.
+
+Such individuals may make local modifications solely for those purposes, provided that:
+
+(a) the modifications are not publicly distributed or otherwise provided to third parties;
+
+(b) neither the original Software nor any modified version is used for Commercial Use; and
+
+(c) all applicable copyright, license, and attribution notices are retained in the copies under their control.
+
+This Section does not authorize the publication of modified source code, modified binaries, derivative versions, or patches incorporating or reproducing protected portions of the Software.
+
+### 2.3 GBase Customers — Production Use
+
+A GBase Customer may download, copy, install, and use the unmodified Software for Production Use solely in connection with its authorized deployment of GBase database products, provided that:
+
+(a) the GBase Customer maintains a valid and applicable GBase database license or authorization agreement;
+
+(b) the use of the Software remains within the scope of that agreement and this License;
+
+(c) the Software is used in accordance with its applicable technical documentation and the terms of this License; and
+
+(d) the Software is not distributed, sublicensed, sold, or otherwise provided to third parties except as expressly authorized in writing by the Licensor.
+
+The rights granted under this Section are limited to the GBase Customer's authorized use of the Software. They do not grant any right to distribute the Software as a standalone component or as part of another product, application, service, SDK, or software package.
+
+Unless separately authorized in writing by the Licensor, this Section does not permit a GBase Customer to provide the Software to its customers, business partners, distributors, or other third parties.
+
+### 2.4 Non-Commercial Evaluation and Research
+
+Individuals and organizations may download and use the unmodified Software for internal evaluation, academic research, non-commercial testing, and non-commercial development, provided that:
+
+(a) the use is not for Commercial Use;
+
+(b) the Software is not distributed or made available to third parties;
+
+(c) all applicable copyright and license notices are retained; and
+
+(d) the Software is used in accordance with this License.
+
+This Section does not grant any right to deploy the Software in a commercial production environment.
+
+### 2.5 Internal Copies
+
+You may make copies of the Software only to the extent reasonably necessary for a use expressly permitted under this License.
+
+Any such copies must remain subject to this License and must not be distributed to third parties unless expressly authorized in writing by the Licensor.
+
+## 3. RESTRICTIONS
+
+Except as expressly permitted by this License or separately authorized in writing by the Licensor, You MUST NOT:
+
+(a) use the Software for Commercial Use, except for the limited Production Use expressly permitted to GBase Customers under Section 2.3;
+
+(b) modify, adapt, translate, or create derivative works of the Software for Commercial Use or public distribution;
+
+(c) publish, distribute, sublicense, sell, rent, lease, transfer, or otherwise make the Software available to any third party, whether in source-code or compiled-binary form;
+
+(d) redistribute the original, unmodified Software as a standalone component or bundled with another product, application, service, SDK, package, or distribution;
+
+(e) incorporate the Software into a product or service intended for distribution to third parties, or provide the Software to third parties as part of a commercial offering;
+
+(f) use the Software to provide a hosted service, managed service, or other third-party service where such use is not expressly permitted under this License;
+
+(g) remove, alter, or obscure copyright notices, license notices, or other proprietary notices contained in the Software;
+
+(h) use the names "GBase" or "南大通用", or any associated trademarks, to imply endorsement, sponsorship, certification, or affiliation without prior written permission from the relevant rights holder; or
+
+(i) claim ownership of the Software or represent that the Software is licensed under terms different from those established by the Licensor.
+
+The restrictions in this Section apply to both the source-code and compiled-binary forms of the Software.
+
+Nothing in this License grants rights to third-party materials that may be included in or distributed with the Software.
+
+## 4. LEARNING MODIFICATIONS
+
+Individuals may create and use local modifications solely for the personal learning, educational, or academic research purposes permitted under Section 2.2.
+
+Such modifications:
+
+(a) must not be publicly distributed, published, or otherwise provided to third parties;
+
+(b) must not be used for Commercial Use or commercial production;
+
+(c) must retain applicable original copyright and license notices; and
+
+(d) remain subject to the applicable restrictions of this License to the extent they contain or constitute the Software or derivative works of it.
+
+This Section does not grant any right to publish patches, modified repositories, derivative source code, or modified binaries containing the Software.
+
+## 5. COMMERCIAL LICENSING AND ADDITIONAL PERMISSIONS
+
+Any use of the Software beyond the limited rights expressly granted under this License requires prior written authorization from the Licensor.
+
+Separate written authorization is required, in particular, for:
+
+(a) Commercial Use by persons or entities that are not eligible GBase Customers under Section 2.3;
+
+(b) distribution or sublicensing of the original Software;
+
+(c) distribution of modified versions, patches, derivative works, or compiled binaries;
+
+(d) incorporating the Software into products, applications, SDKs, libraries, or software packages distributed to third parties;
+
+(e) bundling or redistributing the Software with another product or service; or
+
+(f) providing the Software to customers, business partners, distributors, or other third parties.
+
+A separate commercial license or written authorization may specify additional rights, fees, conditions, and limitations.
+
+No commercial license or additional permission is granted merely by purchasing, licensing, or using a GBase database product, except to the extent expressly provided by the applicable agreement or a separate written authorization from the Licensor.
+
+For licensing inquiries, contact:
+
+Email: info@gbase.cn
+
+Website: https://www.gbase.cn/about-us/contact
+
+## 6. COPYRIGHT, ATTRIBUTION, AND TRADEMARKS
+
+The Software is owned by the Licensor or its applicable rights holders and is protected by applicable intellectual property laws.
+
+All rights not expressly granted under this License are reserved.
+
+Where retention of notices is required under this License, the following notice must be preserved:
+
+Copyright (c) 2025-present  
+南大通用数据技术股份有限公司 (GBase)  
+https://www.gbase.cn
+
+"GBase" and "南大通用" are names and trademarks associated with the Licensor. This License does not grant any trademark license or the right to suggest endorsement or affiliation.
+
+## 7. DISCLAIMER OF WARRANTY
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTIES OF ANY KIND, WHETHER EXPRESS, IMPLIED, STATUTORY, OR OTHERWISE, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT.
+
+THE LICENSOR DOES NOT WARRANT THAT THE SOFTWARE WILL BE ERROR-FREE, UNINTERRUPTED, SECURE, OR COMPATIBLE WITH ALL SYSTEMS OR ENVIRONMENTS.
+
+YOU ARE RESPONSIBLE FOR EVALUATING THE SUITABILITY OF THE SOFTWARE FOR YOUR INTENDED USE.
+
+## 8. LIMITATION OF LIABILITY
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE LICENSOR SHALL NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, PUNITIVE, OR CONSEQUENTIAL DAMAGES, OR FOR ANY LOSS OF PROFITS, REVENUE, DATA, BUSINESS, OR GOODWILL, ARISING OUT OF OR RELATING TO THE SOFTWARE OR THIS LICENSE.
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE LICENSOR'S TOTAL LIABILITY ARISING OUT OF OR RELATING TO THE SOFTWARE OR THIS LICENSE SHALL BE LIMITED TO THE EXTENT PERMITTED BY APPLICABLE LAW.
+
+Nothing in this License excludes or limits liability to the extent such exclusion or limitation is prohibited by applicable law.
+
+## 9. TERMINATION
+
+The rights granted under this License terminate automatically if You materially breach its terms, subject to any mandatory requirements of applicable law.
+
+Upon termination, You must:
+
+(a) cease all use of the Software that is no longer authorized;
+
+(b) cease any unauthorized Distribution of the Software;
+
+(c) remove or destroy copies that You are no longer entitled to retain or use, to the extent required by applicable law; and
+
+(d) comply with any applicable obligations arising from the termination.
+
+Termination does not eliminate liabilities or obligations that accrued before termination.
+
+Sections concerning restrictions, intellectual property, disclaimer of warranty, limitation of liability, governing law, and any other provisions that by their nature should survive shall survive termination to the extent permitted by applicable law.
+
+The Licensor may separately authorize continued use or reinstate rights in writing.
+
+## 10. GOVERNING LAW AND DISPUTES
+
+This License shall be governed by and construed in accordance with the laws of the People's Republic of China, excluding conflict-of-law rules to the extent permitted by applicable law.
+
+Any dispute arising out of or relating to this License shall be resolved by the competent court or other dispute-resolution forum determined in accordance with applicable law and any valid agreement between the parties.
+
+Nothing in this Section deprives any party of rights or remedies that cannot lawfully be excluded or waived.
+
+## 11. GENERAL PROVISIONS
+
+**11.1 Entire License.** This License governs the rights expressly granted by the Licensor for the Software, subject to any separate written agreement applicable to the relevant use.
+
+**11.2 Amendments.** Any amendment or additional permission must be expressly authorized by the Licensor in writing. A revised version of this License applies to the extent legally applicable and does not retroactively alter rights granted under a separate written agreement.
+
+**11.3 Severability.** If any provision of this License is held invalid or unenforceable, the remaining provisions shall remain effective to the extent permitted by applicable law.
+
+**11.4 No Waiver.** Failure to enforce a provision does not constitute a waiver of that provision or any other right.
+
+**11.5 No Additional Rights.** No rights are granted by implication, estoppel, or otherwise beyond those expressly set out in this License.
+
+---
+
+END OF LICENSE

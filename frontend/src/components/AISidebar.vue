@@ -2,7 +2,7 @@
   <!-- The AI view always renders docked (left sidebar / right rail / bottom
        panel): the dock owns the title bar, width and close button, so this
        root fills the dock body and the header carries only action buttons. -->
-  <div ref="sidebarEl" class="ai-sidebar" :class="{ collapsed: !aiStore.visible }">
+  <div class="ai-sidebar" :class="{ collapsed: !aiStore.visible }">
     <div class="ai-header">
       <!-- Current session's name at the left (fallback: the new-session
            label until a session exists). Click for inline rename. -->
@@ -55,7 +55,6 @@
 
     <div v-show="searchVisible" class="ai-search-bar">
       <input
-        ref="searchInputRef"
         v-model="searchText"
         class="search-input"
         :placeholder="t('ai.searchPlaceholder')"
@@ -1013,7 +1012,6 @@ const contextRecordIndex = computed(() => {
 // ── Search ──
 const searchVisible = ref(false)
 const searchText = ref('')
-const searchInputRef = ref<HTMLInputElement>()
 const currentMatchIndex = ref(0)
 const totalMatchCount = ref(0)
 
@@ -1194,7 +1192,6 @@ function commitSessionName() {
 function cancelSessionNameEdit() {
   editingSessionName.value = false
 }
-const sidebarEl = ref<HTMLDivElement>()
 const aiMenuVisible = ref(false)
 const aiMenuRef = ref<InstanceType<typeof Menu> | null>(null)
 

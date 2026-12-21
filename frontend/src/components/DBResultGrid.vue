@@ -8,7 +8,6 @@
   >
     <el-table
       :key="tableKey"
-      ref="tableRef"
       :data="rows"
       border
       size="small"
@@ -227,7 +226,6 @@ const emit = defineEmits<{
   'delete-rows': [rows: Record<string, any>[]]
 }>()
 
-const tableRef = ref<any>(null)
 const cellInputEl = ref<HTMLInputElement | HTMLInputElement[] | null>(null)
 
 

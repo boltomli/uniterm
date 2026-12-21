@@ -1,72 +1,71 @@
-# Go 依赖 Fork 基线记录（F-12.8）
+# Go 第三方依赖来源与补丁基线（third_party 政策）
 
-> 日期：2026-10-19　最后更新：2026-12-11
-> 背景：`go.mod` 中的 `replace` 指向个人 fork。**govulncheck 按模块名匹配
-> advisory，被 replace 的模块在扫描中按 fork 名出现，导致上游 CVE 在扫描结果里
-> "消失"**（2026-10-18 安全审查中 `golang.org/x/crypto` 完全未出现在报告里）。
-> 本文档记录每个 fork 的上游基线，升级时必须同步跟随；CI 用
-> `scripts/check-fork-advisories.py` 按**上游模块名 + 版本**查询 OSV 补漏。
+> 最后更新：2026-12-21
+> 原文件名保留（历史链接仍可用），内容已从“个人 fork 基线”改为“仓库内 third_party 基线”。
 
-## Fork 清单（与当前 `go.mod` 一致）
+## 背景与现状
 
-| 上游模块 | require 版本 | fork | fork 版本 / 提交 | fork 原因 |
-|---|---|---|---|---|
-| `github.com/jlaffaye/ftp` | v0.2.1 | `github.com/ys-ll/ftp` | `v0.2.1-uniterm.1` | 修复控制连接 deadline 越过 226 回复等待的问题（上游 issue 未合入） |
-| `github.com/unixshells/mosh-go` | v0.5.2 | `github.com/ys-ll/mosh-go` | `v0.0.0-20260702130124-e17b92cd9dab` | mosh 序列 Buffer/连接行为补丁 |
-| `github.com/rhnvrm/simples3` | v0.11.1 | `github.com/ys-ll/simples3` | `v0.0.0-20260930081831-3357c14e91bd` | 上游不再维护的修复/适配 |
-| `golang.org/x/crypto` | v0.60.0 | `github.com/ys-ll/crypto` | `v0.59.0-uniterm.1` | 维护 X11/mosh 相关补丁；**不要随手改回上游**，除非同时评估 X11/mosh 功能 |
-| `github.com/wailsapp/wails/v3` | v3.1.0 | `github.com/ys-ll/wails/v3` | `v3.0.0-20261206115539-acaf3ebf459e` | 桌面/WebView 平台补丁（启动、IME、窗口生命周期） |
-| `github.com/refraction-networking/utls` | v1.8.2 | `github.com/ys-ll/utls` | `v1.8.3-0.20261118030304-dc4119e680f1` | RDP/CredSSP 握手与指纹兼容补丁 |
+此前 `go.mod` 用 `replace` 把若干模块指向 `github.com/ys-ll/*` 个人 fork。问题有两个：
 
-> **注意（x/crypto / wails 的版本落差）**：`require` 行只参与 MVS；实际编译的是 fork 的代码。
-> `ys-ll/crypto` 的伪版本基线是上游 v0.57.1，低于 require 的 v0.58.0；`ys-ll/wails` 的伪版本基线
-> 显示为 v3.0.0，但 fork 提交晚于 v3.1.0。`scripts/check-fork-advisories.py` 按 **require 版本**
-> 查询 OSV，对"fork 基线比 require 旧"的两个模块可能漏报。升级这两个依赖时：
-> 1) 同步 rebase fork 到新的上游 tag；2) 用 fork 基线版本单独查一次 OSV；
-> 3) 更新本表两列。
->
-> **注意（x/crypto 的 require 只会前进，不会回退）**：2026-12-11 为了修 GO-2026-7051
-> （IDNA 过度 CPU 消耗，`x/net` v0.63.0 → v0.64.0）升级时，`x/net v0.64.0` 要求
-> `x/crypto >= v0.60.0`，于是 require 行被推到 v0.60.0，而 **replace 仍钉在
-> `ys-ll/crypto v0.59.0-uniterm.1`**——真正编译的仍然是 v0.59.0 基线的 fork 代码。
-> 当前编译通过，但以后若再升 `x/net`、而新版本用到 v0.60.0 才有的 crypto API，
-> 就会因为 fork 落后而编译失败。届时必须先把 fork rebase 到上游 v0.60.0 再升级，
-> 不能只改 require 行。
+1. **供应链风险**：构建依赖个人 GitHub 账号下的仓库。
+2. **扫描盲区**：`govulncheck` 按 `go.mod` 里的模块名匹配 advisory，被 replace 的模块按 fork 名出现，
+   上游 CVE 会在扫描结果中“消失”（2026-10-18 审查中 `golang.org/x/crypto` 完全未出现在报告里）。
+
+2026-12-21 起，所有原 fork 依赖已迁入仓库内 `third_party/`，`go.mod` 只做本地 `replace`：
+
+```go
+replace github.com/wailsapp/wails/v3 => ./third_party/wails
+replace golang.org/x/crypto => ./third_party/x-crypto
+// 其余见 go.mod 与 third_party/modules.json
+```
+
+当前不再有任何外部个人 fork 依赖。每个本地副本的上游版本、提交、补丁列表与许可证记录在
+[`../../third_party/modules.json`](../../third_party/modules.json)，说明与升级流程见
+[`../../third_party/README.md`](../../third_party/README.md)。
+
+## 模块清单（概览）
+
+| 模块 | 本地目录 | 上游基线 | 本地补丁 |
+|---|---|---|---|
+| `github.com/jlaffaye/ftp` | `third_party/ftp` | v0.2.4 | 226 关闭回复后清除控制连接 deadline（并已吸收上游 v0.2.2–v0.2.4 的命令注入/PASV 加固） |
+| `github.com/unixshells/mosh-go` | `third_party/mosh-go` | v0.5.2 (8dca5c67ec) | 修复重叠 diff 造成的 Mosh 字符残影 |
+| `github.com/rhnvrm/simples3` | `third_party/simples3` | v0.11.1 (57fa0ece6f) | path.Clean URI、UseVirtualHostedStyle、零字节上传 |
+| `golang.org/x/crypto` | `third_party/x-crypto` | v0.62.0 | 增加 aes192-cbc / aes256-cbc（兼容模式） |
+| `github.com/wailsapp/wails/v3` | `third_party/wails` | main @ 1e7a88809c | MethodFilter + Windows 焦点/退出/DPI 修复（7 个补丁） |
+| `github.com/refraction-networking/utls` | `third_party/utls` | v1.8.2 | TLS 1.0 CBC 不再拆分 application record（老旧 schannel/CredSSP） |
+| `gitee.com/GBase8s/go-gbase8s` | `third_party/go-gbase8s` | v1.0.5 | 无（Gitee 模块的离线镜像） |
+| `gitee.com/travelliu/dm` | `third_party/dm` | v1.8.11192 | 无（改用上游模块路径，去掉 `github.com/ys-ll/dm`） |
 
 ## 升级流程（每次 bump 依赖时执行）
 
-1. 升级上游 require 版本（`go get golang.org/x/crypto@<新版>` 等）。
-2. 同步 rebase fork 到新的上游基线，并更新本文档的"require 版本"与"fork 版本"两列
-   （fork 仓库：`github.com/ys-ll/<name>`）。
-3. 本地跑扫描（CI 同款）：
+1. 升级上游 `require` 版本（`go get <module>@<新版>`）。
+2. 按 `third_party/README.md` 重新同步对应 `third_party/<dir>` 并重打 `modules.json` 里记录的补丁，
+   更新 `modules.json` 的 `upstream_version` / `upstream_commit` / `patches`。
+3. 本地验证（与 CI 一致）：
    ```bash
+   go mod tidy
+   go build ./... && go vet ./... && go test ./...
    go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-   python3 scripts/check-fork-advisories.py     # 按上游名查 OSV，覆盖 fork 盲区
+   python3 scripts/check-fork-advisories.py     # 按 upstream 名查 OSV，覆盖本地补丁的 advisory 盲区
    ```
-4. 验证功能回归：`go test ./backend/...`（X11/mosh/RDP 相关用例）+ 全量 `go test ./...`。
+4. 功能回归：`go test ./backend/...`（SSH/RDP/FTP/S3/X11 相关用例）+ 全量 `go test ./...`。
 
-## CI 对比扫描
+## 策略与守卫
 
-`.github/workflows/security.yml` 每次 push/PR/周调度运行
-`scripts/check-fork-advisories.py`：脚本解析 `go.mod` 的 require/replace，
-把每个 fork 还原成"上游模块名 @ 上游基线版本"，查询 OSV API
-（`https://api.osv.dev/v1/querybatch`，Go ecosystem），命中即非零退出。
-该步骤独立于 govulncheck，专补 fork 造成的 advisory 盲区。
+- **禁止外部 `replace`**：`go.mod` 的每个 `replace` 必须指向 `./third_party/...`，且目标模块需在
+  `third_party/modules.json` 有记录；`supply_chain_test.go`（`TestSupplyChainPolicy`）会在
+  `go test ./...` 时检查这一条、上游来源字段完整性、以及前端依赖不得使用 `git`/`http` 等远程规格。
+- **OSV 上游视角**：`scripts/check-fork-advisories.py` 读取 `modules.json`，用 `upstream` + `upstream_version`
+  查询 OSV（Go ecosystem），并过滤掉未被当前构建 import 的模块级 advisory。CI 在
+  `.github/workflows/security.yml` 的 `Forked-module advisories (upstream view)` 步骤执行。
+- **前端**：依赖只能是 npm registry 或 `frontend/vendor/*.tgz`（`file:`）。tarball 清单与哈希见
+  `frontend/vendor/README.md`。`@xterm/addon-webgl` 已换回官方 tarball（仅去掉与 xterm 6.0.0
+  冲突的 peerDependencies 与 scripts）；`@ys-ll/ironrdp-wasm` 与 `@xterm/xterm` 继续以仓库内 tarball 形式保存。
+- **版本落差注意**：`x-crypto` 已从 v0.59.0 基线升至 v0.62.0（含 ssh 安全修复）；`ftp` 已升至 v0.2.4；
+  `modules.json` 的 `upstream_version` 与实际同步基线保持一致，避免再次出现“require 版本新、实际编译代码旧”。
 
-## 2026-11-22 扫描结果
+## 历史记录（2026-12-21 前）
 
-- `govulncheck ./...`：0 可达 / 0 模块级。
-- `brotli v1.2.7`、`klauspost/compress v1.20.2`、`golang.org/x/net v0.62.0` 已升级
-  （见 `docs/dev/2026-11-22-new-feature-audit.md` A-12）。
-
-## 2026-12-11 扫描结果（合并 origin/main 后复扫）
-
-- `govulncheck ./...`：**0 可达 / 0 模块级**（"No vulnerabilities found."）。
-- 修复项：`golang.org/x/net` v0.63.0 → **v0.64.0**，消除 GO-2026-7051
-  （net/http 的 IDNA 处理过度消耗 CPU）。可达路径：`app_ai.go` → `llmProxy` →
-  `ieproxy.proxyMiddleman` → `idna.Profile.ToASCII`，即所有经配置的 SOCKS 代理
-  解析主机名时都会走到。升级连带把 `x/crypto` 的 require 行推到 v0.60.0，
-  但 replace 仍钉在 fork v0.59.0-uniterm.1（见上文的落差说明）。
-- `npm audit`：3 条 moderate，全部来自 devDependency `vue-tsc` → `@vue/language-core`
-  → `minimatch`（仅影响本地类型检查，不进产物）。修复需要 `vue-tsc@3.4.1` 的
-  破坏性升级，本次未做，留待单独处理。
+旧版基于 fork 的扫描结果（2026-12-11）：`govulncheck` 0 可达 / 0 模块级；`npm audit` 当时 3 条 moderate
+来自 dev 依赖 `vue-tsc` → `@vue/language-core` → `minimatch`（2026-12-21 升级到 `vue-tsc@3.4.1` 后归零）。
+旧 fork 的具体伪版本与基线不再维护，如需要可查看 git 历史中的本文件。

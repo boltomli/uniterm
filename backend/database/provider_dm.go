@@ -12,7 +12,7 @@ import (
 	// Pure-Go database/sql driver for DM8 (registers as "dm"). Third-party
 	// reimplementation of the DM wire protocol, pinned to our GitHub mirror.
 	// Imported non-blank for the *dm.DmClob scan fallback in DumpTable.
-	dm "github.com/ys-ll/dm"
+	dm "gitee.com/travelliu/dm"
 )
 
 type dmProvider struct{}

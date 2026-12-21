@@ -1,0 +1,16 @@
+openssl ecparam -name prime256v1 -genkey -noout -out client.key
+
+openssl req -new -key client.key \
+   -subj "/C=CN/ST=TianJin/O=GBase/OU=GBase/CN=gbase-client" \
+   -out client.csr
+
+openssl x509 -req -in client.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
+   -days 365 -sha256 \
+   -extfile <(printf "extendedKeyUsage=critical,clientAuth\nbasicConstraints=critical,CA:FALSE\n") \
+   -out client.crt
+
+export GBASE_TLS_DSN='gbase8s://user:pwd@127.0.0.1:9088/testdb?PROTOCOL=onsocssl&DBDATE=Y4MD-&timeout=10s'
+export GBASE_TLS_CA=pwd/ca.pem
+export GBASE_TLS_CERT=pwd/client.crt
+export GBASE_TLS_KEY=pwd/client.key
+export GBASE_TLS_SERVER_NAME=gbase365-2L1

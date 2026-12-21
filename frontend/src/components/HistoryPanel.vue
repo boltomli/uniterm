@@ -19,7 +19,7 @@
       </button>
     </div>
 
-    <div class="qc-list" ref="listRef" tabindex="0" @keydown="onListKeydown">
+    <div class="qc-list" tabindex="0" @keydown="onListKeydown">
       <div
         v-for="entry in filteredEntries"
         :key="entry.id"
@@ -97,7 +97,6 @@ const searchQuery = ref('')
 const selectedIds = ref<Set<string>>(new Set())
 const focusedId = ref<string | null>(null)
 const hoveredId = ref<string | null>(null)
-const listRef = ref<HTMLDivElement | null>(null)
 const lastClickId = ref<string | null>(null)
 
 const ctxMenuVisible = ref(false)

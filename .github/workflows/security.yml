@@ -1,8 +1,10 @@
 # F-12.9: standing security scans. Started NON-BLOCKING (continue-on-error)
 # so pre-existing findings don't redden every PR; tighten to required checks
 # once the backlog is drained. Covers the three gaps from the 2026-10-18
-# audit: no govulncheck, no npm audit, no gosec — plus the fork blind spot
-# (govulncheck can't see replaced modules under their upstream names).
+# audit: no govulncheck, no npm audit, no gosec — plus the replaced-module
+# blind spot: govulncheck cannot see modules replaced by local third_party/
+# copies under their upstream names, so check-fork-advisories.py queries OSV
+# for modules.json's upstream identities.
 name: Security scans
 
 on:
@@ -30,13 +32,16 @@ jobs:
 
       - name: govulncheck (reachable vulnerabilities)
         continue-on-error: true # non-blocking start (F-12.9)
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
       - name: gosec (Go security linter)
         continue-on-error: true # non-blocking start (F-12.9)
-        run: go run github.com/securego/gosec/v2/cmd/gosec@latest -quiet ./...
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.31.0 -quiet ./...
 
-      - name: Forked-module advisories (upstream view)
+      - name: Supply-chain policy (third_party only, no external forks)
+        run: go test -run TestSupplyChainPolicy .
+
+      - name: third_party advisories (OSV upstream view)
         continue-on-error: true # non-blocking start (F-12.9)
         run: python3 scripts/check-fork-advisories.py
 

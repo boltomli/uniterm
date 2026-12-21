@@ -21,7 +21,7 @@
     </div>
 
     <!-- Command list -->
-    <div class="qc-list" :class="{ 'qc-buttons': isButtonMode }" ref="listRef" tabindex="0" @keydown="onListKeydown">
+    <div class="qc-list" :class="{ 'qc-buttons': isButtonMode }" tabindex="0" @keydown="onListKeydown">
       <template v-for="group in store.groups" :key="group.id">
         <div
           class="qc-group-header"
@@ -271,7 +271,6 @@ const panelStore = usePanelStore()
 
 const selectedId = ref<string | null>(null)
 const focusedId = ref<string | null>(null)
-const listRef = ref<HTMLDivElement | null>(null)
 const hoveredId = ref<string | null>(null)
 const searchQuery = ref('')
 const searchInputRef = ref<any>(null)

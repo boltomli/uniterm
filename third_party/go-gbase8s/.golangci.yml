@@ -1,0 +1,26 @@
+# .golangci.yml
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - staticcheck
+    - govet
+    # - errcheck
+    # - goconst
+
+  settings:
+    goconst:
+      min-len: 3
+      min-occurrences: 2
+
+  exclusions:
+    rules:
+      - path: "_test\\.go"
+        linters:
+          - goconst
+          - errcheck
+
+formatters:
+  enable:
+    - gofmt

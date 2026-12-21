@@ -17,7 +17,7 @@
 | `2026-11-22-new-feature-audit.md` | 2026-11-22 | `b300655d` | 合入 main 后的新功能安全/性能审查（A-01…A-12） | **已完成**（12 项全部修复） |
 | `2026-12-01-ci-scan-triage.md` | 2026-12-01 | `952ffc1c` | 常驻扫描（govulncheck/gosec/npm audit/fork advisory）分诊，S-01…S-14 | **已完成**（S-01…S-11 + S-14 已修复，每项一个提交；S-12/S-13 有意不改） |
 | `2026-12-12-security-audit-remediation.md` | 2026-12-12 | `dec1d312` | 全仓安全审查修复交接单（F-\*/X-\* 共 239 条 + 威胁模型 + 原语 + 待核实事实） | **待修复**（239 条待分批处理，见文内 §2 批次与 §9 状态表） |
-| `go-fork-baselines.md` | 2026-10-19 | — | Go fork 依赖基线与 advisory 扫描 | **现行规范**（依赖升级时更新） |
+| `go-fork-baselines.md` | 2026-10-19 | — | Go third_party 依赖基线与 advisory 扫描（原 fork 已迁入 `third_party/`） | **现行规范**（依赖升级时更新） |
 
 ## 阅读须知
 
@@ -59,5 +59,5 @@
 go build ./... && go vet ./... && go test ./...
 cd frontend && npm run typecheck && npx vitest run && npm run build
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
-python3 scripts/check-fork-advisories.py     # 仅 fork 依赖相关改动
+python3 scripts/check-fork-advisories.py     # third_party 依赖/advisory 相关改动
 ```
