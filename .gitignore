@@ -108,6 +108,10 @@ uniterm-data/
 
 # Docker deploy dir runtime data (data root when running compose from deploy/docker)
 testdata/
+# third_party/x-crypto must keep ssh/testdata: go-git's ssh tests import
+# golang.org/x/crypto/ssh/testdata, which go mod tidy resolves through the
+# local replace directive. Re-include only that vendored fixture package.
+!third_party/x-crypto/ssh/testdata/
 backend/database/sqlite_family_probe_test.go
 backend/database/pg_probe_test.go
 backend/database/sqlserver_oracle_probe_test.go
