@@ -12,6 +12,7 @@ import { useLocalStateStore } from './localStateStore'
 import { deferToIdle } from '../utils/deferToIdle'
 import { hasAndroidSystemBarBridge, setAndroidSystemBarBackground } from '../utils/androidSystemBars'
 import { buildUiFontStack } from '../utils/formatFontFamily'
+import { normalizeHighlightColors } from '../composables/highlightRules'
 
 // Module-level un-subscriber for the cross-window store:settings:changed listener.
 // Tracked at module scope so re-imports under HMR can detach the previous
@@ -311,7 +312,7 @@ export const useSettingsStore = defineStore('settings', () => {
     // logs enabled before the user opens the settings tab already
     // respect it. Fire-and-forget; the backend has a safe empty fallback.
     SetDefaultSessionLogDir(settings.value.terminal.sessionLogDir || '').catch(() => {})
-    setLocale(settings.value.language)
+    void setLocale(settings.value.language)
   }
 
   // Reload settings after the credential store is unlocked (e.g. after a
@@ -356,7 +357,7 @@ export const useSettingsStore = defineStore('settings', () => {
     applyUiRadius()
     applyTheme()
     applyThemeColorPreset()
-    setLocale(settings.value.language)
+    void setLocale(settings.value.language)
   }
 
   async function refreshAvailableShells() {
@@ -416,7 +417,7 @@ export const useSettingsStore = defineStore('settings', () => {
 
   function updateLanguage(value: AppSettings['language']) {
     settings.value.language = value
-    setLocale(value)
+    void setLocale(value)
     save()
   }
 
@@ -651,6 +652,7 @@ function mergeSettings(loaded: AppSettings): AppSettings {
     terminal: {
       ...DEFAULT_SETTINGS.terminal,
       ...loaded.terminal,
+      highlightColors: normalizeHighlightColors(loaded.terminal?.highlightColors),
       followTerminalPath: loaded.terminal?.followTerminalPath ?? DEFAULT_SETTINGS.terminal.followTerminalPath,
       theme: (loaded.terminal?.theme as string) === 'dark' || (loaded.terminal?.theme as string) === 'light'
         ? DEFAULT_SETTINGS.terminal.theme
@@ -690,6 +692,7 @@ function mergeSettings(loaded: AppSettings): AppSettings {
     showTabShortcutHints: loaded.showTabShortcutHints ?? DEFAULT_SETTINGS.showTabShortcutHints,
     showTrayIcon: loaded.showTrayIcon ?? DEFAULT_SETTINGS.showTrayIcon,
     minimizeToTray: loaded.minimizeToTray ?? DEFAULT_SETTINGS.minimizeToTray,
+    closeToTray: loaded.closeToTray ?? DEFAULT_SETTINGS.closeToTray,
     hostListMenuStyle: loaded.hostListMenuStyle || DEFAULT_SETTINGS.hostListMenuStyle,
     connectionsDisplayMode: loaded.connectionsDisplayMode === 'compact' ? 'compact' : 'full',
     quickCommandsDisplayMode: loaded.quickCommandsDisplayMode === 'list' ? 'list' : 'buttons',
@@ -699,18 +702,13 @@ function mergeSettings(loaded: AppSettings): AppSettings {
     },
     newTabAction: loaded.newTabAction || DEFAULT_SETTINGS.newTabAction,
     // Per-key merge so a settings.json written before a view existed (or
-    // with a key dropped) still gets the default for that view.
-    sidebarTabs: {
-      ...DEFAULT_SETTINGS.sidebarTabs,
-      ...(loaded.sidebarTabs || {})
-    },
+    // with a key dropped) still gets the default for that view. Keys for
+    // removed views are dropped rather than carried along.
+    sidebarTabs: mergeKnownViewMap(loaded.sidebarTabs, DEFAULT_SETTINGS.sidebarTabs),
     // Dock layout: per-key merge like sidebarTabs; the tab order is
     // validated against known view ids and backfilled with any missing
     // views (orderedViews computes the append at read time).
-    panelLocations: {
-      ...DEFAULT_SETTINGS.panelLocations,
-      ...(loaded.panelLocations || {})
-    },
+    panelLocations: mergeKnownViewMap(loaded.panelLocations, DEFAULT_SETTINGS.panelLocations),
     panelOrder: (loaded.panelOrder || []).filter(v =>
       Object.keys(DEFAULT_SETTINGS.panelLocations).includes(v)
     ),
@@ -719,6 +717,16 @@ function mergeSettings(loaded: AppSettings): AppSettings {
     // or hand-edited ones).
     startPage: mergeStartPage(loaded.startPage)
   }
+}
+
+// Keep only entries whose view id still exists in the defaults; stale keys
+// from removed views would otherwise inflate the dock tab counts.
+function mergeKnownViewMap<T>(loaded: Record<string, T> | undefined, defaults: Record<string, T>): Record<string, T> {
+  const out: Record<string, T> = { ...defaults }
+  for (const [key, value] of Object.entries(loaded || {})) {
+    if (key in defaults) out[key] = value
+  }
+  return out
 }
 
 function mergeStartPage(loaded: AppSettings['startPage']): AppSettings['startPage'] {

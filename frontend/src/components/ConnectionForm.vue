@@ -556,6 +556,10 @@
                   <el-switch v-model="form.agentForwarding" />
                   <span class="field-hint hint-after-switch">{{ t('conn.agentForwardingDesc') }}</span>
                 </el-form-item>
+                <el-form-item v-if="form.type === 'ssh'" :label="t('conn.sshDiscovery')">
+                  <el-switch v-model="form.sshDiscoveryEnabled" />
+                  <span class="field-hint hint-after-switch">{{ t('conn.sshDiscoveryDesc') }}</span>
+                </el-form-item>
                 <div v-if="form.type === 'ssh'" class="inline-pair-row">
                   <el-form-item :label="t('conn.sshKeepAlive')">
                     <el-switch v-model="sshKeepAliveOn" />
@@ -1339,7 +1343,7 @@ const visible = computed({
 // see plugins configured after launch.
 watch(visible, (v) => {
   if (v) reloadJdbcPlugins()
-})
+}, { immediate: true })
 
 // Dismissal bookkeeping: close routed through save/connect/connectOnly is
 // "handled" (the host already cleared its state); any other close — cancel
@@ -1357,7 +1361,7 @@ watch(visible, (v) => {
   } else if (!handled) {
     emit('cancel')
   }
-})
+}, { immediate: true })
 
 // Fires after the close transition finishes, so the reset below can't flash
 // default values (port 22, no group) while the dialog is still fading out.
@@ -1372,20 +1376,6 @@ function onDialogClosed() {
 }
 
 const hostInputRef = ref<InstanceType<typeof ElInput> | null>(null)
-
-watch(visible, (val) => {
-  if (val) {
-    testStatus.value = 'idle'
-    passwordInputKey.value++
-    // Apply group on open: the defaultGroupId watch won't fire when the value
-    // is unchanged, so restore it here to avoid losing the group on the second
-    // consecutive create within the same group.
-    if (!props.editConfig) {
-      selectedGroupId.value = props.defaultGroupId
-      form.groupId = props.defaultGroupId
-    }
-  }
-})
 
 function onDialogOpened() {
   // Every open starts collapsed: the SQL extra-types grid never carries over
@@ -1524,6 +1514,7 @@ const form = reactive<ConnectionConfig>({
   fileTransferProto: 'sftp' as 'sftp' | 'scp' | 'none',
   x11Forwarding: false,
   agentForwarding: false,
+  sshDiscoveryEnabled: true,
   sshKeepAliveEnabled: null as boolean | null,
   sshKeepAliveInterval: 0,
   ftpEncryption: 'none',
@@ -1708,6 +1699,23 @@ watch([rdpCustomWidth, rdpCustomHeight], ([w, h]) => {
 
 const selectedGroupId = ref<string | undefined>(undefined)
 
+// Runs immediately when the dialog mounts already open, so it must sit after
+// form and selectedGroupId are initialized (otherwise touching them throws a
+// temporal-dead-zone ReferenceError inside the watcher).
+watch(visible, (val) => {
+  if (val) {
+    testStatus.value = 'idle'
+    passwordInputKey.value++
+    // Apply group on open: the defaultGroupId watch won't fire when the value
+    // is unchanged, so restore it here to avoid losing the group on the second
+    // consecutive create within the same group.
+    if (!props.editConfig) {
+      selectedGroupId.value = props.defaultGroupId
+      form.groupId = props.defaultGroupId
+    }
+  }
+}, { immediate: true })
+
 // Tree data for el-tree-select
 interface TreeOption {
   value: string
@@ -1833,6 +1841,7 @@ watch(() => props.editConfig, (config) => {
     // Older connections predate the tier field; they get the default tier.
     form.rdpQuality = config.rdpQuality ?? 'balanced'
     form.agentForwarding = config.agentForwarding ?? false
+    form.sshDiscoveryEnabled = config.sshDiscoveryEnabled ?? true
     // Existing SSH connections without the field default to SFTP (old behavior).
     form.fileTransferProto = config.fileTransferProto ?? 'sftp'
     // Redis key separator defaults to ":" (empty from old connections = ":").
@@ -1888,7 +1897,7 @@ watch(() => props.defaultGroupId, (gid) => {
     selectedGroupId.value = gid
     form.groupId = gid
   }
-})
+}, { immediate: true })
 
 // Auto-switch default port when changing type
 watch(() => form.type, (newType) => {
@@ -2027,6 +2036,7 @@ function resetForm() {
   form.fileTransferProto = 'sftp'
   form.x11Forwarding = false
   form.agentForwarding = false
+  form.sshDiscoveryEnabled = true
   form.sshKeepAliveEnabled = null
   form.sshKeepAliveInterval = 0
   form.ftpEncryption = 'none'
@@ -2298,6 +2308,7 @@ function normalizeForm(): ConnectionConfig {
   if (normalized.type !== 'ssh' && normalized.type !== 'telnet' && normalized.type !== 'local') {
     normalized.termType = undefined
   }
+  if (normalized.type !== 'ssh') normalized.sshDiscoveryEnabled = undefined
   // SSH keepalive only applies to the SSH-transport types (mosh is UDP, the
   // tunnel keeps its hops' configs); strip it elsewhere for clean JSON.
   if (!['ssh', 'sftp', 'scp', 'x11-desktop'].includes(normalized.type)) {

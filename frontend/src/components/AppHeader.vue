@@ -41,7 +41,6 @@
       <TabsList
         @close-tab="(id: string) => emit('close-tab', id)"
         @close-tab-batch="(ids: string[]) => emit('close-tab-batch', ids)"
-        @toggle-ai-lock="(panelId: string) => emit('toggle-ai-lock', panelId)"
         @tab-dragstart="(e: DragEvent, tabId: string) => emit('tab-dragstart', e, tabId)"
         @new-local-terminal="emit('new-local-terminal')"
       />
@@ -264,7 +263,7 @@
           <MenuItem v-if="features.enabled('firewall')" iconic :icon="Shield" @click="openFirewall">{{ t('firewall.title') }}</MenuItem>
           <!-- Tunnels bind their forward ports on the worker host, which a
                browser user cannot reach — desktop-only. -->
-          <MenuItem v-if="!webServerMode" iconic :icon="Waypoints" @click="openCategory('tunnels')">{{ t('settings.tunnels') }}</MenuItem>
+          <MenuItem v-if="!webServerMode" iconic :icon="ArrowRightLeft" @click="openCategory('tunnels')">{{ t('settings.tunnels') }}</MenuItem>
         </MenuSubmenu>
 
         <!-- 开发者工具箱：JSON 格式化 / 哈希与编码 -->
@@ -274,7 +273,7 @@
         <MenuSubmenu :label="t('menu.ai')" :icon="Sparkles">
           <MenuItem iconic :icon="Bot" @click="openCategory('ai')">{{ t('settings.ai') }}</MenuItem>
           <MenuItem iconic :icon="WandSparkles" @click="openCategory('skills')">{{ t('settings.skills') }}</MenuItem>
-          <MenuItem iconic :icon="SquareTerminal" @click="openCategory('commands')">{{ t('settings.commands') }}</MenuItem>
+          <MenuItem iconic :icon="SquareSlash" @click="openCategory('commands')">{{ t('settings.commands') }}</MenuItem>
           <!-- MCP features have no mobile backend; the built-in MCP server is
                also hidden in server deployments (binds a worker loopback port). -->
           <MenuItem v-if="!isMobilePlatform(platform) && features.enabled('mcpClientProcess')" iconic :icon="Plug" @click="openCategory('mcp-client')">{{ t('settings.mcpClient') }}</MenuItem>
@@ -298,8 +297,8 @@
         <MenuItem v-if="!isMobilePlatform(platform) && features.enabled('update')" iconic :icon="RefreshCw" @click="checkUpdate">{{ t('settings.checkUpdate') }}</MenuItem>
       </Menu>
 
-      <ImportDialog v-model:visible="showImportDialog" />
-      <ExportDialog v-model:visible="showExportDialog" />
+      <ImportDialog v-if="importDialogMounted" v-model:visible="showImportDialog" />
+      <ExportDialog v-if="exportDialogMounted" v-model:visible="showExportDialog" />
     </div>
 
     <!-- Web edition account menu: renders nothing unless /api/web/mode reports
@@ -320,8 +319,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, h } from 'vue'
-import { Menu as MenuIcon, Check, Monitor, Moon, Sun, Palette, Terminal, Languages, Plug, Network, Wrench, Sparkles, FolderInput, FolderOutput, Settings, Cloud, Info, RefreshCw, KeyRound, Route, Radar, Server, RadioTower, Shield, Waypoints, Bot, WandSparkles, SquareTerminal, ServerCog, Plus, Unplug } from '@lucide/vue'
+import { ref, computed, watch, onMounted, onUnmounted, h, defineAsyncComponent } from 'vue'
+import { Menu as MenuIcon, Check, Monitor, Moon, Sun, Palette, Terminal, Languages, Plug, Network, Wrench, Sparkles, FolderInput, FolderOutput, Settings, Cloud, Info, RefreshCw, KeyRound, Route, Radar, Server, RadioTower, Shield, ArrowRightLeft, Bot, WandSparkles, SquareSlash, ServerCog, Plus, Unplug } from '@lucide/vue'
 import LanguageGlyph from './icons/LanguageGlyph.vue'
 import { ElMessageBox, ElCheckbox } from 'element-plus'
 import type { CheckboxValueType } from 'element-plus'
@@ -344,8 +343,10 @@ import { detectPlatformSync, isMobilePlatform, isPhoneLayout } from '../utils/pl
 import WindowControls from './WindowControls.vue'
 import PanelToggleIcon from './icons/PanelToggleIcon.vue'
 import TabsList from './TabsList.vue'
-import ImportDialog from './ImportDialog.vue'
-import ExportDialog from './ExportDialog.vue'
+import { useLazyMount } from '../composables/useLazyMount'
+
+const ImportDialog = defineAsyncComponent(() => import('./ImportDialog.vue'))
+const ExportDialog = defineAsyncComponent(() => import('./ExportDialog.vue'))
 import WebAccountMenu from './WebAccountMenu.vue'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
@@ -431,6 +432,8 @@ function closeSettingsMenu() {
 // ── 导入 / 导出（对话框自包含，菜单关闭后由对话框接管） ──
 const showImportDialog = ref(false)
 const showExportDialog = ref(false)
+const importDialogMounted = useLazyMount(showImportDialog)
+const exportDialogMounted = useLazyMount(showExportDialog)
 
 function openImport() {
   closeSettingsMenu()
@@ -575,7 +578,6 @@ const emit = defineEmits<{
   'close-tab': [id: string]
   'close-tab-batch': [ids: string[]]
   'disconnect-mcp-session': [id: string]
-  'toggle-ai-lock': [panelId: string]
   'tab-dragstart': [e: DragEvent, tabId: string]
   'new-local-terminal': []
 }>()
@@ -694,7 +696,7 @@ async function saveWindowState() {
 }
 
 async function onClose() {
-  if (platform.value === 'windows' && localStateStore.state.closeToTray) {
+  if (platform.value === 'windows' && settingsStore.settings.closeToTray) {
     await saveWindowState()
     Window.Hide()
     return

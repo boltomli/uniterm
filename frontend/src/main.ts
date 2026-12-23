@@ -43,9 +43,15 @@ app.use(pinia)
 // with the app construction below. Sync locale from navigator (default
 // 'system' → navigator.language, zero IPC); init() re-resolves with the
 // persisted preference once loaded.
-const localeReady = setLocale('system')
-
 const settingsStore = useSettingsStore()
+// Load the active locale chunk before mount (default 'system' → resolves from
+// navigator.language, zero IPC) so the first paint is already in the user's
+// language; init() re-resolves with the persisted preference once loaded.
+// Not a top-level await: blocking module completion delays the page load event
+// and Wails' window Show(). The promise chain only defers mount until the
+// locale chunks are ready, and falls back to mounting even if that load fails.
+const mountApp = () => app.mount('#app')
+setLocale('system').then(mountApp, mountApp)
 // Fire settings init without awaiting: top-level await here used to block the
 // module's completion, which delayed the page load event, which delayed Wails'
 // window Show() — seconds of dock-icon-but-no-window on slow first paint. All
@@ -53,13 +59,6 @@ const settingsStore = useSettingsStore()
 // themselves once init lands. applyTheme() on the loaded defaults runs before
 // mount anyway (init() calls it synchronously after its awaits settle).
 settingsStore.init()
-
-// Wait for the locale chunks only (a few tens of kB from the embedded asset
-// server — no IPC), so the first paint is already in the user's language
-// instead of flashing English. Everything else stays non-blocking.
-await localeReady
-
-app.mount('#app')
 
 // Global IME guard: swallow keydown/keyup events consumed by an IME
 // composition (e.g. Enter confirming a candidate word) before any

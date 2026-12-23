@@ -28,6 +28,7 @@
         class="tab-type-icon"
         :class="{ 'ai-locked-icon': isAILocked }"
         :style="tab.locked || isAILocked ? undefined : { color: tabIconColor }"
+        :title="isAILocked ? t('terminal.aiOccupied') : undefined"
       />
       <span
         v-if="isOutputLogOn"
@@ -105,9 +106,6 @@
            top-level menu short; hidden entirely when every child is hidden. -->
       <MenuSubmenu v-if="hasTabMenu" :label="t('tab.tabMenu')" :icon="PanelTop">
         <MenuItem v-if="hasServerHost" iconic :icon="Copy" @click="copyHostAddress">{{ t('tab.copyHostAddress') }}</MenuItem>
-        <MenuItem v-if="tab.type === 'terminal'" iconic :icon="Lock" :shortcut="menuShortcut('lockAI')" @click="toggleAiLock">
-          {{ isAILocked ? t('terminal.aiLocked') : t('terminal.lockAI') }}
-        </MenuItem>
         <MenuItem v-if="tab.type !== 'start' && tab.type !== 'settings' && tab.type !== 'netscan'" iconic :icon="Pencil" @click="startEdit">{{ t('tab.rename') }}</MenuItem>
         <MenuItem v-if="hasLocatableConnection" iconic :icon="LocateFixed" @click="locateHost">{{ t('tab.locate') }}</MenuItem>
         <MenuItem v-if="tab.type !== 'start' && tab.type !== 'settings' && tab.type !== 'netscan'" iconic :icon="tab.locked ? Unlock : Lock" @click="toggleLock">
@@ -195,7 +193,7 @@ import { useSettingsStore } from '../stores/settingsStore'
 import { useCompanionStore } from '../stores/companionStore'
 import { formatKeyBinding, tabDigitShortcutPrefix, formatDigitShortcut } from '../composables/useKeyboardShortcuts'
 import type { ShortcutAction } from '../types/settings'
-import { useK8sStore } from '../stores/k8sStore'
+import { useK8sConnStatusStore } from '../stores/k8sConnStatusStore'
 import { useContainerStore } from '../stores/containerStore'
 import { useI18n } from '../i18n'
 import { useOutputLog } from '../composables/useOutputLog'
@@ -233,13 +231,12 @@ const emit = defineEmits<{
   activate: [id: string]
   close: [id: string]
   closeBatch: [ids: string[]]
-  toggleAiLock: [panelId: string]
 }>()
 
 const tabStore = useTabStore()
 const panelStore = usePanelStore()
 const sessionStore = useSessionStore()
-const k8sStore = useK8sStore()
+const k8sConnStatusStore = useK8sConnStatusStore()
 
 // OSC 9;4 progress (state 0 = "no progress", rendered as nothing).
 const activeProgress = computed(() => {
@@ -381,7 +378,6 @@ const tabIconColor = computed(() => {
 
 const isAILocked = computed(() => {
   if (props.tab.type === 'workspace') {
-    if (tabStore.aiLockedPanelIds.size === 0) return false
     return props.tab.panelIds.some(id => tabStore.isPanelAILocked(id))
   }
   if (props.tab.type !== 'terminal') return false
@@ -429,7 +425,7 @@ const hasActiveTransfers = computed(() => {
     if (companionKey) keys.push(companionKey)
   }
   return keys.some(k =>
-    panelStore.getTransferTasks(k).some(t => t.status === 'running' || t.status === 'paused'))
+    panelStore.peekTransferTasks(k).some(t => t.status === 'running' || t.status === 'paused'))
 })
 
 const isDisconnected = computed(() => {
@@ -448,7 +444,7 @@ const isDisconnected = computed(() => {
   // k8s main tab has no session; its connect status comes from the k8s store
   // (grey while connecting / on error).
   if (props.tab.type === 'k8s') {
-    const s = k8sStore.getConnStatus((props.tab as any).connectionId)
+    const s = k8sConnStatusStore.getConnStatus((props.tab as any).connectionId)
     return s === 'connecting' || s === 'error'
   }
   // container tab likewise has no panel session; its status lives in containerStore
@@ -659,13 +655,6 @@ function toggleBroadcastTarget() {
     tabStore.disableBroadcastForTab(props.tab.id)
   } else {
     tabStore.enableBroadcastForTab(props.tab.id)
-  }
-  closeContextMenu()
-}
-
-function toggleAiLock() {
-  if (props.tab.type === 'terminal') {
-    emit('toggleAiLock', props.tab.panelId)
   }
   closeContextMenu()
 }

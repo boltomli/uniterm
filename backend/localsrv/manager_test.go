@@ -18,9 +18,16 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// newTestManager returns a Manager bound to IPv4 loopback so test binaries
+// never open wildcard sockets that trigger OS firewall prompts.
+func newTestManager() *Manager {
+	// TestMain pins bindHost to loopback for the whole package.
+	return NewManager()
+}
+
 func startForwardTestSSH(t *testing.T) (*Manager, string, string) {
 	t.Helper()
-	m := NewManager()
+	m := newTestManager()
 	port := freePort(t)
 	id, err := m.StartSSHServer(SSHConfig{RootDir: t.TempDir(), Port: port, Username: "user", Password: "pass"})
 	if err != nil {
@@ -178,7 +185,7 @@ func TestTftpPlainWRQ512(t *testing.T) {
 	for _, size := range []int{1024, 1200, 1337, 4096, 2000} {
 		t.Run(fmt.Sprintf("size=%d", size), func(t *testing.T) {
 			root := t.TempDir()
-			mgr := NewManager()
+			mgr := newTestManager()
 			l, _ := net.ListenPacket("udp", "127.0.0.1:0")
 			port := l.LocalAddr().(*net.UDPAddr).Port
 			l.Close()
@@ -288,7 +295,7 @@ func plainWrq(t *testing.T, port int, name string, payload []byte) error {
 // stalled part-way through the upload.
 func TestTftpWriteMultiBlock(t *testing.T) {
 	root := t.TempDir()
-	mgr := NewManager()
+	mgr := newTestManager()
 
 	// find a free port
 	l, _ := net.ListenPacket("udp", "127.0.0.1:0")

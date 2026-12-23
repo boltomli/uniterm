@@ -8,13 +8,18 @@ import { computed, watch } from 'vue'
 const { runtimeState } = vi.hoisted(() => ({
   runtimeState: {
     dataHandler: null as null | ((ev: any) => void),
+    statusHandler: null as null | ((ev: any) => void),
   },
 }))
 vi.mock('@wailsio/runtime', () => ({
   Events: {
     On: vi.fn((name: string, handler: (ev: any) => void) => {
       if (name === 'session:data') runtimeState.dataHandler = handler
-      return () => { if (name === 'session:data') runtimeState.dataHandler = null }
+      if (name === 'session:status') runtimeState.statusHandler = handler
+      return () => {
+        if (name === 'session:data') runtimeState.dataHandler = null
+        if (name === 'session:status') runtimeState.statusHandler = null
+      }
     }),
     Off: vi.fn(),
   },
@@ -276,5 +281,67 @@ describe('sessionStore reactivity boundary (F-019 buffer)', () => {
     expect(store.sessions.has(id)).toBe(false)
     expect(store.getChunkCount(id)).toBe(0)
     expect(store.getData(id)).toBe('')
+  })
+})
+
+describe('sessionStore late events after close', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  function emitData(id: string, data: string) {
+    runtimeState.dataHandler?.({ data: { id, data } })
+  }
+
+  function emitStatus(id: string, status: string) {
+    runtimeState.statusHandler?.({ data: { id, status } })
+  }
+
+  it('does not resurrect a removed session when late output arrives', () => {
+    const store = useSessionStore()
+    const id = 'closed-late-data'
+    store.initSession(id)
+    store.appendData(id, 'before close')
+    store.removeSession(id)
+
+    emitData(id, 'Connection closed by remote host.')
+
+    expect(store.sessions.has(id)).toBe(false)
+    expect(store.getChunkCount(id)).toBe(0)
+  })
+
+  it('does not resurrect a removed session when a late status event arrives', () => {
+    const store = useSessionStore()
+    const id = 'closed-late-status'
+    store.initSession(id)
+    store.removeSession(id)
+
+    emitStatus(id, 'disconnected')
+
+    expect(store.sessions.has(id)).toBe(false)
+  })
+
+  it('clears the close tombstone when a session is re-initialised', () => {
+    const store = useSessionStore()
+    const id = 'closed-reinit'
+    store.initSession(id)
+    store.removeSession(id)
+
+    store.initSession(id)
+    emitData(id, 'fresh output')
+
+    expect(store.sessions.has(id)).toBe(true)
+    expect(store.getData(id)).toBe('fresh output')
+  })
+
+  it('still accepts session events for unknown live sessions', () => {
+    const store = useSessionStore()
+    const id = 'live-auto-created'
+    emitData(id, 'first chunk')
+    emitStatus(id, 'connected')
+
+    expect(store.sessions.has(id)).toBe(true)
+    expect(store.getStatus(id)).toBe('connected')
+    expect(store.getData(id)).toBe('first chunk')
   })
 })

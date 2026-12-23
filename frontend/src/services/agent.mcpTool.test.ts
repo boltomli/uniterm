@@ -44,6 +44,11 @@ vi.mock('../stores/tabStore', () => ({
     getAILockedPanel: vi.fn().mockReturnValue(null),
     getAILockedPanels: vi.fn().mockReturnValue([]),
     addAILockedPanel: vi.fn(),
+    getActivePanelId: vi.fn().mockReturnValue('panel-1'),
+    tabs: [],
+    getAIPanelOwner: vi.fn().mockReturnValue(null),
+    acquireAILocks: vi.fn().mockReturnValue({ ok: true }),
+    releaseAILocks: vi.fn(),
     activeTab: { type: 'terminal', panelId: 'panel-1' },
   })),
 }))
@@ -115,6 +120,9 @@ function remoteTool(trusted: boolean) {
 describe('F-03: external MCP client tools require confirmation', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    // The store is multi-session now: a conversation needs an active session
+    // before any run starts.
+    useAIStore().createSession()
     vi.clearAllMocks()
     h.remoteTools = [remoteTool(false)]
     h.toolUseQueue = []

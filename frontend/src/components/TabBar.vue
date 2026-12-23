@@ -21,7 +21,6 @@
           :progress="tabStore.getTabProgress(tab.id)"
           @activate="setActiveTab"
           @close="closeTab"
-          @toggle-ai-lock="onToggleAiLock"
           @dragstart="onTabDragStart($event, tab.id)"
           @dragover.prevent="onTabDragOver($event, index)"
           @dragleave="onTabDragLeave"
@@ -125,7 +124,7 @@ async function closeTab(id: string) {
     // Check for active transfers
     let activeCount = 0
     for (const pid of panelIds) {
-      const tasks = panelStore.getTransferTasks(pid)
+      const tasks = panelStore.peekTransferTasks(pid)
       activeCount += tasks.filter(t => t.status === 'running' || t.status === 'paused').length
     }
 
@@ -144,7 +143,7 @@ async function closeTab(id: string) {
       for (const pid of panelIds) {
         const panel = panelStore.getPanel(pid)
         if (!panel?.sessionId) continue
-        const tasks = panelStore.getTransferTasks(pid)
+        const tasks = panelStore.peekTransferTasks(pid)
         for (const task of tasks) {
           if (task.status === 'running' || task.status === 'paused') {
             try { await SftpCancelTransfer(panel.sessionId, task.id) } catch {}
@@ -163,18 +162,10 @@ async function closeTab(id: string) {
   }
 
   const panelIds = tabStore.closeTab(id)
-  panelIds.forEach(pid => panelStore.removePanel(pid))
+  panelIds.forEach(pid => { tabStore.releaseAIPanelLock(pid); panelStore.removePanel(pid) })
 
   if (desktopSessionId) {
     CloseSession(desktopSessionId).catch(() => {})
-  }
-}
-
-function onToggleAiLock(panelId: string) {
-  if (tabStore.isPanelAILocked(panelId)) {
-    tabStore.removeAILockedPanel(panelId)
-  } else {
-    tabStore.addAILockedPanel(panelId)
   }
 }
 

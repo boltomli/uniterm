@@ -110,15 +110,12 @@
             <span class="result-count">
               {{ filteredTableData.length }}{{ resultFilter ? ` / ${tableData.length}` : '' }} {{ t('db.rows') }}
             </span>
-            <el-pagination
-              background
-              layout="sizes, prev, pager, next"
+            <SimplePagination
               :page-sizes="[10, 20, 50, 100]"
               :page-size="queryLimit"
               :total="totalDocs"
               :current-page="currentPage"
               :pager-count="5"
-              size="small"
               @size-change="onPageSizeChange"
               @current-change="onPageChange"
             />
@@ -230,6 +227,7 @@ import type { MongoIndexInfo, MongoQueryResult } from '../types/mongodb'
 // CodeMirror (SyntaxEditor) is the heaviest editor dependency — only loaded
 // when this view actually opens.
 const SyntaxEditor = defineAsyncComponent(() => import('./SyntaxEditor.vue'))
+import SimplePagination from './SimplePagination.vue'
 
 defineOptions({ name: 'MongoDBCollectionView' })
 
@@ -767,19 +765,7 @@ watch(() => [props.dbName, props.collectionName], () => {
   color: var(--text-secondary);
   white-space: nowrap;
 }
-.result-footer :deep(.el-pager li.is-active) {
-  background-color: var(--accent);
-  color: var(--on-accent);
-}
-.result-footer :deep(.el-pager li:hover) {
-  color: var(--accent);
-}
-.result-footer :deep(.el-pagination .el-select .el-input.is-focus .el-input__wrapper) {
-  box-shadow: 0 0 0 1px var(--accent) inset;
-}
-.result-footer :deep(.el-select__input) {
-  color: var(--text-primary);
-}
+
 
 .indexes-section {
   flex: 1;

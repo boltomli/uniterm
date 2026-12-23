@@ -228,10 +228,7 @@ func (m *Manager) StartWebDAVServer(cfg WebDAVConfig) (string, error) {
 		wd.ServeHTTP(w, r)
 	})
 
-	srv := &http.Server{
-		Addr:    fmt.Sprintf(":%d", cfg.Port),
-		Handler: handler,
-	}
+	srv := newLocalHTTPServer(listenAddr(cfg.Port), handler)
 
 	ln, err := listen(ctx, srv.Addr)
 	if err != nil {

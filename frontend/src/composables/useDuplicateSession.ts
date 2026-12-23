@@ -218,6 +218,7 @@ export function useDuplicateSession() {
     const workspace = tabStore.convertTerminalTabToWorkspace(tab.id)
     if (!workspace) {
       if (info) CloseSession(info.id).catch(() => {})
+      tabStore.releaseAIPanelLock(newPanel.id)
       panelStore.removePanel(newPanel.id)
       return
     }

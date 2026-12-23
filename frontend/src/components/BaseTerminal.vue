@@ -70,6 +70,9 @@
       <MenuItem iconic :icon="ClipboardPaste" :shortcut="menuShortcut('paste')" @click="menu.pasteFromClipboard">
         {{ t('common.paste') }}
       </MenuItem>
+      <MenuItem v-if="props.mode === 'ssh' || props.mode === 'local'" iconic :icon="ImagePlus" @click="onUploadImageMenu">
+        {{ t('terminal.uploadImageAndPaste') }}
+      </MenuItem>
       <MenuItem iconic :icon="BoxSelect" @click="menu.selectAll">
         {{ t('terminal.selectAll') }}
       </MenuItem>
@@ -180,11 +183,13 @@ import type { Terminal } from '@xterm/xterm'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { createDisposeBag } from '../utils/disposeBag'
 import '@xterm/xterm/css/xterm.css'
-import { SessionResize, SessionEndZmodem, SessionPauseOutput, SessionResumeOutput } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { SessionResize, SessionEndZmodem, SessionPauseOutput, SessionResumeOutput, PasteClipboardImage } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { queuedSessionWrite as queueRawSessionWrite } from '../services/sessionWriter'
 import { observeCommandInput, updateCommandWraps, getTerminalSelection } from '../services/terminalCommandWrap'
+import { backendErrorText } from '../utils/backendError'
 import { WriteFileBase64, SaveFileDialog } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { useNativeFileDrop } from '../composables/useFilePanel'
+import { utf8ToBase64 } from '../utils/base64'
 import { connectFileMenuKey } from '../utils/fileTransferUtils'
 import { isMobilePlatform, detectPlatformSync } from '../utils/platform'
 import { tryAndroidSave } from '../utils/androidSave'
@@ -252,7 +257,7 @@ import { commandFromScreenLine } from '../services/passwordPrompt'
 import { getSessionRecorder, maybeWarnSensitive } from '../services/terminalRecorder'
 import { Events } from '@wailsio/runtime'
 import type { ISearchOptions } from '@xterm/addon-search'
-import { CaseSensitive, ChevronUp, ChevronDown, Regex, WholeWord, X, Copy, TextSelect, ClipboardCopy, ClipboardPaste, BoxSelect, Sparkles, Search, Eye, ListOrdered, Clock, Eraser, RotateCcw, Trash2, Download, FileText, FolderOpen, Upload, ArrowLeftRight, Activity, CirclePlay, CircleStop, ListVideo } from '@lucide/vue'
+import { CaseSensitive, ChevronUp, ChevronDown, Regex, WholeWord, X, Copy, TextSelect, ClipboardCopy, ClipboardPaste, ImagePlus, BoxSelect, Sparkles, Search, Eye, ListOrdered, Clock, Eraser, RotateCcw, Trash2, Download, FileText, FolderOpen, Upload, ArrowLeftRight, Activity, CirclePlay, CircleStop, ListVideo } from '@lucide/vue'
 
 const props = defineProps<{
   mode: 'ssh' | 'sftp' | 'local'
@@ -508,6 +513,24 @@ let onTerminalPaste: ((e: Event) => void) | null = null
 let onTerminalInterrupt: ((e: Event) => void) | null = null
 let onVisibilityChange: (() => void) | null = null
 
+
+const pendingTimeouts = new Set<ReturnType<typeof setTimeout>>()
+
+function scheduleTimeout(fn: () => void, ms: number): ReturnType<typeof setTimeout> {
+  const timer = setTimeout(() => {
+    pendingTimeouts.delete(timer)
+    fn()
+  }, ms)
+  pendingTimeouts.add(timer)
+  return timer
+}
+
+function clearPendingTimeout(timer: ReturnType<typeof setTimeout> | null | undefined): void {
+  if (!timer) return
+  clearTimeout(timer)
+  pendingTimeouts.delete(timer)
+}
+
 let resizeTimer: ReturnType<typeof setTimeout> | null = null
 // Trailing resize for size changes observed while a resize gate (window
 // resize debounce / split drag / suppress window) was active. Separate from
@@ -651,7 +674,7 @@ function initZmodemService(sessionId: string) {
         // 等吞数据保护过期后再发送一次回车，确保 sz 已退出、bash 恢复前台后触发提示符
         const cancelUntil = Math.max(zmodemCancellingUntil, zmodemStore.getCancelUntil(sessionId))
         const remaining = Math.max(0, cancelUntil - Date.now())
-        setTimeout(() => {
+        scheduleTimeout(() => {
           queuedSessionWrite(sessionId, '\n')
         }, remaining + 100)
       }
@@ -687,7 +710,7 @@ async function disposeZmodemService(sessionId: string, resetDirection = true, en
     zmodemDirection = undefined
   }
   if (zmodemStartTimer) {
-    clearTimeout(zmodemStartTimer)
+    clearPendingTimeout(zmodemStartTimer)
     zmodemStartTimer = null
   }
   // A service that started binary mode also ends it, ordered after its pending
@@ -876,7 +899,7 @@ function mountGhostText() {
 // flicker on every character.
 function clearGhostText() {
   if (ghostTimer) {
-    clearTimeout(ghostTimer)
+    clearPendingTimeout(ghostTimer)
     ghostTimer = null
   }
   ghostShown = null
@@ -887,7 +910,7 @@ function clearGhostText() {
 // immediately so a moving line buffer never leaves stale text behind.
 function scheduleGhostText() {
   clearGhostText()
-  ghostTimer = setTimeout(() => {
+  ghostTimer = scheduleTimeout(() => {
     ghostTimer = null
     refreshGhostText()
   }, GHOST_SHOW_DELAY)
@@ -1137,16 +1160,6 @@ function focus() {
   terminal?.focus()
 }
 
-function toBase64(str: string): string {
-  const encoder = new TextEncoder()
-  const bytes = encoder.encode(str)
-  let binary = ''
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i])
-  }
-  return btoa(binary)
-}
-
 async function exportContent() {
   if (!terminal || exporting) return
   exporting = true
@@ -1166,7 +1179,7 @@ async function exportContent() {
       return
     }
     try {
-      const b64 = toBase64(content)
+      const b64 = utf8ToBase64(content)
       // Android: save through the system "save to" picker instead of the
       // (unsupported) native save dialog.
       const androidOutcome = await tryAndroidSave('terminal.txt', 'text/plain', b64)
@@ -1250,8 +1263,8 @@ function onWindowResize() {
     isResizing = true
     el.classList.add('resizing')
   }
-  if (resizeTimer) clearTimeout(resizeTimer)
-  resizeTimer = setTimeout(() => {
+  if (resizeTimer) clearPendingTimeout(resizeTimer)
+  resizeTimer = scheduleTimeout(() => {
     isResizing = false
     el.classList.remove('resizing')
     resize()
@@ -1265,11 +1278,11 @@ function onWindowResize() {
 // blank space below (issue #656). Bypass the isResizing gate so this cleanup
 // fit always runs, then resolve for a clean re-fit at the true container size.
 function onNativeResizeEnd() {
-  if (resizeTimer) clearTimeout(resizeTimer)
+  if (resizeTimer) clearPendingTimeout(resizeTimer)
   isResizing = false
   terminalRef.value?.classList.remove('resizing')
   reanchorImeAfterFocusChange()
-  resizeTimer = setTimeout(() => resize(), 100)
+  resizeTimer = scheduleTimeout(() => resize(), 100)
 }
 
 // WebView2's TSF client can be left detached from the caret by anything that
@@ -1339,12 +1352,12 @@ function onSplitResizeStart() {
 function onSplitResizeEnd() {
   splitResizing = false
   if (resizeTimer) {
-    clearTimeout(resizeTimer)
+    clearPendingTimeout(resizeTimer)
     resizeTimer = null
   }
   suppressResizeUntil = Date.now() + 200
   nextTick(() => {
-    setTimeout(() => {
+    scheduleTimeout(() => {
       void terminalRef.value?.offsetWidth
       resize()
     }, 0)
@@ -1436,9 +1449,7 @@ function handleTerminalKey(e: KeyboardEvent): boolean {
   if (isMac && e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && (e.key === 'v' || e.key === 'V') && e.type === 'keydown') {
     e.preventDefault()
     if (props.mode === 'ssh' || props.mode === 'local') {
-      readClipboardText().then(text => {
-        if (text) pasteToSession(text)
-      })
+      pasteClipboardToSession()
     }
     return false
   }
@@ -1897,9 +1908,9 @@ onMounted(() => {
               const later = term.buffer.active.getLine(absRow)?.translateToString(true) ?? ''
               const fromScreen = commandFromScreenLine(later)
               if (fromScreen.startsWith(line)) passwordOffer.recordCommand(fromScreen, { late: true })
-              else if (attempt < 3) setTimeout(() => tryLate(attempt + 1), 250 * (attempt + 1))
+              else if (attempt < 3) scheduleTimeout(() => tryLate(attempt + 1), 250 * (attempt + 1))
             }
-            setTimeout(() => tryLate(1), 150)
+            scheduleTimeout(() => tryLate(1), 150)
           }
         }
         if (/^(?:sudo\s+)?rz\b/.test(line)) {
@@ -1971,7 +1982,7 @@ onMounted(() => {
 
         // Defer suggestion update/close so SessionWrite is not blocked
         const wasVisible = suggestions.isVisible()
-        setTimeout(() => {
+        scheduleTimeout(() => {
           if (!terminalInput) return
           // The popup switch only hides the floating list; the items keep
           // building so the inline hint (own toggle) still works.
@@ -2053,7 +2064,7 @@ onMounted(() => {
   let lastSelectionText = ''
   terminal.onSelectionChange(() => {
     if (settingsStore.settings.terminal.selectionAction !== 'copy') return
-    setTimeout(() => {
+    scheduleTimeout(() => {
       const text = (terminal ? getTerminalSelection(terminal) : undefined)
       if (!text) {
         // Selection cleared: reset the dedup guard, or re-selecting the same
@@ -2096,11 +2107,9 @@ onMounted(() => {
     if (action !== 'paste') return
     event.preventDefault()
     event.stopPropagation()
-    readClipboardText().then(text => {
-      if (text && props.sessionId) {
-        pasteToSession(text)
-      }
-    })
+    if (props.sessionId && (props.mode === 'ssh' || props.mode === 'local')) {
+      pasteClipboardToSession()
+    }
   }
   document.addEventListener('auxclick', onTerminalAuxClick)
 
@@ -2185,8 +2194,8 @@ onMounted(() => {
       if (payload.data.includes('**') && ZMODEM_HEX_RE.test(payload.data)) {
         console.debug('[zmodem] header detected, entering transfer mode')
         isZmodemStarting = true
-        if (zmodemStartTimer) clearTimeout(zmodemStartTimer)
-        zmodemStartTimer = setTimeout(() => {
+        if (zmodemStartTimer) clearPendingTimeout(zmodemStartTimer)
+        zmodemStartTimer = scheduleTimeout(() => {
           isZmodemStarting = false
         }, 3000)
         const sid = props.sessionId
@@ -2362,9 +2371,7 @@ onMounted(() => {
     const detail = (e as CustomEvent).detail
     if (detail?.panelId && detail.panelId !== props.panelId) return
     if (props.mode === 'ssh' || props.mode === 'local') {
-      readClipboardText().then(text => {
-        if (text) pasteToSession(text)
-      })
+      pasteClipboardToSession()
     }
   }
   window.addEventListener('terminal:paste', onTerminalPaste)
@@ -2403,8 +2410,8 @@ onMounted(() => {
     // clears; harmless if another handler (window debounce, native resize
     // end) already fits at the settled size.
     if (isResizing || splitResizing || Date.now() < suppressResizeUntil) {
-      if (deferredResizeTimer) clearTimeout(deferredResizeTimer)
-      deferredResizeTimer = setTimeout(() => {
+      if (deferredResizeTimer) clearPendingTimeout(deferredResizeTimer)
+      deferredResizeTimer = scheduleTimeout(() => {
         deferredResizeTimer = null
         if (isResizing || splitResizing || Date.now() < suppressResizeUntil) return
         resize()
@@ -2413,8 +2420,8 @@ onMounted(() => {
     }
     const el = terminalRef.value
     if (!el) return
-    if (resizeTimer) clearTimeout(resizeTimer)
-    resizeTimer = setTimeout(() => resize(), 150)
+    if (resizeTimer) clearPendingTimeout(resizeTimer)
+    resizeTimer = scheduleTimeout(() => resize(), 150)
   })
   resizeObserver.observe(terminalRef.value)
 
@@ -2497,7 +2504,7 @@ onActivated(() => {
   // and returns true immediately afterwards.
   restoreSavedScroll()
   resize()
-  ;[0, 50, 150, 300, 600].forEach(d => setTimeout(() => {
+  ;[0, 50, 150, 300, 600].forEach(d => scheduleTimeout(() => {
     resize()
     restoreSavedScroll()
   }, d))
@@ -2615,7 +2622,7 @@ watch(() => props.sessionId, (newId, oldId) => {
     bindListeners?.()
     const delays = [200, 400, 600, 800, 1000, 1500, 2000]
     delays.forEach((delay) => {
-      setTimeout(() => resize(), delay)
+      scheduleTimeout(() => resize(), delay)
     })
   }
 })
@@ -2803,7 +2810,7 @@ onUnmounted(() => {
   // The terminal instance can outlive this component, so the overlay has to go
   // with the component or it would linger in the shared screen element.
   if (ghostTimer) {
-    clearTimeout(ghostTimer)
+    clearPendingTimeout(ghostTimer)
     ghostTimer = null
   }
   ghostText?.dispose()
@@ -2814,9 +2821,19 @@ onUnmounted(() => {
   intersectionObserver?.disconnect()
   touchPanStop()
   if (deferredResizeTimer) {
-    clearTimeout(deferredResizeTimer)
+    clearPendingTimeout(deferredResizeTimer)
     deferredResizeTimer = null
   }
+  if (resizeTimer) {
+    clearPendingTimeout(resizeTimer)
+    resizeTimer = null
+  }
+  if (zmodemStartTimer) {
+    clearPendingTimeout(zmodemStartTimer)
+    zmodemStartTimer = null
+  }
+  for (const timer of pendingTimeouts) clearTimeout(timer)
+  pendingTimeouts.clear()
 
   // Dispose per-component listeners BEFORE releasing terminal.
   // The terminal instance may outlive this component if another
@@ -2883,6 +2900,57 @@ onUnmounted(() => {
 })
 
 // Paste handling
+let imagePasteBusy = false
+
+function writeSessionPastedText(text: string) {
+  const sid = props.sessionId
+  if (!sid) return
+  const managed = getManagedTerminal(sid)
+  pasteWithScroll(
+    {
+      bracketedPasteMode: managed?.terminal.modes.bracketedPasteMode ?? false,
+      write: (payload) => queuedSessionWrite(sid, payload),
+      scrollToBottom: () => terminal?.scrollToBottom(),
+    },
+    text,
+  )
+}
+
+// Clipboard paste entry for ssh/local terminals: text wins when present,
+// otherwise an image on the clipboard is uploaded/staged and its shell path
+// is pasted.
+async function pasteClipboardToSession() {
+  if (props.mode !== 'ssh' && props.mode !== 'local') return
+  const text = await readClipboardText()
+  if (text) {
+    await pasteToSession(text)
+    return
+  }
+  await uploadClipboardImageToTerminal(false)
+}
+
+async function uploadClipboardImageToTerminal(explicit: boolean) {
+  const sid = props.sessionId
+  if (!sid || (props.mode !== 'ssh' && props.mode !== 'local')) return
+  if (webServerMode.value) return
+  if (imagePasteBusy) return
+  imagePasteBusy = true
+  try {
+    const result = await PasteClipboardImage(sid)
+    if (result?.hasImage && result.input) {
+      writeSessionPastedText(result.input)
+      msg.success(t('terminal.imagePasted'))
+    } else if (explicit) {
+      msg.info(t('terminal.noClipboardImage'))
+    }
+  } catch (e) {
+    msg.error(t('terminal.imagePasteFailed', { error: backendErrorText(e) }))
+  } finally {
+    imagePasteBusy = false
+    focus()
+  }
+}
+
 async function pasteToTerminal(text: string) {
   if (props.mode === 'sftp' && terminal) {
     // Multi-line paste protection (issue #1370): ask before writing several
@@ -3017,7 +3085,7 @@ function openMonitor() {
 // Terminal session recording list (cast replay) dialog visibility.
 // Cast v2 session recording. The recorder lives in a session-keyed registry
 // (survives component unmount); the raw output stream is fed centrally from
-// the headless mirror hook in terminalManager so background output is
+// sessionStore's global session:data listener so background output is
 // captured too. BaseTerminal only drives start/stop and the REC badge.
 const recordingActive = ref(getSessionRecorder(props.sessionId || '').isRecording())
 const recordingElapsed = ref('')
@@ -3086,6 +3154,15 @@ const menu = useTerminalMenu({
   onSelectAll: () => terminal?.selectAll(),
   clearSelection: () => terminal?.clearSelection(),
   openAt: (x, y) => terminalMenuRef.value?.openAt(x, y),
+  onPasteFromClipboard: async () => {
+    if (props.mode === 'ssh' || props.mode === 'local') {
+      await pasteClipboardToSession()
+    } else {
+      const text = await readClipboardText()
+      if (text) await pasteToTerminal(text)
+    }
+    focus()
+  },
   onPaste: async (text) => {
     if (props.mode === 'ssh' || props.mode === 'local') {
       await pasteToSession(text)
@@ -3108,6 +3185,11 @@ const terminalMenuVisible = computed({
   get: () => menu.menuVisible.value,
   set: (v: boolean) => { menu.menuVisible.value = v },
 })
+
+async function onUploadImageMenu() {
+  menu.closeMenu()
+  await uploadClipboardImageToTerminal(true)
+}
 
 defineExpose({
   getSelection,

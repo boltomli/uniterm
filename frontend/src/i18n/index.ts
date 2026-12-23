@@ -13,10 +13,9 @@ import en from './locales/en.json'
 type MessageTable = Record<string, string>
 
 // Every other locale is its own chunk, fetched on demand.
-const localeLoaders: Record<Locale, () => Promise<{ default: MessageTable }>> = {
+const localeLoaders: Record<Exclude<Locale, 'en'>, () => Promise<{ default: MessageTable }>> = {
   'zh-CN': () => import('./locales/zh-CN.json'),
   'zh-TW': () => import('./locales/zh-TW.json'),
-  en: () => import('./locales/en.json'),
   ja: () => import('./locales/ja.json'),
   ko: () => import('./locales/ko.json'),
   de: () => import('./locales/de.json'),
@@ -88,24 +87,35 @@ function resolveLocale(lang: Language): Locale {
 }
 
 const loads = new Map<Locale, Promise<void>>()
+const epLoaded = new Set<Locale>()
 
 // Fetches (once) the app table and the element-plus table for `loc`. A
 // failure leaves the locale unloaded: t() then falls back to English and
 // finally to the key, which is the same degradation a missing key has —
 // the promise itself never rejects so callers can await it unguarded.
 function loadLocale(loc: Locale): Promise<void> {
+  if (messages.value[loc] && epLoaded.has(loc)) return Promise.resolve()
   const inFlight = loads.get(loc)
   if (inFlight) return inFlight
 
   const load = (async () => {
     try {
-      const [msgs, ep] = await Promise.all([localeLoaders[loc](), epLocaleLoaders[loc]()])
-      messages.value = { ...messages.value, [loc]: msgs.default }
+      const ep = await epLocaleLoaders[loc]()
+      // English is bundled in the main chunk, so only fetch a table for the
+      // other locales.
+      if (loc !== 'en') {
+        const msgs = await localeLoaders[loc]()
+        messages.value = { ...messages.value, [loc]: msgs.default }
+      }
+      epLoaded.add(loc)
       // A slower load for a locale the user already switched away from must
       // not overwrite the table of the locale they switched to.
       if (currentLocale.value === loc) elementPlusLocale.value = ep.default
-    } catch {
-      // Handled by the fallbacks in translate().
+    } catch (err) {
+      // Keep the previous locale / English fallback; a later setLocale()
+      // retries because the failed load is not cached.
+      console.error(`[i18n] failed to load locale "${loc}"`, err)
+      loads.delete(loc)
     }
   })()
 

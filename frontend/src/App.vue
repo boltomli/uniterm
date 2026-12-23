@@ -16,7 +16,6 @@
       @close-tab="closeTab"
       @close-tab-batch="closeTabBatch"
       @disconnect-mcp-session="disconnectMcpSession"
-      @toggle-ai-lock="onToggleAiLock"
       @toggle-bottom-panel="onToggleBottomPanel"
       @tab-dragstart="onTabDragStart"
       @new-local-terminal="createNewTab"
@@ -30,50 +29,53 @@
       <div class="center-column">
       <div class="tab-area" :class="{ frameless: tabAreaFrameless }">
         <template v-if="activeTab">
-          <KeepAlive>
-            <TerminalTabContent
+          <KeepAlive :include="keepAliveInclude">
+            <component :is="getTabComponent(TerminalTabContent, activeTab.id)"
               v-if="activeTab.type === 'terminal'"
               :key="activeTab.id"
               :tab="activeTab"
               @close="closeTab"
             />
-            <SettingsTabContent
+            <component :is="getTabComponent(SettingsTabContent, activeTab.id)"
+              :key="activeTab.id"
               v-else-if="activeTab.type === 'settings'"
             />
-            <ToolsTabContent
+            <component :is="getTabComponent(ToolsTabContent, activeTab.id)"
+              :key="activeTab.id"
               v-else-if="activeTab.type === 'tools'"
             />
-            <WorkspaceContent
+            <component :is="getTabComponent(WorkspaceContent, activeTab.id)"
+              :key="activeTab.id"
               v-else-if="activeTab.type === 'workspace'"
               :tab="activeTab"
             />
-            <FileTabContent
+            <component :is="getTabComponent(FileTabContent, activeTab.id)"
               v-else-if="activeTab.type === 'sftp'"
               :key="activeTab.id"
               :panel-id="activeTab.panelId"
             />
-            <RDPTabContent
+            <component :is="getTabComponent(RDPTabContent, activeTab.id)"
               v-else-if="activeTab.type === 'rdp'"
               :key="activeTab.id"
               :panel-id="activeTab.panelId"
               :config="getPanelConfig(activeTab.panelId)"
               :session-id="getPanelSessionId(activeTab.panelId)"
             />
-            <VNCTabContent
+            <component :is="getTabComponent(VNCTabContent, activeTab.id)"
               v-else-if="activeTab.type === 'vnc'"
               :key="activeTab.id"
               :panel-id="activeTab.panelId"
               :config="getPanelConfig(activeTab.panelId)"
               :session-id="getPanelSessionId(activeTab.panelId)"
             />
-            <SPICETabContent
+            <component :is="getTabComponent(SPICETabContent, activeTab.id)"
               v-else-if="activeTab.type === 'spice'"
               :key="activeTab.id"
               :panel-id="activeTab.panelId"
               :config="getPanelConfig(activeTab.panelId)"
               :session-id="getPanelSessionId(activeTab.panelId)"
             />
-            <X11DesktopTabContent
+            <component :is="getTabComponent(X11DesktopTabContent, activeTab.id)"
               v-else-if="activeTab.type === 'x11-desktop'"
               :key="activeTab.id"
               :panel-id="activeTab.panelId"
@@ -81,7 +83,7 @@
               :session-id="getPanelSessionId(activeTab.panelId)"
             />
             <!-- Browser tabs do NOT render here: see webBrowserTabs below. -->
-            <DBTabContent
+            <component :is="getTabComponent(DBTabContent, activeTab.id)"
               v-else-if="activeTab.type === 'database'"
               :key="activeTab.id"
               :session-id="getPanelSessionId(activeTab.panelId) || ''"
@@ -89,39 +91,39 @@
               :default-db-name="getPanelConfig(activeTab.panelId)?.dbName"
               :db-type="getPanelConfig(activeTab.panelId)?.dbType || ''"
             />
-            <RedisTabContent
+            <component :is="getTabComponent(RedisTabContent, activeTab.id)"
               v-else-if="activeTab.type === 'redis' || activeTab.type === 'valkey'"
               :key="activeTab.id"
               :session-id="getPanelSessionId(activeTab.panelId) || ''"
               :key-separator="getPanelConfig(activeTab.panelId)?.redisKeySeparator ?? ''"
             />
-            <MongoDBTabContent
+            <component :is="getTabComponent(MongoDBTabContent, activeTab.id)"
               v-else-if="activeTab.type === 'mongodb'"
               :key="activeTab.id"
               :session-id="getPanelSessionId(activeTab.panelId) || ''"
             />
-            <ElasticsearchTabContent
+            <component :is="getTabComponent(ElasticsearchTabContent, activeTab.id)"
               v-else-if="activeTab.type === 'elasticsearch' || activeTab.type === 'opensearch'"
               :key="activeTab.id"
               :session-id="getPanelSessionId(activeTab.panelId) || ''"
             />
-            <MonitorTabContent
+            <component :is="getTabComponent(MonitorTabContent, activeTab.id)"
               v-else-if="activeTab.type === 'monitor'"
               :key="activeTab.id"
               :session-id="getPanelSessionId(activeTab.panelId) || ''"
             />
-            <K8sTabContent
+            <component :is="getTabComponent(K8sTabContent, activeTab.id)"
               v-else-if="activeTab.type === 'k8s'"
               :key="activeTab.id"
               :tab="activeTab"
               :connection="k8sConnectionForTab(activeTab)"
             />
-            <ContainerTabContent
+            <component :is="getTabComponent(ContainerTabContent, activeTab.id)"
               v-else-if="activeTab.type === 'container'"
               :key="activeTab.id"
               :tab="activeTab"
             />
-            <StartTabContent
+            <component :is="getTabComponent(StartTabContent, activeTab.id)"
               v-else-if="activeTab.type === 'start'"
               :key="activeTab.id"
               :tab="activeTab"
@@ -169,9 +171,10 @@
          (workspace splitter / sidebar / AI sidebar handle) crosses a
          horizontal one (row splitter / bottom panel handle) -->
     <SplitterCrossings />
-    <ConnectionForm v-model="showConnectionForm" :edit-config="editConfig ?? undefined" :default-group-id="pendingGroupId" @save="onSaveOnly" @connect="(c: ConnectionConfig, ko?: boolean) => { const wasEdit = !!editConfig?.id; editConfig = null; onConnect(c, ko, wasEdit) }" @connect-only="onConnectOnly" @cancel="editConfig = null" />
+    <ConnectionForm v-if="connectionFormMounted" v-model="showConnectionForm" :edit-config="editConfig ?? undefined" :default-group-id="pendingGroupId" @save="onSaveOnly" @connect="(c: ConnectionConfig, ko?: boolean) => { const wasEdit = !!editConfig?.id; editConfig = null; onConnect(c, ko, wasEdit) }" @connect-only="onConnectOnly" @cancel="editConfig = null" />
 
     <CredentialPrompt
+      v-if="credentialPromptMounted"
       v-model:visible="credentialVisible"
       :title="credentialTitle"
       :subtitle="credentialSubtitle"
@@ -189,27 +192,28 @@
     </Menu>
 
     <MCPApprovalDialog
+      v-if="mcpApprovalMounted"
       v-model:visible="mcpApprovalVisible"
       :request="mcpApprovalRequest"
       @resolve="onMcpApprovalResolve"
     />
 
-    <SyncConflictDialog />
-    <UpdateNotice />
-    <UpdateDialog />
-    <WorkspaceSaveDialog />
-    <MultilinePasteDialog />
-    <DataDirDialog v-model:visible="dataDirVisible" :first-run="credStore.firstRun || credStore.dataDirInfo.firstRun" @done="onDataDirDone" />
-    <EncryptionModeDialog v-model:visible="encryptVisible" :existing-secrets="credStore.status.existingSecrets" @done="onEncryptDone" />
-    <CredentialUnlockDialog v-model:visible="unlockVisible" @done="onUnlockDone" @reset="onReset" />
+    <SyncConflictDialog v-if="syncConflictMounted" />
+    <UpdateNotice v-if="updateNoticeMounted" />
+    <UpdateDialog v-if="updateDialogMounted" />
+    <WorkspaceSaveDialog v-if="workspaceDialogMounted" />
+    <MultilinePasteDialog v-if="pasteDialogMounted" />
+    <DataDirDialog v-if="dataDirMounted" v-model:visible="dataDirVisible" :first-run="credStore.firstRun || credStore.dataDirInfo.firstRun" @done="onDataDirDone" />
+    <EncryptionModeDialog v-if="encryptMounted" v-model:visible="encryptVisible" :existing-secrets="credStore.status.existingSecrets" @done="onEncryptDone" />
+    <CredentialUnlockDialog v-if="unlockMounted" v-model:visible="unlockVisible" @done="onUnlockDone" @reset="onReset" />
     <MobileKeyBar v-if="keyBarSessionId" :key="keyBarSessionId" :session-id="keyBarSessionId" />
-    <NetworkScanTabContent v-model:visible="netscanVisible" @new-connection="onNetscanNewConnection" />
+    <NetworkScanTabContent v-if="netscanMounted" v-model:visible="netscanVisible" @new-connection="onNetscanNewConnection" />
     <!-- Policy-gated panels: mounted only when the server policy bound their
          feature group, so a default-deny web deployment never calls an
          unbound method (the capture panel fetches interfaces on mount). -->
-    <PacketCaptureTabContent v-if="features.enabled('packetCapture')" v-model:visible="packetcapVisible" />
-    <FirewallTabContent v-if="features.enabled('firewall')" v-model:visible="firewallVisible" />
-    <LocalServices v-if="features.enabled('localServices')" v-model:visible="localServicesVisible" />
+    <PacketCaptureTabContent v-if="features.enabled('packetCapture') && packetcapMounted" v-model:visible="packetcapVisible" />
+    <FirewallTabContent v-if="features.enabled('firewall') && firewallMounted" v-model:visible="firewallVisible" />
+    <LocalServices v-if="features.enabled('localServices') && localServicesMounted" v-model:visible="localServicesVisible" />
     <HostKeyChangedDialog />
     <!-- Single teleported connection hover tooltip for every view. -->
     <ConnHoverTip />
@@ -218,7 +222,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onUnmounted, provide, h, defineAsyncComponent } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, provide, h, defineAsyncComponent, type Component } from 'vue'
 import { Scissors, Copy, ClipboardPaste, ListChecks } from '@lucide/vue'
 import { remoteDesktopOwnsKey } from './utils/remoteKeyboard'
 // element-plus ships one table per language; only English is bundled here
@@ -232,47 +236,49 @@ import { isMobilePlatform } from './utils/platform'
 import { startAndroidKeepAlive, stopAndroidKeepAlive } from './utils/androidKeepAlive'
 import { writeClipboard } from './composables/useClipboardWrite'
 import { installExternalLinkGuard } from './utils/externalLinks'
-// Overlay views are always visible (not tab bodies), so they stay eager;
-// every tab content below is lazy-loaded via defineAsyncComponent.
-import NetworkScanTabContent from './components/netscan/NetworkScanTabContent.vue'
-import PacketCaptureTabContent from './components/packetcap/PacketCaptureTabContent.vue'
-import FirewallTabContent from './components/firewall/FirewallTabContent.vue'
 import HostKeyChangedDialog from './components/HostKeyChangedDialog.vue'
 import ConnHoverTip from './components/ConnHoverTip.vue'
-import LocalServices from './components/localsrv/LocalServices.vue'
-import WorkspaceContent from './components/WorkspaceContent.vue'
-import FileTabContent from './components/FileTabContent.vue'
-import RDPTabContent from './components/RDPTabContent.vue'
-import VNCTabContent from './components/VNCTabContent.vue'
 import BrowserTabContent from './components/BrowserTabContent.vue'
-import SPICETabContent from './components/SPICETabContent.vue'
-import X11DesktopTabContent from './components/X11DesktopTabContent.vue'
-import DBTabContent from './components/DBTabContent.vue'
-import RedisTabContent from './components/RedisTabContent.vue'
-import MongoDBTabContent from './components/MongoDBTabContent.vue'
-import ElasticsearchTabContent from './components/ElasticsearchTabContent.vue'
-import MonitorTabContent from './components/MonitorTabContent.vue'
-import K8sTabContent from './components/K8sTabContent.vue'
-import ContainerTabContent from './components/ContainerTabContent.vue'
 import StartTabContent from './components/StartTabContent.vue'
-import ConnectionForm from './components/ConnectionForm.vue'
 import SidebarPanels from './components/SidebarPanels.vue'
 import SplitterCrossings from './components/SplitterCrossings.vue'
-import SyncConflictDialog from './components/SyncConflictDialog.vue'
-import WorkspaceSaveDialog from './components/WorkspaceSaveDialog.vue'
-import MultilinePasteDialog from './components/MultilinePasteDialog.vue'
-import UpdateDialog from './components/UpdateDialog.vue'
-import UpdateNotice from './components/UpdateNotice.vue'
-import DataDirDialog from './components/DataDirDialog.vue'
-import EncryptionModeDialog from './components/EncryptionModeDialog.vue'
-import CredentialUnlockDialog from './components/CredentialUnlockDialog.vue'
-import CredentialPrompt from './components/CredentialPrompt.vue'
 import type { CredentialResult } from './components/CredentialPrompt.vue'
-import MCPApprovalDialog from './components/MCPApprovalDialog.vue'
 import { MCPApprovalQueue } from './services/mcpApprovalQueue'
 import type { MCPApprovalRequest } from './types/mcp'
 import Menu from './components/Menu.vue'
 import MenuItem from './components/MenuItem.vue'
+import { useLazyMount } from './composables/useLazyMount'
+import { useWorkspaceNameDialogState } from './composables/workspaceNameDialog'
+import { useMultilinePasteDialogState } from './composables/multilinePasteDialog'
+
+const WorkspaceContent = defineAsyncComponent(() => import('./components/WorkspaceContent.vue'))
+const FileTabContent = defineAsyncComponent(() => import('./components/FileTabContent.vue'))
+const RDPTabContent = defineAsyncComponent(() => import('./components/RDPTabContent.vue'))
+const VNCTabContent = defineAsyncComponent(() => import('./components/VNCTabContent.vue'))
+const SPICETabContent = defineAsyncComponent(() => import('./components/SPICETabContent.vue'))
+const X11DesktopTabContent = defineAsyncComponent(() => import('./components/X11DesktopTabContent.vue'))
+const DBTabContent = defineAsyncComponent(() => import('./components/DBTabContent.vue'))
+const RedisTabContent = defineAsyncComponent(() => import('./components/RedisTabContent.vue'))
+const MongoDBTabContent = defineAsyncComponent(() => import('./components/MongoDBTabContent.vue'))
+const ElasticsearchTabContent = defineAsyncComponent(() => import('./components/ElasticsearchTabContent.vue'))
+const MonitorTabContent = defineAsyncComponent(() => import('./components/MonitorTabContent.vue'))
+const K8sTabContent = defineAsyncComponent(() => import('./components/K8sTabContent.vue'))
+const ContainerTabContent = defineAsyncComponent(() => import('./components/ContainerTabContent.vue'))
+const NetworkScanTabContent = defineAsyncComponent(() => import('./components/netscan/NetworkScanTabContent.vue'))
+const PacketCaptureTabContent = defineAsyncComponent(() => import('./components/packetcap/PacketCaptureTabContent.vue'))
+const FirewallTabContent = defineAsyncComponent(() => import('./components/firewall/FirewallTabContent.vue'))
+const LocalServices = defineAsyncComponent(() => import('./components/localsrv/LocalServices.vue'))
+const ConnectionForm = defineAsyncComponent(() => import('./components/ConnectionForm.vue'))
+const SyncConflictDialog = defineAsyncComponent(() => import('./components/SyncConflictDialog.vue'))
+const WorkspaceSaveDialog = defineAsyncComponent(() => import('./components/WorkspaceSaveDialog.vue'))
+const MultilinePasteDialog = defineAsyncComponent(() => import('./components/MultilinePasteDialog.vue'))
+const UpdateDialog = defineAsyncComponent(() => import('./components/UpdateDialog.vue'))
+const UpdateNotice = defineAsyncComponent(() => import('./components/UpdateNotice.vue'))
+const DataDirDialog = defineAsyncComponent(() => import('./components/DataDirDialog.vue'))
+const EncryptionModeDialog = defineAsyncComponent(() => import('./components/EncryptionModeDialog.vue'))
+const CredentialUnlockDialog = defineAsyncComponent(() => import('./components/CredentialUnlockDialog.vue'))
+const CredentialPrompt = defineAsyncComponent(() => import('./components/CredentialPrompt.vue'))
+const MCPApprovalDialog = defineAsyncComponent(() => import('./components/MCPApprovalDialog.vue'))
 import { ElMessageBox, ElCheckbox } from 'element-plus'
 // element-plus emit payload type: ElCheckbox's modelValue is string | number | boolean.
 import type { CheckboxValueType } from 'element-plus'
@@ -306,9 +312,10 @@ import { useTunnelCredentials } from './composables/useTunnelCredentials'
 import type { ShortcutAction } from './types/settings'
 import { useI18n, elementPlusLocale } from './i18n'
 import { CreateSession, CloseSession, RecordRecentConnection, GetPlatform, GetBackgroundImage, SessionStart, RelaunchApp, ResolveMCPApproval, SessionGetCwd } from '../bindings/github.com/ys-ll/uniterm/app'
-import { waitForTerminalSize, followRemoteTitle } from './services/terminalManager'
+import { waitForTerminalSize, followRemoteTitle, disposeTerminal } from './services/terminalManager'
 import { msg } from './services/message'
 import { unregisterTransferRoute } from './services/transferTaskCenter'
+import { clearForegroundCursor } from './services/terminalAgent'
 import type { ConnectionConfig, SessionStatus } from './types/session'
 import type { PanelType } from './types/workspace'
 import { Application, Clipboard, Events } from '@wailsio/runtime'
@@ -385,6 +392,36 @@ const activeTab = computed(() => tabStore.activeTab)
 // Open embedded-browser tabs, kept permanently mounted in the tab area
 // (see the browser-tab-slot markup in the template for why).
 const webBrowserTabs = computed(() => tabStore.tabs.filter(t => t.type === 'web'))
+
+// KeepAlive caches by vnode key but evicts by component *name* through
+// `include`. Give every tab its own cloned component whose name embeds the
+// tab id, and only include currently-open tab ids: closing a tab drops its
+// name from `include`, so Vue prunes the cached instance and runs its
+// unmount hooks instead of retaining it for the whole app lifetime.
+type TabComponent = Component & { name?: string }
+const tabComponentCache = new Map<string, { base: TabComponent; clone: TabComponent }>()
+function tabCacheName(tabId: string): string {
+  return `tab-${tabId}`
+}
+function getTabComponent(base: TabComponent, tabId: string): TabComponent {
+  const cached = tabComponentCache.get(tabId)
+  if (cached && cached.base === base) return cached.clone
+  const clone = Object.assign({}, base, { name: tabCacheName(tabId) }) as TabComponent
+  tabComponentCache.set(tabId, { base, clone })
+  return clone
+}
+const keepAliveInclude = computed(() =>
+  tabStore.tabs.filter(t => t.type !== 'web').map(t => tabCacheName(t.id))
+)
+watch(
+  () => tabStore.tabs.map(t => t.id),
+  (ids) => {
+    const live = new Set(ids)
+    for (const id of tabComponentCache.keys()) {
+      if (!live.has(id)) tabComponentCache.delete(id)
+    }
+  }
+)
 
 /* Tabs whose content draws its own island panels (left tree + right pane,
    or a multi-panel workspace grid): the tab-area frame would be a second
@@ -680,6 +717,24 @@ function onMcpApprovalResolve(approved: boolean, always: boolean, reason: string
   mcpApprovalRequest.value = mcpApprovalQueue.resolve(req.id)
   mcpApprovalVisible.value = mcpApprovalRequest.value !== null
 }
+
+const connectionFormMounted = useLazyMount(showConnectionForm)
+const credentialPromptMounted = useLazyMount(credentialVisible)
+const mcpApprovalMounted = useLazyMount(mcpApprovalVisible)
+const dataDirMounted = useLazyMount(dataDirVisible)
+const encryptMounted = useLazyMount(encryptVisible)
+const unlockMounted = useLazyMount(unlockVisible)
+const netscanMounted = useLazyMount(netscanVisible)
+const packetcapMounted = useLazyMount(packetcapVisible)
+const firewallMounted = useLazyMount(firewallVisible)
+const localServicesMounted = useLazyMount(localServicesVisible)
+const syncConflictMounted = useLazyMount(() => syncStore.conflict !== null)
+const updateNoticeMounted = useLazyMount(() => updateCheck.updateNoticeVisible && !!updateCheck.updateInfo)
+const updateDialogMounted = useLazyMount(() => updateCheck.updateDialogVisible)
+const workspaceDialogState = useWorkspaceNameDialogState()
+const workspaceDialogMounted = useLazyMount(() => workspaceDialogState.visible)
+const pasteDialogState = useMultilinePasteDialogState()
+const pasteDialogMounted = useLazyMount(() => pasteDialogState.visible)
 
 async function onMcpSessionCreated(payload: {
   sessionId: string
@@ -1416,7 +1471,6 @@ const actionHandlers: Record<ShortcutAction, () => void> = {
   // Tunnels UI is desktop-only; the shortcut is a no-op in web deployments.
   toggleTunnels: () => { if (!webServerMode.value) sidebarViewShortcut('tunnels') },
   toggleHistory: () => sidebarViewShortcut('history'),
-  togglePersonalization: () => sidebarViewShortcut('personalization'),
   toggleCommandSend: () => sidebarViewShortcut('commandSend'),
   focusTerminal: () => {
     const pid = tabStore.getActivePanelId()
@@ -1429,36 +1483,27 @@ const actionHandlers: Record<ShortcutAction, () => void> = {
     tabStore.toggleWorkspacePanelMaximize(tab.id)
     nextTick(() => focusPanelTerminal(panelId))
   },
-  lockAI: () => {
-    const t = tabStore.activeTab
-    if (!t) return
-    let panelId: string | null = null
-    if (t.type === 'workspace') {
-      panelId = t.activePanelId || t.panelIds[0] || null
-    } else if (t.type === 'terminal') {
-      panelId = t.panelId
-    }
-    if (panelId) onToggleAiLock(panelId)
-  },
   focusAI: () => toggleAISidebar(),
   closePanel: () => {
     const t = tabStore.activeTab
     if (!t) return
     if (t.locked) return
-    if (t.type === 'workspace' && t.panelIds.length > 1) {
-      const panelId = t.activePanelId || t.panelIds[t.panelIds.length - 1]
-      const p = panelStore.getPanel(panelId)
-      if (p?.sessionId) CloseSession(p.sessionId).catch(() => {})
+    if (t.type === 'workspace' && t.panelIds.length > 0) {
+      const panelId = t.panelIds.length > 1
+        ? (t.activePanelId || t.panelIds[t.panelIds.length - 1])
+        : t.panelIds[0]
+      const sid = panelStore.getPanel(panelId)?.sessionId
+      if (sid) CloseSession(sid).catch(() => {})
       companionStore.disposeForPanel(panelId).catch(() => {})
+      if (sid) unregisterTransferRoute(sid)
+      panelStore.removeTransferTasks(panelId)
       tabStore.removePanelFromWorkspaceTab(t.id, panelId)
       panelStore.removePanel(panelId)
-    } else if (t.type === 'workspace' && t.panelIds.length === 1) {
-      const panelId = t.panelIds[0]
-      const p = panelStore.getPanel(panelId)
-      if (p?.sessionId) CloseSession(p.sessionId).catch(() => {})
-      companionStore.disposeForPanel(panelId).catch(() => {})
-      tabStore.removePanelFromWorkspaceTab(t.id, panelId)
-      panelStore.removePanel(panelId)
+      if (sid) {
+        disposeTerminal(sid)
+        clearForegroundCursor(sid)
+        sessionStore.removeSession(sid)
+      }
     } else {
       closeTab(t.id)
     }
@@ -1723,7 +1768,7 @@ async function closeTab(tabId: string, opts: { skipConfirm?: boolean } = {}) {
     if (p?.sessionId) unregisterTransferRoute(p.sessionId)
     panelStore.removeTransferTasks(pid)
   })
-  panelIds.forEach(pid => panelStore.removePanel(pid))
+  panelIds.forEach(pid => { tabStore.releaseAIPanelLock(pid); panelStore.removePanel(pid) })
   nextTick(() => {
     if (tabStore.tabs.length === 0) {
       tabStore.createStartTab()
@@ -1732,7 +1777,12 @@ async function closeTab(tabId: string, opts: { skipConfirm?: boolean } = {}) {
 
   // Close Go-side sessions after the UI tab is gone and clients have torn down,
   // so backend socket/TLS shutdown never stalls or flashes errors on the tab.
+  // Release frontend session-scoped resources immediately as well instead of
+  // waiting for component unmount ordering.
   for (const sid of sessionIdsToClose) {
+    disposeTerminal(sid)
+    clearForegroundCursor(sid)
+    sessionStore.removeSession(sid)
     CloseSession(sid).catch(() => {})
   }
 }
@@ -1769,6 +1819,8 @@ async function releaseMcpSession(panelId: string, sessionId?: string | null) {
   await companionStore.disposeForPanel(panelId).catch(() => {})
   if (sessionId) {
     unregisterTransferRoute(sessionId)
+    disposeTerminal(sessionId)
+    clearForegroundCursor(sessionId)
     sessionStore.removeSession(sessionId)
   }
   panelStore.removeTransferTasks(panelId)
@@ -2238,14 +2290,6 @@ function onChangeGroupParentFromStart(groupId: string) {
   sidebarPanelsRef.value?.openChangeGroupForGroup(groupId)
 }
 
-function onToggleAiLock(panelId: string) {
-  if (tabStore.isPanelAILocked(panelId)) {
-    tabStore.removeAILockedPanel(panelId)
-  } else {
-    tabStore.addAILockedPanel(panelId)
-  }
-}
-
 function onTabDragStart(_e: DragEvent, _tabId: string) {
   // Data is set in TabItem
 }
@@ -2474,7 +2518,7 @@ watch(
   opacity: var(--bg-mask-opacity, 0.6);
 }
 .app-container.has-bg .main-content,
-.app-container.has-bg .main-content :deep(*:not(:where(.xterm-cursor, [class*="xterm-bg-"], .xterm-selection, .xterm-selection *, .cm-selectionBackground, .cm-selectionLayer .cm-selectionBackground, .el-progress-bar__inner, .perf-nav-bar-inner, .theme-swatch, .theme-swatch *, .theme-custom-dot, .theme-menu-dot))),
+.app-container.has-bg .main-content :deep(*:not(:where(.xterm-cursor, [class*="xterm-bg-"], .xterm-selection, .xterm-selection *, .cm-selectionBackground, .cm-selectionLayer .cm-selectionBackground, .simple-progress__bar, .perf-nav-bar-inner, .theme-swatch, .theme-swatch *, .theme-custom-dot, .theme-menu-dot))),
 .app-container.has-bg .app-header,
 .app-container.has-bg :deep(.app-header *) {
   background-color: transparent !important;
@@ -2539,12 +2583,12 @@ body > .conn-context-menu {
 .app-container.has-bg .main-content :deep(.el-slider__button) {
   background-color: #ffffff !important;
 }
-/* 进度条/传输面板：背景图下保持可见（通配透明会把 el-progress 轨道和
-   传输面板容器一并抹掉，只剩淡灰小字浮在背景上）。填充色(.el-progress-bar__inner)
+/* 进度条/传输面板：背景图下保持可见（通配透明会把进度条轨道和
+   传输面板容器一并抹掉，只剩淡灰小字浮在背景上）。填充色(.simple-progress__bar)
    按状态着色，不能一刀切，已在上方 :where 排除列表里整体豁免 */
 .app-container.has-bg .main-content :deep(.transfer-panel),
 .app-container.has-bg .main-content :deep(.transfer-progress-bar),
-.app-container.has-bg .main-content :deep(.el-progress-bar__outer) {
+.app-container.has-bg .main-content :deep(.simple-progress__track) {
   background-color: var(--bg-elevated) !important;
 }
 .app-container.has-bg .main-content :deep(.zmodem-transfer-panel) {

@@ -38,6 +38,9 @@ async function desktop(attached = true) {
   vi.resetModules()
   const Cursor = (await import('@novnc-internals/util/cursor.js')).default
   const cursor = new Cursor()
+  // A fresh noVNC cursor has a zero-sized canvas until a shape is painted.
+  cursor._canvas.width = 0
+  cursor._canvas.height = 0
   if (attached) cursor.attach(target)
   const stop = installVncCursor({ _canvas: target, _cursor: cursor } as any, root as any)
   const overlay = root.children[1]!
@@ -51,7 +54,10 @@ async function desktop(attached = true) {
   function image(width = 8, height = 9, hotx = 2, hoty = 3) {
     cursor.change(new Uint8Array(width * height * 4).fill(255), hotx, hoty, width, height)
   }
-  return { root, target, cursor, overlay, stop, move, fullscreen, image,
+  function leave() {
+    win.dispatchEvent(Object.assign(new Event('mouseout'), { relatedTarget: null }))
+  }
+  return { root, target, cursor, overlay, stop, move, fullscreen, image, leave,
     hover: (element: Element | null) => { hovered = element; move() },
     focus: (value: boolean) => { focused = value; win.dispatchEvent(new Event(value ? 'focus' : 'blur')) },
   }
@@ -86,6 +92,8 @@ describe('VNC fullscreen cursor using the noVNC cursor renderer', () => {
     expect(d.overlay.style.visibility).toBe('visible')
     expect(d.target.style.cursor).toBe('none')
     d.stop()
+    expect(d.overlay.parentNode).toBeNull()
+    expect(d.target.style.cursor).toBe('')
   })
 
   it('keeps the mirror over toolbars and hides it for an empty cursor, then restores the current image', async () => {
@@ -103,6 +111,10 @@ describe('VNC fullscreen cursor using the noVNC cursor renderer', () => {
     d.focus(false)
     expect(d.overlay.style.visibility).toBe('visible')
     d.focus(true)
+    expect(d.overlay.style.visibility).toBe('visible')
+    d.leave()
+    expect(d.overlay.style.visibility).toBe('hidden')
+    d.move()
     expect(d.overlay.style.visibility).toBe('visible')
     d.cursor.clear()
     expect(d.overlay.style.visibility).toBe('hidden')
@@ -148,9 +160,9 @@ describe('VNC fullscreen cursor using the noVNC cursor renderer', () => {
     d.cursor.attach(d.target); d.image()
     expect(d.overlay.style.visibility).toBe('visible')
     d.cursor.detach()
-    // Detaching only restores the native cursor on the canvas; the mirror
-    // keeps painting the last shape the server sent.
-    expect(d.overlay.style.visibility).toBe('visible')
+    // A detached cursor has no target: the mirror hides and the native
+    // cursor returns, instead of painting a stale shape.
+    expect(d.overlay.style.visibility).toBe('hidden')
     d.cursor.attach(d.target); d.image()
     expect(d.overlay.style.visibility).toBe('visible')
     d.stop()

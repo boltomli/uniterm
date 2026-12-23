@@ -201,8 +201,7 @@ watch(
         emit('resolve', false, false, reason.value)
       }
     }, 1000)
-  }
-)
+  }, { immediate: true })
 
 onBeforeUnmount(stopTimer)
 
