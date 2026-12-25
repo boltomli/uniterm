@@ -233,6 +233,10 @@
       <QuickCommandsPanel v-if="uiLayout.isViewActive('quickCommands')" ref="quickCommandsRef" />
     </DockHost>
 
+    <DockHost :location="uiLayout.effectiveLocation('macros')">
+      <MacrosPanel v-if="uiLayout.isViewActive('macros')" />
+    </DockHost>
+
     <DockHost :location="uiLayout.effectiveLocation('tunnels')">
       <TunnelsPanel v-if="!webServerMode && uiLayout.isViewActive('tunnels')" />
     </DockHost>
@@ -367,6 +371,7 @@ const ConnectionForm = defineAsyncComponent(() => import('./ConnectionForm.vue')
 const ExportDialog = defineAsyncComponent(() => import('./ExportDialog.vue'))
 const ImportDialog = defineAsyncComponent(() => import('./ImportDialog.vue'))
 const QuickCommandsPanel = defineAsyncComponent(() => import('./QuickCommandsPanel.vue'))
+const MacrosPanel = defineAsyncComponent(() => import('./MacrosPanel.vue'))
 const TunnelsPanel = defineAsyncComponent(() => import('./TunnelsPanel.vue'))
 const HistoryPanel = defineAsyncComponent(() => import('./HistoryPanel.vue'))
 const CommandSendPanel = defineAsyncComponent(() => import('./CommandSendPanel.vue'))

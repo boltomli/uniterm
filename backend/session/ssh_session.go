@@ -44,6 +44,11 @@ const (
 
 	// RemoteOS value reported to the frontend when the marker matches.
 	remoteOSWindowsOpenSSH = "windows-openssh"
+
+	// RemoteOS value used when the probed remote is a macOS host (uname -s
+	// reports Darwin), where the Linux /proc- and GNU-tool based collectors do
+	// not apply.
+	remoteOSDarwin = "darwin"
 )
 
 type SSHSession struct {
@@ -491,13 +496,14 @@ func (s *SSHSession) Connect(config ConnectionConfig) error {
 	verifyHost, verifyPort := hostKeyVerifyTarget(config)
 	newConfig := func(challenge ssh.KeyboardInteractiveChallenge) sshClientConfigFactory {
 		return func() (*ssh.ClientConfig, func(), error) {
-			authMethods, cleanup, err := makeSSHAuthMethodsForAttempt(config, challenge)
+			authMethods, cleanup, authCallback, err := makeSSHAuthMethodsForAttemptWithCallback(config, challenge)
 			if err != nil {
 				return nil, nil, err
 			}
 			return &ssh.ClientConfig{
 				User:            config.User,
 				Auth:            authMethods,
+				AuthCallback:    authCallback,
 				Timeout:         30 * time.Second,
 				HostKeyCallback: HostKeyCallback(verifyHost, strconv.Itoa(verifyPort), s.id),
 			}, cleanup, nil
@@ -574,6 +580,15 @@ func (s *SSHSession) attach(client *ssh.Client, config ConnectionConfig) error {
 
 	session, err := client.NewSession()
 	if err != nil {
+		// openChannel reports a bare io.EOF both when the mux was already
+		// closed and when the connection dropped while waiting for the reply.
+		// The real transport error lives in client.Wait(); log it so logs can
+		// distinguish a disconnect reason from a silent peer close.
+		if errors.Is(err, io.EOF) {
+			go func() {
+				log.Writef("ssh: transport closed before opening session: %v", client.Wait())
+			}()
+		}
 		s.setStatus(StatusError)
 		return fmt.Errorf("new session: %w", err)
 	}

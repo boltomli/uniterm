@@ -138,7 +138,8 @@ type ConnectionConfig struct {
 	// RdpDomain is the Windows domain (or computer name for local accounts)
 	// sent to the RDP ActiveX control's Domain property. When empty, a
 	// "DOMAIN\user" prefix in User is used as a fallback, mirroring the
-	// username syntax mstsc accepts.
+	// username syntax mstsc accepts. WinRM NTLM/Basic logins reuse this field
+	// as their optional domain prefix.
 	RdpDomain string `json:"rdpDomain,omitempty"`
 	// RdpAdminSession connects to the remote console (admin) session, the
 	// equivalent of "mstsc /admin". Mapped to the ActiveX
@@ -151,6 +152,12 @@ type ConnectionConfig struct {
 	// connection_type + performance flags sent by the webview client; the
 	// backend itself does not act on it.
 	RdpQuality string `json:"rdpQuality,omitempty"`
+	// RdpKeyboardCapture controls whether the RDP session captures special
+	// keys and shortcuts (Ctrl/Cmd/Alt and system-key shortcuts) and sends
+	// them to the remote desktop. Nil or true keeps capture on; false lets
+	// local shortcuts take priority while ordinary typing still reaches the
+	// remote desktop.
+	RdpKeyboardCapture *bool `json:"rdpKeyboardCapture,omitempty"`
 	// Local terminal shell path
 	ShellPath string `json:"shellPath,omitempty"`
 	// Extra command-line arguments appended to the local shell's launch
@@ -333,6 +340,17 @@ type ConnectionConfig struct {
 	TelnetSendMode string `json:"telnetSendMode,omitempty"`
 	// NewlineMode: "cr" (default) — Enter sends \r. "crlf" — Enter sends \r\n.
 	NewlineMode string `json:"newlineMode,omitempty"`
+	// WinRM-specific fields
+	// WinRMUseHTTPS selects HTTPS transport. The default port follows the
+	// scheme: 5985 for HTTP, 5986 for HTTPS.
+	WinRMUseHTTPS bool `json:"winrmUseHttps,omitempty"`
+	// WinRMSkipVerify disables TLS certificate verification for HTTPS.
+	WinRMSkipVerify bool `json:"winrmSkipVerify,omitempty"`
+	// WinRMAuthType selects the HTTP authentication mechanism for WinRM
+	// password-based credential sources: "" / "ntlm" (default) | "basic".
+	// Kerberos is selected through the shared AuthType ("kerberos"); Windows
+	// domains for NTLM/Basic reuse RdpDomain.
+	WinRMAuthType string `json:"winrmAuthType,omitempty"`
 	// K8s-specific fields
 	K8sConfigPath   string `json:"k8sConfigPath,omitempty"`   // File 模式：kubeconfig 文件路径
 	K8sConfigInline string `json:"k8sConfigInline,omitempty"` // Inline 模式：kubeconfig YAML 全文（同连接密码策略：落盘以 enc:v1: 加密，密码保护的导出中同样加密）
@@ -403,6 +421,33 @@ func (c ConnectionConfig) SecurityOffersCredSSP() bool {
 // connection does not configure one (the pty-req terminal name for SSH, the
 // TTYPE reply for telnet, and the TERM environment entry for local shells).
 const DefaultTermType = "xterm-256color"
+
+// DefaultColorTerm is the COLORTERM value advertised to local shells when the
+// environment does not already set a non-empty one. xterm.js renders 24-bit
+// SGR colors, and prompts/TUI tools (Terminator/VTE set the same value) only
+// emit truecolor output when COLORTERM says the terminal supports it.
+const DefaultColorTerm = "truecolor"
+
+// ensureColorTermEnv appends COLORTERM=truecolor when env has no non-empty
+// COLORTERM. Inherited non-empty values are kept; empty entries are dropped
+// so they cannot shadow the injected value.
+func ensureColorTermEnv(env []string) []string {
+	cleaned := make([]string, 0, len(env)+1)
+	hasColorTerm := false
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "COLORTERM=") {
+			if kv == "COLORTERM=" {
+				continue
+			}
+			hasColorTerm = true
+		}
+		cleaned = append(cleaned, kv)
+	}
+	if !hasColorTerm {
+		cleaned = append(cleaned, "COLORTERM="+DefaultColorTerm)
+	}
+	return cleaned
+}
 
 // supportedTermTypes whitelists the terminal names a connection may choose
 // from. The value is sent verbatim to remote hosts (SSH pty-req, telnet

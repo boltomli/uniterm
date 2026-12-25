@@ -185,6 +185,7 @@ import { createDisposeBag } from '../utils/disposeBag'
 import '@xterm/xterm/css/xterm.css'
 import { SessionResize, SessionEndZmodem, SessionPauseOutput, SessionResumeOutput, PasteClipboardImage } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { queuedSessionWrite as queueRawSessionWrite } from '../services/sessionWriter'
+import { recordTerminalInput } from '../services/macroRuntime'
 import { observeCommandInput, updateCommandWraps, getTerminalSelection } from '../services/terminalCommandWrap'
 import { backendErrorText } from '../utils/backendError'
 import { WriteFileBase64, SaveFileDialog } from '../../bindings/github.com/ys-ll/uniterm/app'
@@ -228,6 +229,7 @@ import {
 } from '../services/terminalManager'
 import { getXtermTheme } from '../composables/useTerminal'
 import { createImeKeystrokeReorder } from '../utils/imeKeystrokeOrder'
+import { isConptyShiftEnterFallback } from '../utils/modifyOtherKeys'
 import { cursorCellHasContent, installGhostText, pickGhostSuggestion, type GhostText } from '../utils/terminalGhostText'
 import { resolveXtermBackground, applyTerminalBgVar, resolveTerminalThemeName } from '../composables/useTerminalTheme'
 import { stripCursorBlink } from '../utils/cursor'
@@ -1365,6 +1367,7 @@ function onSplitResizeEnd() {
 }
 
 function queuedSessionWrite(sessionId: string, data: string) {
+  recordTerminalInput(sessionId, data)
   const managed = getManagedTerminal(sessionId)
   if (managed && managed.activeRefs.size > 0) observeCommandInput(managed.terminal, data)
   return queueRawSessionWrite(sessionId, data)
@@ -1417,6 +1420,22 @@ function handleTerminalKey(e: KeyboardEvent): boolean {
   // has scrolled up to read history (issue #538). Short-circuit bare modifiers
   // before they reach xterm's scroll logic; they shouldn't be PTY input anyway.
   if (e.type === 'keydown' && (e.key === 'Control' || e.key === 'Shift' || e.key === 'Alt' || e.key === 'Meta')) {
+    return false
+  }
+
+  // Windows ConPTY input parsing drops xterm modifyOtherKeys sequences
+  // (CSI 27 ; mod ; key ~), so a TUI that enabled modifyOtherKeys would never
+  // receive shift+enter there. Fall back to LF (the byte Ctrl+J sends), which
+  // such apps bind to newline. Gated on the app having enabled the mode so
+  // plain shells and vim are unaffected.
+  if (isConptyShiftEnterFallback(
+    e,
+    props.mode,
+    document.documentElement.dataset.platform,
+    props.sessionId ? sessionStore.getModifyOtherKeysLevel(props.sessionId) : 0,
+  )) {
+    e.preventDefault()
+    writeTerminalInput('\n', terminal?.buffer.active.type === 'alternate')
     return false
   }
 
@@ -3026,7 +3045,7 @@ async function pasteToSession(text: string) {
 const panel = computed(() => (props.panelId ? panelStore.getPanel(props.panelId) : undefined))
 const isSsh = computed(() => panel.value?.type === 'ssh')
 const supportsOutputLog = computed(() =>
-  !!panel.value && ['ssh', 'telnet', 'serial', 'mosh', 'local', 'wsl'].includes(panel.value.type),
+  !!panel.value && ['ssh', 'telnet', 'winrm', 'serial', 'mosh', 'local', 'wsl'].includes(panel.value.type),
 )
 
 // Session output log state + menu operations, shared with Panel.vue /
@@ -3313,6 +3332,18 @@ defineExpose({
    style.css 里的 .xterm-scrollable-element > .scrollbar 规则。 */
 .terminal-area :deep(.xterm-viewport) {
   overflow: hidden;
+}
+/* xterm's DOM renderer sets an inline `overflow: hidden` on every row element
+   (width = cols * cellWidth) so tall content won't bleed into the next row.
+   That also hard-clips glyph ink that overhangs its advance box: the right
+   side of a last-column character is cut right at the scrollbar gutter, and
+   the left overhang of a wide/bold/fallback glyph in column 0 is cut at the
+   padding edge. Keep vertical clipping but let horizontal overhang paint into
+   the 0.5rem left padding / 14px scrollbar gutter. `visible` + `clip` is a
+   valid combination and does not turn `visible` into `auto`. */
+.terminal-area :deep(.xterm-rows > div) {
+  overflow-x: visible !important;
+  overflow-y: clip !important;
 }
 
 .drop-overlay {

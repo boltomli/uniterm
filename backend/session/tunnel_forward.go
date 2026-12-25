@@ -454,7 +454,7 @@ func (ts *TunnelService) dialChain(ctx context.Context, chain []ConnectionConfig
 
 	for i, cfg := range chain {
 		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-		authMethods, cleanup, err := makeSSHAuthMethodsForAttempt(cfg, nil)
+		authMethods, cleanup, authCallback, err := makeSSHAuthMethodsForAttemptWithCallback(cfg, nil)
 		if err != nil {
 			closeClients(clients)
 			return nil, nil, fmt.Errorf("ssh auth %s: %w", addr, err)
@@ -496,6 +496,7 @@ func (ts *TunnelService) dialChain(ctx context.Context, chain []ConnectionConfig
 		clientConfig := &ssh.ClientConfig{
 			User:              cfg.User,
 			Auth:              authMethods,
+			AuthCallback:      authCallback,
 			Timeout:           sshHandshakeTimeout,
 			HostKeyCallback:   HostKeyCallback(verifyHost, strconv.Itoa(verifyPort), chainSessionID),
 			Config:            algoSet.config(),

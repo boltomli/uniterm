@@ -6,6 +6,7 @@ import { useZmodemStore } from './zmodemStore'
 import { usePanelStore } from './panelStore'
 import { useConnectionStore } from './connectionStore'
 import { recordSessionData } from '../services/terminalRecorder'
+import { ModifyOtherKeysTracker } from '../utils/modifyOtherKeys'
 
 // Chunk payload for one session. Constructed with markRaw (see
 // newSessionData) so it sits OUTSIDE the deep-reactive graph: every
@@ -105,6 +106,18 @@ const unsubShellConfirmed = Events.On('session:ssh-shell-confirmed', (ev) => {
   if (s?.status === 'connected') s.sshShellConfirmed = true
 })
 
+// Per-session terminal keyboard mode state parsed from the output stream.
+const modifyOtherKeysTrackers = new Map<string, ModifyOtherKeysTracker>()
+
+function getOrCreateModifyOtherKeysTracker(id: string): ModifyOtherKeysTracker {
+  let tracker = modifyOtherKeysTrackers.get(id)
+  if (!tracker) {
+    tracker = new ModifyOtherKeysTracker()
+    modifyOtherKeysTrackers.set(id, tracker)
+  }
+  return tracker
+}
+
 // Session IDs removed on tab/panel close. Backend session:status/session:data
 // events can still be delivered after the frontend has torn the session down;
 // without this tombstone the handlers below would recreate an orphan entry
@@ -178,6 +191,9 @@ unsubSessionData =Events.On('session:data', (ev) => { const payload: { id: strin
   } catch (_) {
     // Pinia not installed yet (event before app init) — store normally.
   }
+  if (typeof payload.data === 'string') {
+    getOrCreateModifyOtherKeysTracker(payload.id).feed(payload.data)
+  }
   let s = sessionState.sessions.get(payload.id)
   if (!s) {
     s = newSessionData(payload.id)
@@ -199,6 +215,7 @@ export const useSessionStore = defineStore('session', () => {
   function initSession(id: string) {
     // Explicitly (re)initialising a session clears any close tombstone.
     closedSessionIds.delete(id)
+    modifyOtherKeysTrackers.delete(id)
     const existing = sessionState.sessions.get(id)
     if (existing) {
       if (existing.status !== 'connected') {
@@ -230,6 +247,10 @@ export const useSessionStore = defineStore('session', () => {
   function getRemoteDistro(id: string): string | undefined {
     const s = sessionState.sessions.get(id)
     return s ? s.remoteDistro : undefined
+  }
+
+  function getModifyOtherKeysLevel(id: string): number {
+    return modifyOtherKeysTrackers.get(id)?.level ?? 0
   }
 
   function appendData(id: string, chunk: string) {
@@ -294,6 +315,7 @@ export const useSessionStore = defineStore('session', () => {
 
   function removeSession(id: string) {
     rememberClosedSession(id)
+    modifyOtherKeysTrackers.delete(id)
     const s = sessionState.sessions.get(id)
     if (s) {
       s.buf.data.length = 0
@@ -309,6 +331,7 @@ export const useSessionStore = defineStore('session', () => {
     getStatus,
     getRemoteOS,
     getRemoteDistro,
+    getModifyOtherKeysLevel,
     appendData,
     getData,
     getChunkCount,

@@ -292,6 +292,7 @@ import { useCompanionStore } from './stores/companionStore'
 import { useSettingsStore } from './stores/settingsStore'
 import { deferToIdle } from './utils/deferToIdle'
 import { useQuickCommandStore } from './stores/quickCommandStore'
+import { useMacroStore } from './stores/macroStore'
 import { useNotesStore } from './stores/notesStore'
 import { useSkillStore } from './stores/skillStore'
 import { useCommandStore } from './stores/commandStore'
@@ -598,6 +599,7 @@ function onDataDirDone(restart: boolean) {
   connectionStore.load()
   settingsStore.reload()
   useQuickCommandStore().load()
+  useMacroStore().load()
   useNotesStore().reload()
   useSkillStore().reload()
   useCommandStore().reload()
@@ -707,6 +709,23 @@ const mcpApprovalQueue = new MCPApprovalQueue()
 let unsubMcpApproval: (() => void) | null = null
 let unsubMcpSessionCreated: (() => void) | null = null
 let unsubMcpSessionStatus: (() => void) | null = null
+
+// Subscribe during setup, before any awaited startup work: the backend can
+// emit mcp:session-created / session:status while the shell is still loading,
+// and a late subscriber silently loses the header MCP sessions entry.
+unsubMcpSessionCreated = Events.On('mcp:session-created', (ev) => {
+  void onMcpSessionCreated(ev.data)
+})
+// Status can arrive before mcp:session-created; onCreated reconciles that
+// case, so an unknown id here is simply not a tracked MCP session.
+unsubMcpSessionStatus = Events.On('session:status', (ev) => {
+  const payload: { id?: string; status?: SessionStatus } = ev.data || {}
+  if (!payload.id || !payload.status) return
+  mcpSessionStore.onStatus(payload.id, payload.status)
+  if (payload.status === 'disconnected' || payload.status === 'error') {
+    void autoCleanupMcpSession(payload.id)
+  }
+})
 
 function onMcpApprovalResolve(approved: boolean, always: boolean, reason: string) {
   const req = mcpApprovalRequest.value
@@ -1167,6 +1186,8 @@ onMounted(async () => {
     : (localStateStore.state.sidebarVisible ?? false)
   // Pre-load quick commands so suggestions can read them immediately
   useQuickCommandStore().load()
+  // Pre-load macros so recording and hotkeys are available immediately
+  useMacroStore().load()
   // Pre-load notes so the panel opens instantly
   useNotesStore().load()
   // Pre-load tunnels so auto-start state and the panel are ready
@@ -1248,20 +1269,6 @@ onMounted(async () => {
     // idle, otherwise the request already on screen (the new one waits).
     mcpApprovalRequest.value = mcpApprovalQueue.enqueue(ev.data as MCPApprovalRequest)
     mcpApprovalVisible.value = mcpApprovalRequest.value !== null
-  })
-  unsubMcpSessionCreated = Events.On('mcp:session-created', (ev) => {
-    void onMcpSessionCreated(ev.data)
-  })
-  // Keep the MCP status view in sync with the authoritative backend state.
-  // Status can arrive before mcp:session-created; onCreated reconciles that
-  // case, so an unknown id here is simply not a tracked MCP session.
-  unsubMcpSessionStatus = Events.On('session:status', (ev) => {
-    const payload: { id?: string; status?: SessionStatus } = ev.data || {}
-    if (!payload.id || !payload.status) return
-    mcpSessionStore.onStatus(payload.id, payload.status)
-    if (payload.status === 'disconnected' || payload.status === 'error') {
-      void autoCleanupMcpSession(payload.id)
-    }
   })
   // Remember every terminal session's last reported cwd (OSC 7) regardless of
   // the file sidebar's follow toggle — enabling follow or opening an SFTP view

@@ -574,6 +574,7 @@ export const SIDEBAR_TAB_DEFAULTS: Record<string, boolean> = {
   monitor: true,
   tunnels: true,
   quickCommands: true,
+  macros: true,
   history: true,
   commandSend: true,
   notes: true,
@@ -589,6 +590,7 @@ export const SIDEBAR_TAB_ORDER: { key: string; labelKey: string }[] = [
   { key: 'monitor', labelKey: 'header.monitor' },
   { key: 'tunnels', labelKey: 'tunnels.tunnelsTab' },
   { key: 'quickCommands', labelKey: 'quickCommands.quickCommandsTab' },
+  { key: 'macros', labelKey: 'macros.macrosTab' },
   { key: 'history', labelKey: 'quickCommands.historyTab' },
   { key: 'commandSend', labelKey: 'sidebar.commandSend' },
   { key: 'notes', labelKey: 'notes.notesTab' },
@@ -608,6 +610,7 @@ export const PANEL_LOCATION_DEFAULTS: Record<string, 'sidebar' | 'right' | 'bott
   ai: 'right',
   tunnels: 'right',
   quickCommands: 'bottom',
+  macros: 'sidebar',
   commandSend: 'bottom',
   notes: 'bottom',
   tmux: 'right',
@@ -808,7 +811,9 @@ export const TERMINAL_THEMES: TerminalThemeEntry[] = [
   { label: 'Xshell ANSI on Black', value: 'xshell-ansi-black', type: 'dark' },
   { label: 'Xshell New Black', value: 'xshell-new-black', type: 'dark' },
   { label: 'MobaXterm Default', value: 'mobaxterm-default', type: 'dark' },
-  { label: 'MobaXterm Ubuntu', value: 'mobaxterm-ubuntu', type: 'dark' },
+  // Ubuntu default terminal palette (Tango + aubergine background).
+  // The value id is kept as "mobaxterm-ubuntu" for saved-settings compatibility.
+  { label: 'Ubuntu', value: 'mobaxterm-ubuntu', type: 'dark' },
   { label: 'FinalShell Dark', value: 'finalshell-dark', type: 'dark' },
   { label: 'FinalShell Light', value: 'finalshell-light', type: 'light' },
 ]
