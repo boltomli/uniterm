@@ -3,7 +3,7 @@ import type { CredentialResult } from '../components/CredentialPrompt.vue'
 import type { ConnectionConfig } from '../types/session'
 import { useConnectionStore } from '../stores/connectionStore'
 import { useIdentityStore } from '../stores/identityStore'
-import { resolveIdentityCredentials } from '../utils/identityCredentials'
+import { resolveIdentityCredentials, resolveIdentityCredentialsAsync } from '../utils/identityCredentials'
 import { ResolveConnectionSecret } from '../../bindings/github.com/ys-ll/uniterm/app'
 
 // Credentials entered at connect time belong to this tab. Only an explicit
@@ -12,9 +12,22 @@ export function useRdpCredentials(getConfig: () => ConnectionConfig | null) {
   const connections = useConnectionStore()
   const identities = useIdentityStore()
   const temporary = shallowRef<{ user: string; password: string } | null>(null)
+  // Redacted identity passwords fetched on demand by ensure() (the store copy
+  // ships blank with hasPassword as the presence flag). Only the secret is
+  // cached, keyed by identityId so switching the referenced vault entry never
+  // reuses a stale secret; the user is always derived from the current config
+  // and store so a per-connection override stays live.
+  const resolvedIdentity = shallowRef<{ identityId: string; password: string } | null>(null)
   const identityCredentials = computed(() => {
     const config = getConfig()
-    return config ? resolveIdentityCredentials(config, identities.identities) : null
+    if (!config) return null
+    const fromStore = resolveIdentityCredentials(config, identities.identities)
+    if (!fromStore) return null
+    const resolved = resolvedIdentity.value
+    if (resolved && config.identityId === resolved.identityId && !fromStore.password) {
+      return { user: fromStore.user, password: resolved.password }
+    }
+    return fromStore
   })
   const effectiveUser = computed(() => temporary.value?.user ?? identityCredentials.value?.user ?? getConfig()?.user ?? '')
   const effectivePassword = computed(() => temporary.value?.password ?? identityCredentials.value?.password ?? getConfig()?.password ?? '')
@@ -32,8 +45,18 @@ export function useRdpCredentials(getConfig: () => ConnectionConfig | null) {
     const existing = pendingPrompt()
     if (existing) return existing.promise
     const version = cancellationVersion
-    // Resolve the vault before deciding whether credentials are missing.
-    if (getConfig()?.authType === 'identity') await identities.load()
+    // Resolve the vault (and a redacted identity's password by ID) before
+    // deciding whether credentials are missing.
+    if (getConfig()?.authType === 'identity') {
+      const configForIdentity = getConfig()!
+      const resolved = await resolveIdentityCredentialsAsync(configForIdentity, identities)
+      if (disposed || version !== cancellationVersion || !getConfig()) return false
+      const afterResolve = pendingPrompt()
+      if (afterResolve) return afterResolve.promise
+      resolvedIdentity.value = resolved && configForIdentity.identityId && resolved.password
+        ? { identityId: configForIdentity.identityId, password: resolved.password }
+        : null
+    }
     if (disposed || version !== cancellationVersion || !getConfig()) return false
     const afterLoad = pendingPrompt()
     if (afterLoad) return afterLoad.promise
@@ -112,6 +135,7 @@ export function useRdpCredentials(getConfig: () => ConnectionConfig | null) {
     disposed = true
     cancel()
     temporary.value = null
+    resolvedIdentity.value = null
   }
 
   return { effectiveUser, effectivePassword, credentialSource, prompt, ensure, resolvePrompt, cancel, authenticationFailed, dispose }

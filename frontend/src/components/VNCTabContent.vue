@@ -137,7 +137,7 @@ import { useConnectionStore } from '../stores/connectionStore'
 import { useRemoteDesktopPreferences } from '../composables/useRemoteDesktopPreferences'
 import type { ConnectionConfig } from '../types/session'
 import { Events } from '@wailsio/runtime'
-import { CreateSession, CloseSession, ResolveConnectionSecret, ResolveIdentitySecret, SetVNCKeyboardCapture, EncodeVNCClipboardText } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { CreateSession, CloseSession, ResolveConnectionSecret, SetVNCKeyboardCapture, EncodeVNCClipboardText } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { createVncClipboard } from '../utils/vncClipboard'
 import { installVncPixelScaling } from '../utils/vncScaling'
 import { installVncCursor } from '../utils/vncCursor'
@@ -151,7 +151,7 @@ import type { NativeRdpKey } from '../utils/remoteKeyboard'
 import { RdpClipboardSync, RdpInputQueue } from '../utils/rdpClipboard'
 import { readClipboardText, writeClipboard } from '../composables/useClipboardWrite'
 import { toWebSocketURL } from '../utils/webSocketUrl'
-import { resolveIdentityCredentials } from '../utils/identityCredentials'
+import { resolveIdentityCredentialsAsync } from '../utils/identityCredentials'
 import { useIdentityStore } from '../stores/identityStore'
 const { t } = useI18n()
 const panelStore = usePanelStore()
@@ -291,26 +291,12 @@ async function resolveCredentials(): Promise<VNCCredentials> {
   // An identity reference wins (it is what the connection form shows), then an
   // inline password from the credential dialog, then the stored secret the
   // backend materializes on demand (LoadConnections ships a redacted copy).
-  let identity = resolveIdentityCredentials(config, identityStore.identities)
-  if (!identity && config.authType === 'identity' && config.identityId) {
-    // A fresh window has not loaded the vault yet; opening a VNC tab is the
-    // first user of it. Wait for the load so the first handshake does not go
-    // out with an empty password and fail authentication once.
-    await identityStore.load()
-    identity = resolveIdentityCredentials(config, identityStore.identities)
-  }
+  // The async helper waits for a fresh window's vault load and fetches a
+  // redacted identity's password by ID, so the first handshake never goes out
+  // with an empty password.
+  const identity = await resolveIdentityCredentialsAsync(config, identityStore)
   const username = (identity?.user ?? config.user) || undefined
   if (identity?.password) return { username, password: identity.password }
-  if (identity && config.identityId) {
-    // LoadIdentities blanks the password (hasPassword is the presence flag);
-    // fetch the one referenced secret on demand like the identity editor does.
-    try {
-      const secret = await ResolveIdentitySecret(config.identityId) as { password?: string }
-      if (secret?.password) return { username, password: secret.password }
-    } catch {
-      // Fall through to the connection's own secret below.
-    }
-  }
   if (config.password) return { username, password: config.password }
   try {
     const secret = await ResolveConnectionSecret(config.id) as { password?: string }

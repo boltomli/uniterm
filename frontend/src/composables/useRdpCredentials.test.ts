@@ -1,15 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { reactive } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import type { ConnectionConfig } from '../types/session'
 
 vi.mock('@wailsio/runtime', () => ({ Events: { On: vi.fn(() => () => {}) } }))
 vi.mock('../../bindings/github.com/ys-ll/uniterm/app', () => ({
   SaveConnections: vi.fn(), LoadConnections: vi.fn(), LoadIdentities: vi.fn(), SaveIdentities: vi.fn(),
+  ResolveConnectionSecret: vi.fn(), ResolveIdentitySecret: vi.fn(),
 }))
 vi.mock('../services/message', () => ({ msg: { error: vi.fn() } }))
 
-import { LoadConnections, LoadIdentities, SaveConnections, SaveIdentities } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { LoadConnections, LoadIdentities, ResolveConnectionSecret, ResolveIdentitySecret, SaveConnections, SaveIdentities } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { useConnectionStore } from '../stores/connectionStore'
+import { useIdentityStore } from '../stores/identityStore'
 import { useRdpCredentials } from './useRdpCredentials'
 
 function config(overrides: Partial<ConnectionConfig> = {}): ConnectionConfig {
@@ -22,6 +25,8 @@ beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(SaveConnections).mockResolvedValue(undefined)
   vi.mocked(LoadIdentities).mockResolvedValue({ identities: [] } as any)
+  vi.mocked(ResolveConnectionSecret).mockResolvedValue({ password: '' } as any)
+  vi.mocked(ResolveIdentitySecret).mockResolvedValue({ password: '' } as any)
 })
 
 describe('RDP connect-time credentials', () => {
@@ -31,7 +36,7 @@ describe('RDP connect-time credentials', () => {
     connections.connections.push(saved)
     const credentials = useRdpCredentials(() => saved)
     const ready = credentials.ensure('nla-prefer')
-    expect(credentials.prompt).toMatchObject({ visible: true, user: 'administrator', password: '', allowSave: true })
+    await vi.waitFor(() => expect(credentials.prompt).toMatchObject({ visible: true, user: 'administrator', password: '', allowSave: true }))
     expect(SaveConnections).not.toHaveBeenCalled()
     await credentials.resolvePrompt({ action: 'connect', user: 'administrator', password: 'temporary' })
     expect(await ready).toBe(true)
@@ -52,6 +57,7 @@ describe('RDP connect-time credentials', () => {
     useConnectionStore().connections.push(saved)
     const credentials = useRdpCredentials(() => saved)
     const ready = credentials.ensure('nla')
+    await vi.waitFor(() => expect(credentials.prompt.visible).toBe(true))
     await credentials.resolvePrompt({ action: 'save_and_connect', user: 'server\\administrator', password: 'saved-password' })
     expect(await ready).toBe(true)
     expect(credentials.effectiveUser.value).toBe('server\\administrator')
@@ -68,6 +74,7 @@ describe('RDP connect-time credentials', () => {
     const saved = config()
     const credentials = useRdpCredentials(() => saved)
     const ready = credentials.ensure('nla-prefer')
+    await vi.waitFor(() => expect(credentials.prompt.visible).toBe(true))
     await credentials.resolvePrompt({ action: 'connect', user: 'administrator', password: '' })
     await credentials.resolvePrompt({ action: 'connect', user: '   ', password: 'password' })
     expect(credentials.prompt.visible).toBe(true)
@@ -81,6 +88,7 @@ describe('RDP connect-time credentials', () => {
   it('allows a nonempty password containing spaces without trimming it', async () => {
     const credentials = useRdpCredentials(() => config())
     const ready = credentials.ensure('nla-prefer')
+    await vi.waitFor(() => expect(credentials.prompt.visible).toBe(true))
     await credentials.resolvePrompt({ action: 'connect', user: 'administrator', password: '  pass word  ' })
     expect(await ready).toBe(true)
     expect(credentials.effectivePassword.value).toBe('  pass word  ')
@@ -100,7 +108,7 @@ describe('RDP connect-time credentials', () => {
     expect(credentials.prompt.visible).toBe(false)
     credentials.authenticationFailed()
     const retry = credentials.ensure('nla')
-    expect(credentials.prompt).toMatchObject({ visible: true, user: 'administrator', password: '' })
+    await vi.waitFor(() => expect(credentials.prompt).toMatchObject({ visible: true, user: 'administrator', password: '' }))
     await credentials.resolvePrompt({ action: 'connect', user: 'administrator', password: 'corrected-password' })
     expect(await retry).toBe(true)
     expect(credentials.effectivePassword.value).toBe('corrected-password')
@@ -148,12 +156,91 @@ describe('RDP connect-time credentials', () => {
     expect(credentials.prompt.visible).toBe(false)
   })
 
+
+  it('fetches a redacted identity password by ID instead of prompting', async () => {
+    vi.mocked(LoadIdentities).mockResolvedValue({
+      identities: [{ id: 'vault', name: 'vault', authType: 'password', username: 'vault-user', password: '', hasPassword: true }],
+    } as any)
+    vi.mocked(ResolveIdentitySecret).mockResolvedValue({ password: 'vault-secret' } as any)
+    const saved = config({ authType: 'identity', identityId: 'vault', user: '', password: '' })
+    useConnectionStore().connections.push(saved)
+    const credentials = useRdpCredentials(() => saved)
+    expect(await credentials.ensure('nla')).toBe(true)
+    expect(credentials.prompt.visible).toBe(false)
+    expect(credentials.effectiveUser.value).toBe('vault-user')
+    expect(credentials.effectivePassword.value).toBe('vault-secret')
+    expect(credentials.credentialSource.value).toBe('identity')
+    expect(ResolveIdentitySecret).toHaveBeenCalledWith('vault')
+    expect(SaveIdentities).not.toHaveBeenCalled()
+    credentials.dispose()
+  })
+
+  it('waits for the vault to load, then resolves a redacted identity password', async () => {
+    let finish!: (value: any) => void
+    vi.mocked(LoadIdentities).mockImplementation(() => new Promise(resolve => { finish = resolve }) as any)
+    vi.mocked(ResolveIdentitySecret).mockResolvedValue({ password: 'vault-secret' } as any)
+    const saved = config({ authType: 'identity', identityId: 'vault', user: 'override', password: '' })
+    const credentials = useRdpCredentials(() => saved)
+    const ready = credentials.ensure('nla-prefer')
+    expect(credentials.prompt.visible).toBe(false)
+    finish({ identities: [{ id: 'vault', name: 'vault', authType: 'password', username: 'vault-user', password: '', hasPassword: true }] })
+    expect(await ready).toBe(true)
+    expect(credentials.effectiveUser.value).toBe('override')
+    expect(credentials.effectivePassword.value).toBe('vault-secret')
+    expect(credentials.credentialSource.value).toBe('identity')
+    expect(credentials.prompt.visible).toBe(false)
+    expect(ResolveIdentitySecret).toHaveBeenCalledWith('vault')
+    credentials.dispose()
+  })
+
+  it('keeps the per-connection user override live and refreshes a rotated redacted secret', async () => {
+    vi.mocked(LoadIdentities).mockResolvedValue({
+      identities: [{ id: 'vault', name: 'vault', authType: 'password', username: 'vault-user', password: '', hasPassword: true }],
+    } as any)
+    vi.mocked(ResolveIdentitySecret)
+      .mockResolvedValueOnce({ password: 'vault-secret' } as any)
+      .mockResolvedValueOnce({ password: 'rotated-secret' } as any)
+    const saved = reactive(config({ authType: 'identity', identityId: 'vault', user: '', password: '' })) as ConnectionConfig
+    const credentials = useRdpCredentials(() => saved)
+    expect(await credentials.ensure('nla')).toBe(true)
+    expect(credentials.effectiveUser.value).toBe('vault-user')
+    expect(credentials.effectivePassword.value).toBe('vault-secret')
+    saved.user = 'override'
+    expect(credentials.effectiveUser.value).toBe('override')
+    expect(await credentials.ensure('nla')).toBe(true)
+    expect(credentials.effectivePassword.value).toBe('rotated-secret')
+    expect(ResolveIdentitySecret).toHaveBeenCalledTimes(2)
+    credentials.dispose()
+  })
+
+  it('does not reuse a cached identity secret after the referenced vault entry is removed', async () => {
+    vi.mocked(LoadIdentities).mockResolvedValue({
+      identities: [{ id: 'vault', name: 'vault', authType: 'password', username: 'vault-user', password: '', hasPassword: true }],
+    } as any)
+    vi.mocked(ResolveIdentitySecret).mockResolvedValue({ password: 'vault-secret' } as any)
+    const saved = config({ authType: 'identity', identityId: 'vault', user: '', password: '' })
+    const credentials = useRdpCredentials(() => saved)
+    expect(await credentials.ensure('nla')).toBe(true)
+    expect(credentials.effectivePassword.value).toBe('vault-secret')
+    // Another window/wizard deleted the entry and the store changed.
+    const identityStore = useIdentityStore()
+    identityStore.identities.splice(0)
+    vi.mocked(LoadIdentities).mockResolvedValue({ identities: [] } as any)
+    const ready = credentials.ensure('nla')
+    await vi.waitFor(() => expect(credentials.prompt.visible).toBe(true))
+    expect(credentials.effectivePassword.value).toBe('')
+    expect(ResolveIdentitySecret).toHaveBeenCalledTimes(1)
+    credentials.cancel()
+    expect(await ready).toBe(false)
+  })
+
   it('keeps a failed save in the dialog instead of connecting or losing the pending request', async () => {
     const saved = config()
     useConnectionStore().connections.push(saved)
     vi.mocked(SaveConnections).mockRejectedValue(new Error('save failed'))
     const credentials = useRdpCredentials(() => saved)
     const ready = credentials.ensure('nla')
+    await vi.waitFor(() => expect(credentials.prompt.visible).toBe(true))
     await credentials.resolvePrompt({ action: 'save_and_connect', user: 'administrator', password: 'password' })
     expect(credentials.prompt).toMatchObject({ visible: true, busy: false })
     credentials.cancel()

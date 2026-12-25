@@ -114,7 +114,7 @@ import { useSessionStore } from '../stores/sessionStore'
 import type { ConnectionConfig } from '../types/session'
 import { Events } from '@wailsio/runtime'
 import { CreateSession, CloseSession, ResolveConnectionSecret, SetSPICEKeyboardCapture } from '../../bindings/github.com/ys-ll/uniterm/app'
-import { resolveIdentityCredentials } from '../utils/identityCredentials'
+import { resolveIdentityCredentialsAsync } from '../utils/identityCredentials'
 import { useIdentityStore } from '../stores/identityStore'
 const { t } = useI18n()
 const panelStore = usePanelStore()
@@ -131,9 +131,9 @@ const props = defineProps<{
 // straight off the panel config — the backend's identity materialization
 // never reaches it. resolvePassword() therefore resolves an identity
 // reference here (password-type identities only; SPICE has no username
-// concept) and falls back to the guarded backend lookup. The store may not be
-// loaded yet on a fresh window; refresh it lazily.
-identityStore.load()
+// concept) and falls back to the guarded backend lookup. On a fresh window the
+// vault may still be loading; the shared helper awaits it and fetches a
+// redacted identity's password by ID before the first handshake.
 
 const status = ref<'connecting' | 'connected' | 'disconnected' | 'error'>('disconnected')
 const lastError = ref('')
@@ -173,17 +173,20 @@ let resizeObserver: ResizeObserver | null = null
 let canvasObserver: MutationObserver | null = null
 let pixelRatioQuery: MediaQueryList | null = null
 
-// LoadConnections 脱敏后渲染层不再持有连接密码；SPICE 客户端握手需要明文，
-// 按连接 ID 向后端解析（config.password 仍覆盖凭据弹窗内联输入的场景）。
+// LoadConnections / LoadIdentities 脱敏后渲染层不再持有密码；SPICE 客户端
+// 握手需要明文，按连接或身份 ID 向后端解析（config.password 仍覆盖凭据弹窗
+// 内联输入的场景）。
 async function resolvePassword(): Promise<string> {
-  if (!props.config) return ''
+  const config = props.config
+  if (!config) return ''
   // An identity reference wins (it is what the connection form shows), then
-  // an inline password from the credential dialog.
-  const identityPassword = resolveIdentityCredentials(props.config, identityStore.identities)?.password
-  if (identityPassword) return identityPassword
-  if (props.config.password) return props.config.password
+  // an inline password from the credential dialog. resolveIdentityCredentialsAsync
+  // waits for a fresh window's vault load and fetches a redacted password by ID.
+  const identity = await resolveIdentityCredentialsAsync(config, identityStore)
+  if (identity?.password) return identity.password
+  if (config.password) return config.password
   try {
-    const secret = await ResolveConnectionSecret(props.config.id) as { password?: string }
+    const secret = await ResolveConnectionSecret(config.id) as { password?: string }
     return secret.password || ''
   } catch {
     return ''
