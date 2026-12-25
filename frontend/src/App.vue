@@ -222,7 +222,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, nextTick, onMounted, onUnmounted, provide, h, defineAsyncComponent, type Component } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, provide, h, defineAsyncComponent } from 'vue'
 import { Scissors, Copy, ClipboardPaste, ListChecks } from '@lucide/vue'
 import { remoteDesktopOwnsKey } from './utils/remoteKeyboard'
 // element-plus ships one table per language; only English is bundled here
@@ -291,6 +291,7 @@ import { useAIStore } from './stores/aiStore'
 import { useCompanionStore } from './stores/companionStore'
 import { useSettingsStore } from './stores/settingsStore'
 import { deferToIdle } from './utils/deferToIdle'
+import { createTabComponentCache, tabCacheName } from './utils/tabComponentCache'
 import { useQuickCommandStore } from './stores/quickCommandStore'
 import { useMacroStore } from './stores/macroStore'
 import { useNotesStore } from './stores/notesStore'
@@ -396,32 +397,18 @@ const webBrowserTabs = computed(() => tabStore.tabs.filter(t => t.type === 'web'
 
 // KeepAlive caches by vnode key but evicts by component *name* through
 // `include`. Give every tab its own cloned component whose name embeds the
-// tab id, and only include currently-open tab ids: closing a tab drops its
-// name from `include`, so Vue prunes the cached instance and runs its
-// unmount hooks instead of retaining it for the whole app lifetime.
-type TabComponent = Component & { name?: string }
-const tabComponentCache = new Map<string, { base: TabComponent; clone: TabComponent }>()
-function tabCacheName(tabId: string): string {
-  return `tab-${tabId}`
-}
-function getTabComponent(base: TabComponent, tabId: string): TabComponent {
-  const cached = tabComponentCache.get(tabId)
-  if (cached && cached.base === base) return cached.clone
-  const clone = Object.assign({}, base, { name: tabCacheName(tabId) }) as TabComponent
-  tabComponentCache.set(tabId, { base, clone })
-  return clone
-}
+// tab id (async wrappers must expose their resolved name too), and only
+// include currently-open tab ids: closing a tab drops its name from
+// `include`, so Vue prunes the cached instance and runs its unmount hooks
+// instead of retaining it for the whole app lifetime.
+const tabComponents = createTabComponentCache()
+const getTabComponent = tabComponents.getTabComponent
 const keepAliveInclude = computed(() =>
   tabStore.tabs.filter(t => t.type !== 'web').map(t => tabCacheName(t.id))
 )
 watch(
   () => tabStore.tabs.map(t => t.id),
-  (ids) => {
-    const live = new Set(ids)
-    for (const id of tabComponentCache.keys()) {
-      if (!live.has(id)) tabComponentCache.delete(id)
-    }
-  }
+  (ids) => tabComponents.retain(ids)
 )
 
 /* Tabs whose content draws its own island panels (left tree + right pane,
