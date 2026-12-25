@@ -137,7 +137,7 @@ import { useConnectionStore } from '../stores/connectionStore'
 import { useRemoteDesktopPreferences } from '../composables/useRemoteDesktopPreferences'
 import type { ConnectionConfig } from '../types/session'
 import { Events } from '@wailsio/runtime'
-import { CreateSession, CloseSession, ResolveConnectionSecret, SetVNCKeyboardCapture, EncodeVNCClipboardText } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { CreateSession, CloseSession, ResolveConnectionSecret, ResolveIdentitySecret, SetVNCKeyboardCapture, EncodeVNCClipboardText } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { createVncClipboard } from '../utils/vncClipboard'
 import { installVncPixelScaling } from '../utils/vncScaling'
 import { installVncCursor } from '../utils/vncCursor'
@@ -282,17 +282,35 @@ function onPixelRatioChange() {
   rfb?._updateScale()
 }
 
-// LoadConnections 脱敏后渲染层不再持有连接密码；noVNC 的 RFB 握手需要明文，
-// 按连接 ID 向后端解析（config.password 仍覆盖凭据弹窗内联输入的场景）。
+// LoadConnections / LoadIdentities 脱敏后渲染层不再持有密码；noVNC 的 RFB
+// 握手需要明文，按连接或身份 ID 向后端解析（config.password 仍覆盖凭据弹窗
+// 内联输入的场景）。
 async function resolveCredentials(): Promise<VNCCredentials> {
   const config = props.config
   if (!config) return { password: '' }
   // An identity reference wins (it is what the connection form shows), then an
   // inline password from the credential dialog, then the stored secret the
   // backend materializes on demand (LoadConnections ships a redacted copy).
-  const identity = resolveIdentityCredentials(config, identityStore.identities)
+  let identity = resolveIdentityCredentials(config, identityStore.identities)
+  if (!identity && config.authType === 'identity' && config.identityId) {
+    // A fresh window has not loaded the vault yet; opening a VNC tab is the
+    // first user of it. Wait for the load so the first handshake does not go
+    // out with an empty password and fail authentication once.
+    await identityStore.load()
+    identity = resolveIdentityCredentials(config, identityStore.identities)
+  }
   const username = (identity?.user ?? config.user) || undefined
   if (identity?.password) return { username, password: identity.password }
+  if (identity && config.identityId) {
+    // LoadIdentities blanks the password (hasPassword is the presence flag);
+    // fetch the one referenced secret on demand like the identity editor does.
+    try {
+      const secret = await ResolveIdentitySecret(config.identityId) as { password?: string }
+      if (secret?.password) return { username, password: secret.password }
+    } catch {
+      // Fall through to the connection's own secret below.
+    }
+  }
   if (config.password) return { username, password: config.password }
   try {
     const secret = await ResolveConnectionSecret(config.id) as { password?: string }
@@ -329,8 +347,10 @@ async function connect() {
     sessionStore.initSession(info.id)
     if (info.proxyAddr) {
       panelStore.setProxyAddr(props.panelId, info.proxyAddr)
-      savedCredentials.value = await resolveCredentials()
-      initRFB(info.proxyAddr, savedCredentials.value)
+      const credentials = await resolveCredentials()
+      if (disposed) return
+      savedCredentials.value = credentials
+      initRFB(info.proxyAddr, credentials)
     }
   } catch (e: any) {
     console.error('VNC connect error:', e)
@@ -363,6 +383,11 @@ async function reconnect() {
 
 function initRFB(proxyAddr: string, credentials: VNCCredentials, forceRfb33 = false) {
   if (isIniting) return
+  // A tab mount and the late session:status 'connected' event can both ask to
+  // start the client for the same proxy. Rebuilding would tear down the
+  // in-flight RFB and race the backend VNCProxy's single-client slot (the
+  // rejected retry then surfaces a spurious connection error on first open).
+  if (!forceRfb33 && rfb && proxyAddr === currentProxyAddr) return
   isIniting = true
   onFocusOut()
   restoreDesktopInput?.()
@@ -832,22 +857,20 @@ onMounted(() => {
     const data: any = ev.data
     if (data.id !== currentSessionId.value) return
     switch (data.status) {
-      case 'connected':
+      case 'connected': {
         if (data.proxyAddr) {
           panelStore.setProxyAddr(props.panelId, data.proxyAddr)
         }
-        if (props.config && data.proxyAddr) {
+        const proxyAddr = data.proxyAddr || panelStore.getProxyAddr(props.panelId)
+        if (props.config && proxyAddr) {
           void resolveCredentials().then((credentials) => {
+            if (disposed) return
             savedCredentials.value = credentials
-            initRFB(data.proxyAddr, credentials)
+            initRFB(proxyAddr, credentials)
           })
-        } else {
-          const proxy = panelStore.getProxyAddr(props.panelId)
-          if (proxy) {
-            initRFB(proxy, savedCredentials.value)
-          }
         }
         break
+      }
       case 'disconnected':
         if (status.value !== 'error') status.value = 'disconnected'
         break
@@ -867,6 +890,7 @@ onMounted(() => {
     const children = Array.from(cached.container.children)
     children.forEach(child => vncContainer.value!.appendChild(child))
     rfb = cached.rfb
+    currentProxyAddr = panelStore.getProxyAddr(props.panelId) || currentProxyAddr
     panelStore.removeVNCCache(props.panelId)
     status.value = 'connected'
     // Cached RFB instances already completed their handshake; mark them so
