@@ -38,16 +38,20 @@ jobs:
           mkdir -p frontend/dist
           echo '<!doctype html><title>stub</title>' > frontend/dist/index.html
 
+      # purego,gtk3 uses Wails v3's CGO-free backend so Go package loading
+      # (govulncheck, gosec, go test) does not need system GTK/WebKit headers
+      # or pkg-config. govulncheck and gosec build the tool binary without
+      # these tags and forward them only to the package loading of ./...
       - name: govulncheck (reachable vulnerabilities)
         continue-on-error: true # non-blocking start (F-12.9)
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+        run: CGO_ENABLED=0 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags purego,gtk3 ./...
 
       - name: gosec (Go security linter)
         continue-on-error: true # non-blocking start (F-12.9)
-        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.31.0 -quiet ./...
+        run: CGO_ENABLED=0 go run github.com/securego/gosec/v2/cmd/gosec@v2.31.0 -tags purego,gtk3 -quiet ./...
 
       - name: Supply-chain policy (third_party only, no external forks)
-        run: go test -run TestSupplyChainPolicy .
+        run: CGO_ENABLED=0 go test -tags purego,gtk3 -run TestSupplyChainPolicy .
 
       - name: third_party advisories (OSV upstream view)
         continue-on-error: true # non-blocking start (F-12.9)

@@ -31,6 +31,8 @@ func additionalWindowOptions(options application.WebviewWindowOptions) applicati
 // is Windows-specific (batch-file shims spawning cmd.exe). See app_windows.go.
 func hideProcWindow(cmd *exec.Cmd) {}
 
+func (a *App) installWndProcSubclass() {}
+
 func (a *App) subclassMainWindow() {}
 
 func (a *App) unsubclassMainWindow() {}
