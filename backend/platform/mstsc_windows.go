@@ -6,14 +6,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 )
-
-// mstscRdpFile is the temp file written before each launch so mstsc picks up
-// the pre-filled address/port/username/domain. A fixed name keeps the temp
-// directory from accumulating one file per launch.
-const mstscRdpFile = "uniterm-launch-mstsc.rdp"
 
 // LaunchMstsc opens the connection in the Windows Remote Desktop client
 // (mstsc.exe). A minimal .rdp file is written to the temp directory to
@@ -53,8 +47,21 @@ func LaunchMstsc(opts MstscOptions) error {
 	if opts.Admin {
 		b.WriteString("administrative session:i:1\r\n")
 	}
-	path := filepath.Join(os.TempDir(), mstscRdpFile)
-	if err := os.WriteFile(path, []byte(b.String()), 0600); err != nil {
+	// CreateTemp avoids a predictable shared filename in the temp directory
+	// (G303): two concurrent launches must not overwrite each other's target,
+	// and another local process cannot pre-plant a file/symlink at that name.
+	f, err := os.CreateTemp("", "uniterm-launch-*.rdp")
+	if err != nil {
+		return err
+	}
+	path := f.Name()
+	if _, err := f.WriteString(b.String()); err != nil {
+		f.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
 		return err
 	}
 
@@ -62,7 +69,17 @@ func LaunchMstsc(opts MstscOptions) error {
 	// honors and keeps its remote-desktop window invisible after connecting.
 	// As a GUI program mstsc never opens a console window anyway.
 	cmd := exec.Command("mstsc.exe", path)
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	// mstsc reads the .rdp file on startup; clean it up once the launcher
+	// exits so temp files do not accumulate.
+	go func() {
+		_ = cmd.Wait()
+		_ = os.Remove(path)
+	}()
+	return nil
 }
 
 // rdpFileValue sanitises one .rdp directive value. The file is line-oriented

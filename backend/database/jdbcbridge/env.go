@@ -199,7 +199,9 @@ func driverClassesInJar(path string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		data, err := io.ReadAll(rc)
+		// A jar's service-descriptor entry is tiny in practice; cap the
+		// uncompressed read so a hostile zip bomb cannot exhaust memory.
+		data, err := io.ReadAll(io.LimitReader(rc, 1<<20))
 		rc.Close()
 		if err != nil {
 			return nil, err

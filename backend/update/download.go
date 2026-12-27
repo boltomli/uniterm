@@ -409,12 +409,14 @@ func extractPortableZip(stage, zipPath string) (string, error) {
 		if f.FileInfo().IsDir() {
 			continue
 		}
-		base := filepath.Base(f.Name)
-		dest := filepath.Join(stage, f.Name)
-		// archive/zip names use forward slashes; guard against traversal.
-		if strings.Contains(f.Name, "..") {
-			continue
+		// archive/zip names use forward slashes; IsLocal rejects absolute
+		// paths, drive/UNC prefixes, and any '..' escape segment.
+		cleanName := filepath.FromSlash(f.Name)
+		if strings.ContainsRune(f.Name, '\\') || !filepath.IsLocal(cleanName) {
+			return "", fmt.Errorf("unsafe zip entry path %q", f.Name)
 		}
+		base := filepath.Base(cleanName)
+		dest := filepath.Join(stage, cleanName)
 		// "uniterm.exe" is the Windows payload; a bare "uniterm" covers the
 		// macOS zip and the executable inside a fallback .app-bundle zip.
 		if strings.EqualFold(base, "uniterm.exe") || strings.EqualFold(base, "uniterm") {
