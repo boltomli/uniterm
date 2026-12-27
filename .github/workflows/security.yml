@@ -30,6 +30,14 @@ jobs:
         with:
           go-version: '1.26'
 
+      - name: Stub embedded frontend assets
+        # main.go has //go:embed all:frontend/dist; frontend/dist is a gitignored
+        # build artifact. A placeholder satisfies package loading for go test,
+        # govulncheck and gosec without a full frontend build.
+        run: |
+          mkdir -p frontend/dist
+          echo '<!doctype html><title>stub</title>' > frontend/dist/index.html
+
       - name: govulncheck (reachable vulnerabilities)
         continue-on-error: true # non-blocking start (F-12.9)
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
