@@ -70,7 +70,7 @@
       @dblclick="onItemDblClick(conn)"
       @contextmenu.prevent="onConnCtxMenu($event, conn)"
     >
-      <span class="conn-icon" :style="{ '--conn-color': openConns.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="lucideSize('0.875rem')" /></span>
+      <span class="conn-icon" :style="{ '--conn-color': sshDistroBrandColor(conn) ?? (openConns.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn)) }"><component :is="connIcon(conn)" :size="lucideSize('0.875rem')" /></span>
       <div class="conn-details">
         <RenameInput
           v-if="groupRename?.isRenamingConn(conn.id)"
@@ -109,7 +109,7 @@ import type { GroupTreeNode } from '../stores/connectionStore'
 import RenameInput from './RenameInput.vue'
 import { useFavoriteStore } from '../stores/favoriteStore'
 import { useSettingsStore } from '../stores/settingsStore'
-import { connectionGroupIcon as groupIcon, connectionTypeColor, connectionTypeColorOfKind } from '../utils/connectionTypes'
+import { connectionGroupIcon as groupIcon, connectionTypeColor, connectionTypeColorOfKind, sshDistroBrandColor } from '../utils/connectionTypes'
 
 const props = defineProps<{
   node: GroupTreeNode
@@ -343,9 +343,7 @@ function onMoreClick(e: MouseEvent, conn: ConnectionConfig) {
   color: var(--accent);
 }
 
-/* Open session → the icon's chip lights up with the row's hover background;
-   the glyph is set inline in the template (accent) — an inline --conn-color
-   would beat any rule here. */
+/* Open session: highlight the icon's chip with the row's hover background. */
 .connection-item.has-session .conn-icon {
   background: var(--bg-hover);
 }
