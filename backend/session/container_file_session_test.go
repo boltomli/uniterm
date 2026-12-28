@@ -390,3 +390,50 @@ func TestExtractTarRefusesWriteThroughPartSymlink(t *testing.T) {
 		t.Error("file written despite .part symlink refusal")
 	}
 }
+
+// TestReadTarSingleFileCapsEditorSize verifies that GetContent tar reads refuse
+// files larger than maxEditorFileBytes instead of buffering unbounded data.
+func TestReadTarSingleFileCapsEditorSize(t *testing.T) {
+	var smallBuf bytes.Buffer
+	tw := tar.NewWriter(&smallBuf)
+	if err := tw.WriteHeader(&tar.Header{Name: "a.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readTarSingleFile(&fakeRawStream{bytes.NewReader(smallBuf.Bytes())})
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("small file = %q, %v; want %q", got, err, "hello")
+	}
+
+	// Write the tar header into a buffer, then stream zero bytes through a
+	// pipe so the test never allocates the oversized body itself.
+	pr, pw := io.Pipe()
+	go func() {
+		defer pw.Close()
+		tw := tar.NewWriter(pw)
+		_ = tw.WriteHeader(&tar.Header{Name: "big.bin", Typeflag: tar.TypeReg, Mode: 0o644, Size: maxEditorFileBytes + 1024})
+		_, _ = io.CopyN(tw, zeroReader{}, maxEditorFileBytes+1024)
+	}()
+	_, err = readTarSingleFile(pipeRawStream{pr})
+	if err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("oversized container file error = %v, want too large", err)
+	}
+}
+
+type pipeRawStream struct{ *io.PipeReader }
+
+func (p pipeRawStream) Wait() error { return nil }
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 0
+	}
+	return len(p), nil
+}

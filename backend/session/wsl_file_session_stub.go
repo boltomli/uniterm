@@ -29,4 +29,6 @@ func (s *WSLFileSession) Connect(_ ConnectionConfig) error {
 func (s *WSLFileSession) Disconnect() error     { return nil }
 func (s *WSLFileSession) IsConnected() bool     { return false }
 func (s *WSLFileSession) Resize(_, _ int) error { return nil }
+
+func (s *WSLFileSession) LocalPathForRemote(_ string) (string, bool) { return "", false }
 func (s *WSLFileSession) Write(_ []byte) error  { return nil }

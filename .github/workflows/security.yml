@@ -30,16 +30,41 @@ jobs:
         with:
           go-version: '1.26'
 
+      - name: Stub embedded frontend assets
+        # main.go has //go:embed all:frontend/dist; frontend/dist is a gitignored
+        # build artifact. A placeholder satisfies package loading for go test,
+        # govulncheck and gosec without a full frontend build.
+        run: |
+          mkdir -p frontend/dist
+          echo '<!doctype html><title>stub</title>' > frontend/dist/index.html
+
+      # purego,gtk3 uses Wails v3's CGO-free backend so Go package loading
+      # (govulncheck, gosec, go test) does not need system GTK/WebKit headers
+      # or pkg-config. govulncheck and gosec build the tool binary without
+      # these tags and forward them only to the package loading of ./...
       - name: govulncheck (reachable vulnerabilities)
         continue-on-error: true # non-blocking start (F-12.9)
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+        run: CGO_ENABLED=0 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags purego,gtk3 ./...
 
       - name: gosec (Go security linter)
-        continue-on-error: true # non-blocking start (F-12.9)
-        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.31.0 -quiet ./...
+        # Ratchet: no continue-on-error — the triaged baseline is clean.
+        # Triage baseline (see docs/dev/2026-12-01-ci-scan-triage.md §3 and
+        # 2026-12-12 local triage): the globally excluded rules fire on
+        # format-mandated crypto (PPK/Navicat/VNC/TOTP), user-opt-in
+        # InsecureSkipVerify / local file paths, desktop-chosen exec
+        # targets, and identifier-quoted SQL. Path-scoped exclusions below
+        # are verified false positives only; everything else stays a hard
+        # failure so new findings in non-excluded code are caught.
+        run: |
+          CGO_ENABLED=0 go run github.com/securego/gosec/v2/cmd/gosec@v2.31.0 \
+            -tags purego,gtk3 -quiet \
+            -exclude-dir=third_party \
+            -exclude=G101,G103,G104,G115,G122,G201,G202,G204,G301,G302,G304,G306,G401,G402,G404,G405,G501,G502,G505,G602,G702,G703,G704,G705,G710 \
+            -exclude-rules="backend/update/download\.go:G110;backend/ai/siwc/accounts\.go:G117;backend/localsrv/telnet_pty_windows\.go:G118;cmd/uniterm-gateway/main\.go:G124,G706" \
+            ./...
 
       - name: Supply-chain policy (third_party only, no external forks)
-        run: go test -run TestSupplyChainPolicy .
+        run: CGO_ENABLED=0 go test -tags purego,gtk3 -run TestSupplyChainPolicy .
 
       - name: third_party advisories (OSV upstream view)
         continue-on-error: true # non-blocking start (F-12.9)

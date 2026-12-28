@@ -336,6 +336,9 @@ const gutterNotifier = createGutterCoalescer(
     else setTimeout(flush, 16)
   },
   (sessionIds) => {
+    // Node-based unit tests can outlive the pending flush; there is no gutter
+    // to notify without a DOM.
+    if (typeof window === 'undefined') return
     window.dispatchEvent(new CustomEvent('terminal:refresh-gutter', { detail: { sessionIds } }))
   },
 )

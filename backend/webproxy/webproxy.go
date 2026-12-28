@@ -345,7 +345,9 @@ func newProxy(opts Options, hostSlot int) (*Proxy, error) {
 			_, _ = io.WriteString(w, "<html><body style=\"font-family:sans-serif;color:#888;text-align:center;padding-top:4em\">502 &mdash; upstream unreachable<br><code style=\"font-size:0.8em\">"+detail+"</code></body></html>")
 		},
 	}
-	p.srv = &http.Server{Handler: rp}
+	// ReadHeaderTimeout bounds slow/trickling header reads on the loopback
+	// listener (G112) without limiting streaming bodies or WebSockets.
+	p.srv = &http.Server{Handler: rp, ReadHeaderTimeout: 10 * time.Second}
 	// The loopback origin is served over HTTPS (same port answers both
 	// schemes; the self-signed cert is SPKI-pinned in the browser args).
 	// HTTPS matters: appliance frontends hardcode an https API base built
