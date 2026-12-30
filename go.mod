@@ -7,6 +7,13 @@ go 1.26.2
 // parser leniency so the proxy's TLS leg can still terminate on them.
 godebug x509negativeserial=1
 
+// Frontend dependencies are not Go packages; keep `go list ./...` / `go test
+// ./...` from scanning the npm trees (whose @scope directories are invalid
+// import paths).
+ignore ./frontend/node_modules
+
+ignore ./node_modules
+
 require (
 	gitee.com/GBase8s/go-gbase8s v1.0.5
 	gitee.com/travelliu/dm v1.8.11192
