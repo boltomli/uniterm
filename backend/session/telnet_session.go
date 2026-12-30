@@ -68,7 +68,8 @@ type TelnetSession struct {
 	// local), e.g. "exit" renders as "exexiexit".
 	serverEchoes   bool
 	telnetSendMode string // "character" | "line"
-	newlineMode    string // "cr" | "crlf"
+	newlineMode    string // "cr" | "crlf" | "lf"
+	lfOut          lfOutputNormalizer
 	termType       string // terminal name replied to the server's TTYPE SEND
 	lineBuf        []byte // line mode only: bytes since the last flushed line
 
@@ -196,6 +197,9 @@ func (s *TelnetSession) handleRead(data []byte) {
 	filtered := s.filterIAC(data)
 	if len(filtered) > 0 {
 		decoded := s.decodeOutput(filtered)
+		if s.newlineMode == "lf" {
+			decoded = s.lfOut.Normalize(decoded)
+		}
 		if s.loginOutput != nil {
 			s.loginOutput.Append(decoded)
 		}
@@ -615,23 +619,13 @@ func (s *TelnetSession) runPostLoginScript(ctx context.Context, script string) {
 	}, s.IsConnected)
 }
 
-// flushLineBuffer writes the buffered line to the server (applying CRLF
-// translation when configured) and clears lineBuf. Under newlineMode "crlf"
-// a '\r' becomes "\r\n" unless it is already followed by '\n' — so a
-// \r\n-terminated line is sent as typed, never doubled.
+// flushLineBuffer writes the buffered line to the server (applying newline
+// translation for the configured mode) and clears lineBuf. Under newlineMode
+// "crlf" a '\r' becomes "\r\n" unless it is already followed by '\n' — so a
+// \r\n-terminated line is sent as typed, never doubled. Under "lf" every
+// '\r' becomes '\n'.
 func (s *TelnetSession) flushLineBuffer() error {
-	flush := s.lineBuf
-	if s.newlineMode == "crlf" {
-		translated := make([]byte, 0, len(flush)+1)
-		for i, fb := range flush {
-			if fb == '\r' && !(i+1 < len(flush) && flush[i+1] == '\n') {
-				translated = append(translated, '\r', '\n')
-			} else {
-				translated = append(translated, fb)
-			}
-		}
-		flush = translated
-	}
+	flush := translateNewlineInput(s.newlineMode, s.lineBuf)
 	_, err := s.conn.Write(flush)
 	s.lineBuf = s.lineBuf[:0]
 	return err
@@ -687,23 +681,13 @@ func (s *TelnetSession) Write(data []byte) error {
 		// either, and a server that told us WILL ECHO renders the keystroke
 		// itself, so echoing here would show it twice.
 		if s.localEcho && !s.serverEchoes && len(s.lineBuf) > remStart {
-			s.emitData(append([]byte(nil), s.lineBuf[remStart:]...))
+			s.emitData(translateLocalEcho(s.newlineMode, append([]byte(nil), s.lineBuf[remStart:]...)))
 		}
 		return nil
 	}
 
-	// Character mode: apply CRLF translation, then send immediately
-	if s.newlineMode == "crlf" {
-		var translated []byte
-		for _, b := range encoded {
-			if b == '\r' {
-				translated = append(translated, '\r', '\n')
-			} else {
-				translated = append(translated, b)
-			}
-		}
-		encoded = translated
-	}
+	// Character mode: apply newline translation, then send immediately
+	encoded = translateNewlineInput(s.newlineMode, encoded)
 
 	_, err := s.conn.Write(encoded)
 
@@ -711,7 +695,7 @@ func (s *TelnetSession) Write(data []byte) error {
 	// Skip when the server owns echoing (received WILL ECHO) — otherwise each key
 	// is rendered twice (server/conpty echo + our local echo), e.g. "exit" → "exexiexit".
 	if err == nil && s.localEcho && !s.serverEchoes {
-		s.emitData(data)
+		s.emitData(translateLocalEcho(s.newlineMode, data))
 	}
 
 	return err

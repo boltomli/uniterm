@@ -87,8 +87,15 @@ func TestConnectPathsUseSharedSecretResolver(t *testing.T) {
 	if strings.Contains(openTerminal, "EnsurePassword(") {
 		t.Errorf("mcpOpenTerminal must not fall back to an unguarded EnsurePassword fill")
 	}
-	if !strings.Contains(openTerminal, "CreateSession(") {
-		t.Errorf("mcpOpenTerminal must create the session through CreateSession (shared credential/tunnel path)")
+	if !strings.Contains(openTerminal, "mcpStartTerminalSession(") {
+		t.Errorf("mcpOpenTerminal must start the session through mcpStartTerminalSession")
+	}
+	startTerminal := funcBody(t, "app_mcp.go", "(a *App) mcpStartTerminalSession")
+	if strings.Contains(startTerminal, "EnsurePassword(") {
+		t.Errorf("mcpStartTerminalSession must not fall back to an unguarded EnsurePassword fill")
+	}
+	if !strings.Contains(startTerminal, "CreateSession(") {
+		t.Errorf("mcpStartTerminalSession must create the session through CreateSession (shared credential/tunnel path)")
 	}
 	createSession := funcBody(t, "app_terminal.go", "(a *App) CreateSession")
 	for _, want := range []string{"fillStoredSecrets(", "materializeProxy(", "setupJumpHostTunnel("} {

@@ -43,7 +43,7 @@ require (
 	github.com/smallfz/libnfs-go v0.0.7
 	github.com/studio-b12/gowebdav v0.13.0
 	github.com/unixshells/mosh-go v0.5.2
-	github.com/wailsapp/wails/v3 v3.1.0
+	github.com/wailsapp/wails/v3 v3.2.0
 	github.com/xanzy/ssh-agent v0.3.3
 	github.com/zalando/go-keyring v0.2.9
 	go.bug.st/serial v1.8.0

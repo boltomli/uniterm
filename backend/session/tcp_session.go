@@ -30,7 +30,8 @@ type TCPSession struct {
 	decodeLeftover []byte
 	decodeScratch  []byte
 
-	newlineMode string // "cr" (default, no translation) | "crlf"
+	newlineMode string // "cr" (default, no translation) | "crlf" | "lf"
+	lfOut       lfOutputNormalizer
 	localEcho   bool
 }
 
@@ -149,7 +150,11 @@ func (s *TCPSession) readLoop() {
 		}
 		n, err := s.conn.Read(buf)
 		if n > 0 {
-			s.emitData(s.decodeOutput(buf[:n]))
+			decoded := s.decodeOutput(buf[:n])
+			if s.newlineMode == "lf" {
+				decoded = s.lfOut.Normalize(decoded)
+			}
+			s.emitData(decoded)
 		}
 		if err != nil {
 			if err != io.EOF {
@@ -168,26 +173,13 @@ func (s *TCPSession) Write(data []byte) error {
 		return fmt.Errorf("tcp connection not connected")
 	}
 
-	encoded := s.encodeInput(data)
-
-	// Translate \r to \r\n when newline mode is CRLF.
-	if s.newlineMode == "crlf" {
-		var translated []byte
-		for _, b := range encoded {
-			if b == '\r' {
-				translated = append(translated, '\r', '\n')
-			} else {
-				translated = append(translated, b)
-			}
-		}
-		encoded = translated
-	}
+	encoded := translateNewlineInput(s.newlineMode, s.encodeInput(data))
 
 	_, err := s.conn.Write(encoded)
 
 	// Local echo: show typed characters in terminal when remote doesn't echo.
 	if err == nil && s.localEcho {
-		s.emitData(data)
+		s.emitData(translateLocalEcho(s.newlineMode, data))
 	}
 
 	return err

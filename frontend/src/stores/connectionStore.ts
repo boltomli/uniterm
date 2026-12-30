@@ -145,9 +145,20 @@ export const useConnectionStore = defineStore('connection', () => {
     return `${baseName} (${n})`
   }
 
-  async function addGroup(name: string, parentId?: string): Promise<ConnectionGroup> {
+  async function addGroup(
+    name: string,
+    parentId?: string,
+    color?: ConnectionGroup['color'],
+    icon?: ConnectionGroup['icon']
+  ): Promise<ConnectionGroup> {
     const uniqueName = uniqueGroupName(name, parentId)
-    const group: ConnectionGroup = { id: generateGroupId(), name: uniqueName, parentId }
+    const group: ConnectionGroup = {
+      id: generateGroupId(),
+      name: uniqueName,
+      parentId,
+      ...(color ? { color } : {}),
+      ...(icon ? { icon } : {}),
+    }
     groups.value.push(group)
     await save()
     return group
@@ -159,6 +170,43 @@ export const useConnectionStore = defineStore('connection', () => {
       g.name = uniqueGroupName(name, g.parentId, id)
       await save()
     }
+  }
+
+  async function editGroup(
+    id: string,
+    name: string,
+    color: ConnectionGroup['color'],
+    icon?: ConnectionGroup['icon'],
+    parentId?: string
+  ) {
+    const group = groups.value.find(g => g.id === id)
+    if (!group) return false
+
+    const nextParentId = parentId === '__none__' ? undefined : parentId
+    if (nextParentId === id) return false
+    if (nextParentId && isDescendantOf(id, nextParentId)) return false
+
+    const previousGroups = groups.value.map(g => ({ ...g }))
+    const parentChanged = nextParentId !== group.parentId
+    const nextName = uniqueGroupName(name, nextParentId, id)
+    group.name = nextName
+    group.color = color
+    group.icon = icon
+    if (parentChanged) {
+      group.parentId = nextParentId
+      // Same ordering as moveGroup: append after the new parent's last child.
+      const rest = groups.value.filter(g => g.id !== id)
+      let insertAt = rest.length
+      for (let i = 0; i < rest.length; i++) {
+        if (rest[i].parentId === nextParentId) insertAt = i + 1
+      }
+      rest.splice(insertAt, 0, group)
+      groups.value = rest
+    }
+
+    const saved = await save()
+    if (!saved) groups.value = previousGroups
+    return saved
   }
 
   async function deleteGroup(id: string, connAction: 'delete-connections' | 'move-out', childAction: 'move-up' | 'delete-all' = 'move-up') {
@@ -451,6 +499,7 @@ export const useConnectionStore = defineStore('connection', () => {
     removeMany,
     addGroup,
     renameGroup,
+    editGroup,
     deleteGroup,
     reparentGroup,
     isDescendantOf,

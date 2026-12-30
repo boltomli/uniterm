@@ -49,10 +49,13 @@ describe('RDP credentials are resolved before the handshake', () => {
     const body = functionBody(script, 'startClient')
     expect(body, 'redacted config.password must never reach the handshake')
       .not.toMatch(/props\.config\.password/)
-    expect(body, 'the resolved plaintext feeds the credential builder').toMatch(/\.password\(effectivePassword\.value\)/)
+    // The resolved plaintext feeds the credential builder (unless a server
+    // redirection overrode the password for the next hop).
+    expect(body, 'the resolved plaintext feeds the credential builder').toMatch(/\.password\(password\)/)
+    expect(body).toMatch(/effectivePassword\.value/)
     // autologon decides on the RESOLVED password: a redacted config used to
     // disable it (empty password) while the server still required NLA.
-    expect(body).toMatch(/autologon', !!effectivePassword\.value/)
+    expect(body).toMatch(/autologon', !!password/)
   })
 
   it('awaits credentials before the handshake, with a generation guard', () => {
@@ -64,7 +67,7 @@ describe('RDP credentials are resolved before the handshake', () => {
   })
 
   it('logs only the presence of the password, never its value', () => {
-    expect(script).toMatch(/passwordPresent=\$\{!!effectivePassword\.value\}/)
+    expect(script).toMatch(/passwordPresent=\$\{!!password\}/)
     expect(script, 'the log line must not interpolate the secret').not.toMatch(/password=\$\{/)
   })
 })

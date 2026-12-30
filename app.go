@@ -68,13 +68,16 @@ type App struct {
 	// Set by shutdown(); the native-close hook (main.go) reads it to let
 	// already-quitting closes pass through to the default close handler.
 	quitting    atomic.Bool
+	uiReady     atomic.Bool
 	closeToTray atomic.Bool
-	// Launch / deep-link state (issue #1571).
-	startHidden      bool
-	forceStartMCP    bool
-	deepLinkMu       stdsync.Mutex
-	deepLinkReady    bool
-	pendingDeepLinks []DeepLinkAction
+	// Launch / deep-link state (issue #1571, #1831).
+	startHidden        bool
+	forceStartMCP      bool
+	standaloneInstance bool
+	exitWhenDone       bool
+	deepLinkMu         stdsync.Mutex
+	deepLinkReady      bool
+	pendingDeepLinks   []DeepLinkAction
 	// launchEcho holds the launch URLs parsed from argv during cold start.
 	// Windows/Linux deliver a single URL argument both in os.Args and (via
 	// Wails) as an ApplicationLaunchedWithUrl event, so the event is matched
@@ -158,7 +161,9 @@ type App struct {
 	chatCancel        atomic.Pointer[context.CancelFunc] // F-308: active stream cancellation, per-call swap so overlap is safe
 	aiRequests        stdsync.Map                        // request ID -> *aiRequestState (chat, including retry waits)
 	compactionCancels stdsync.Map                        // request ID -> context.CancelFunc; independent of chat streams
-	moveResizeCh      chan string                        // defer EventsEmit from WndProc
+	fileHashJobsMu    stdsync.Mutex
+	fileHashJobs      map[string]context.CancelFunc // job ID -> active file hash cancellation
+	moveResizeCh      chan string                   // defer EventsEmit from WndProc
 	// The WndProc forwarder goroutine (startMoveResizePump) exits on
 	// moveResizeQuit and closes moveResizeDone. moveResizeCh itself is never
 	// closed: a late WndProc send must be dropped by the buffer, not panic
@@ -213,8 +218,9 @@ type App struct {
 	mcpAppliedMu stdsync.Mutex
 	mcpApplied   *mcpEndpoint
 	// mcpApprovals maps pending approval request ids to their answer channels.
-	mcpApprovals   map[string]chan mcpApprovalVerdict
-	mcpApprovalsMu stdsync.Mutex
+	mcpApprovals        map[string]chan mcpApprovalVerdict
+	mcpApprovalSessions map[string]string
+	mcpApprovalsMu      stdsync.Mutex
 	// mcpApprovalSerial serializes approval dialogs: only one request is
 	// shown to the user at a time, so a newer request can never replace the
 	// dialog (and its countdown/reason) the user is already reading.
@@ -225,7 +231,7 @@ type App struct {
 	// Token hot-reload cache: mcp.json (mtime,size) → parsed token map. The
 	// size participates so an external write that keeps mtime (same second)
 	// still invalidates; UI-driven writes reset the cache directly.
-	mcpTokenCacheMu stdsync.RWMutex
+	mcpTokenCacheMu    stdsync.RWMutex
 	mcpTokenCache      map[string]mcp.TokenInfo
 	mcpTokenCacheMtime time.Time
 	mcpTokenCacheSize  int64
@@ -383,6 +389,21 @@ func (a *App) attachMainWindow(hwnd uintptr) {
 		a.hwndMu.Unlock()
 		a.installWndProcSubclass()
 	})
+}
+
+// requestFlushQuit asks the frontend to flush pending state (AI history)
+// before quitting. Before the frontend has mounted there is nothing to flush
+// and nobody listening, so quit directly instead of leaving the window
+// unclosable.
+func (a *App) requestFlushQuit() {
+	if a.app == nil {
+		return
+	}
+	if !a.uiReady.Load() {
+		go a.app.Quit()
+		return
+	}
+	a.emit("app:flush-quit")
 }
 
 // win returns the single application window, used to drive window operations
@@ -780,6 +801,7 @@ func (a *App) bootstrapStores(dataDir string, upgrade bool) {
 	// External-agent MCP server: auto-start when enabled in settings, or when
 	// explicitly requested via CLI (--start-mcp) / deep link (uniterm://mcp/start).
 	a.mcpApprovals = make(map[string]chan mcpApprovalVerdict)
+	a.mcpApprovalSessions = make(map[string]string)
 	var mcpErr error
 	if a.forceStartMCP {
 		mcpErr = a.EnsureMCPRunning()
@@ -1024,7 +1046,7 @@ func (a *App) StartupError() string {
 // saveWindowStateFromRuntime saves the current window geometry using runtime
 // API calls. Called from the WndProc event loop on Windows (WM_EXITSIZEMOVE).
 func (a *App) saveWindowStateFromRuntime() {
-	if a.localStateStore == nil {
+	if a.standaloneInstance || a.localStateStore == nil {
 		return
 	}
 	// Server mode (headless): no window to query.
@@ -3002,6 +3024,12 @@ func (a *App) SaveAISessions(data store.AISessionData) error {
 	return a.aiSessionStore.Save(data)
 }
 
+// SaveAISessionChanges is separate so an old backend cannot mistake a patch for a full snapshot.
+func (a *App) SaveAISessionChanges(data store.AISessionData) error {
+	data.Partial = true
+	return a.SaveAISessions(data)
+}
+
 func (a *App) LoadAISessions() (store.AISessionData, error) {
 	if a.aiSessionStore == nil {
 		return store.AISessionData{}, fmt.Errorf("AI session store not initialized")
@@ -3795,6 +3823,31 @@ func (a *App) FrontendLog(tag string, message string) {
 		truncateFrontendLogMessage(escapeFrontendLogText(message)))
 }
 
+// resolveExplorerTarget normalizes `path` and determines whether to open a
+// directory directly or reveal a file. If the target no longer exists (for
+// example, a downloaded file moved or deleted after completion), it falls back
+// to the parent directory when that directory still exists.
+func resolveExplorerTarget(path string) (string, bool, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", false, fmt.Errorf("empty path")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = path
+	}
+	info, err := os.Stat(abs)
+	if err == nil {
+		return abs, info.IsDir(), nil
+	}
+	parent := filepath.Dir(abs)
+	if parent != abs {
+		if pinfo, perr := os.Stat(parent); perr == nil && pinfo.IsDir() {
+			return parent, true, nil
+		}
+	}
+	return "", false, err
+}
+
 // OpenPathInExplorer reveals the given file in the platform file
 // manager. On Windows uses `explorer /select,<path>`; macOS uses
 // `open -R`; Linux uses `xdg-open <dir>` (no selection semantic in
@@ -3807,16 +3860,9 @@ func (a *App) OpenPathInExplorer(path string) error {
 	if err := requireFileGrant(path); err != nil {
 		return err
 	}
-	if path == "" {
-		return fmt.Errorf("empty path")
-	}
-	abs, err := filepath.Abs(path)
+	abs, isDir, err := resolveExplorerTarget(path)
 	if err != nil {
-		abs = path
-	}
-	isDir := false
-	if info, err := os.Stat(abs); err == nil {
-		isDir = info.IsDir()
+		return err
 	}
 	switch goruntime.GOOS {
 	case "windows":

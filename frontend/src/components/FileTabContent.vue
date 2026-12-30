@@ -42,6 +42,7 @@
           @edit="onLocalEditFile"
           @edit-external="onLocalEditExternal"
           @open-with-system="onLocalOpenWithSystem"
+          @open-in-explorer="onLocalOpenInExplorer"
           @new-file="onLocalNewFile"
           @copy-to-clipboard="onLocalCopyToClipboard"
           @cut-to-clipboard="onLocalCutToClipboard"
@@ -201,7 +202,7 @@ import {
   SftpListRemote, SftpListLocal, SftpListLocalDrives,
   SftpChangeRemoteDir, SftpChangeLocalDir,
   SftpOpenExternalEditor, OpenExternalEditorLocal, ListSessions,
-  SftpOpenWithSystem, OpenWithSystemLocal, OpenDirectoryDialog,
+  SftpOpenWithSystem, OpenWithSystemLocal, OpenDirectoryDialog, OpenPathInExplorer,
 } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { isWebServerMode } from '../services/webSftpBridge'
 
@@ -497,6 +498,16 @@ async function onLocalGrantDir() {
     const dir = await OpenDirectoryDialog(localCwd.value || '')
     if (!dir) return
     await onLocalNavigate(dir)
+  } catch (e: any) {
+    msg.error(String(e?.message ?? e))
+  }
+}
+
+async function onLocalOpenInExplorer(item?: FileItem) {
+  const target = item ? joinPath(localCwd.value, item.name) : localCwd.value
+  if (!target) return
+  try {
+    await OpenPathInExplorer(target)
   } catch (e: any) {
     msg.error(String(e?.message ?? e))
   }

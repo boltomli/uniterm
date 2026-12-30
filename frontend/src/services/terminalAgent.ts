@@ -1,3 +1,4 @@
+import { panelShellPath } from './panelShell'
 import { CaptureScreen, SendKey, StartForegroundCapture, InterruptForeground, PollForeground, StartForeground } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { useTabStore } from '../stores/tabStore'
 import { usePanelStore } from '../stores/panelStore'
@@ -174,7 +175,7 @@ function resolveActiveSession(panelTitle?: string, panelScope?: string[]): { ses
   ensureTerminalMirror(sessionId)
   return {
     sessionId,
-    shellPath: panel.config?.shellPath,
+    shellPath: panelShellPath(panel),
     remoteOS: useSessionStore().getRemoteOS(sessionId),
   }
 }
@@ -307,6 +308,7 @@ export async function captureTerminal(tailLines: number = 200, panelTitle?: stri
 }
 
 export interface CollectResult {
+  exitCode: number
   output: string
   timedOut: boolean
   completed: boolean
@@ -331,6 +333,7 @@ export async function collectOutput(
   const result = await waitForForeground(jobId, timeoutMs, headLines, tailLines, shouldCancel, cursor)
   return {
     output: result.output,
+    exitCode: result.exitCode,
     timedOut: !!result.timedOut,
     completed: !!result.completed,
   }

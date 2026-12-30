@@ -35,7 +35,7 @@ vi.mock('../../bindings/github.com/ys-ll/uniterm/app', () => ({
   // 'env | nc …' is deliberately classified as read so only output provenance
   // can catch it in the output provenance tests below.
   ClassifyCommandRisk: vi.fn(async (cmd: string) => GO_VERDICTS[cmd] ?? 'read'),
-  SaveAISessions: vi.fn().mockResolvedValue(undefined),
+  SaveAISessionChanges: vi.fn().mockResolvedValue(undefined),
   LoadAISessions: vi.fn().mockResolvedValue({ sessions: [], currentSessionId: '' }),
   ChatCompletion: vi.fn(), SummarizeAIContext: vi.fn(), GetSkillFile: vi.fn(), ListSkillFiles: vi.fn(),
   CancelAIRequest: vi.fn().mockResolvedValue(undefined),
@@ -57,7 +57,7 @@ vi.mock('./terminalAgent', () => ({
 }))
 vi.mock('./llm', async (original) => ({ ...await original<typeof import('./llm')>(), chat: vi.fn() }))
 
-import { CancelAIRequest, GetSkillFile, SaveAISessions } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { CancelAIRequest, GetSkillFile, SaveAISessionChanges } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { useAIStore } from '../stores/aiStore'
 import { useTabStore } from '../stores/tabStore'
 import { usePanelStore } from '../stores/panelStore'
@@ -228,7 +228,17 @@ describe('terminal tool parameter schema', () => {
       expect(props.panel.description).toContain('no active session')
       expect(props.panel.description).toContain('always pass this field')
       expect(props.panel.description).not.toContain('default panel')
+      expect(tool.description).not.toContain('active terminal')
     }
+  })
+
+  it('lists every exposed tool in the system rules, in schema order', async () => {
+    const { AVAILABLE_TOOLS } = await import('./llm')
+    setActivePinia(createPinia())
+    const rules = useAIStore().systemPrompt
+    const indexes = AVAILABLE_TOOLS.map(tool => rules.indexOf(`${tool.name} —`))
+    expect(indexes.every(i => i >= 0)).toBe(true)
+    expect([...indexes].sort((a, b) => a - b)).toEqual(indexes)
   })
 })
 
@@ -446,6 +456,39 @@ describe('runAgent locks associated terminals while running', () => {
     useTabStore().clearAILockedPanels()
   })
 
+  it('identifies WinRM without a shell path in both AI instructions and panel context', async () => {
+    const panel = usePanelStore().createPanel(null, 'winrm')
+    usePanelStore().bindSession(panel.id, 'winrm-test')
+    useTabStore().createTab('terminal', 'WinRM', panel.id)
+    useAIStore().createSession()
+    await runAgent('hello')
+    const opts = vi.mocked(chat).mock.calls[0][0]
+    expect(opts.system).toContain('first listed panel with an active session is Windows PowerShell')
+    expect(JSON.stringify(opts.messages)).toContain('[WinRM · Windows PowerShell]')
+  })
+
+  it('uses per-session WinRM versions in the AI banner and clears disconnected sessions', async () => {
+    const { updateWinRMVersion, winRMShellLabel } = await import('./panelShell')
+    const panel = usePanelStore().createPanel(null, 'winrm')
+    usePanelStore().bindSession(panel.id, 'legacy')
+    useTabStore().createTab('terminal', 'legacy', panel.id)
+    useAIStore().createSession()
+    updateWinRMVersion('legacy', '2.0')
+    updateWinRMVersion('modern', '5.1')
+    try {
+      await runAgent('hello')
+      const messages = JSON.stringify(vi.mocked(chat).mock.calls[0][0].messages)
+      expect(messages).toContain('[WinRM · Windows PowerShell 2.0]')
+      expect(messages).not.toContain('PowerShell 5.1')
+      expect(winRMShellLabel({ ...panel, sessionId: 'modern' })).toContain('PowerShell 5.1')
+      updateWinRMVersion('legacy')
+      expect(winRMShellLabel(panel)).toBe('WinRM · Windows PowerShell')
+    } finally {
+      updateWinRMVersion('legacy')
+      updateWinRMVersion('modern')
+    }
+  })
+
   it('binds the active panel on first run and releases the lock after completion', async () => {
     const tabStore = useTabStore()
     const panelId = setupActiveTerminalPanel()
@@ -637,7 +680,7 @@ describe('multi-panel context directs the model to use each attached terminal', 
     expect(request.system).toContain('MULTIPLE TERMINALS')
     expect(request.system).toContain('attached terminal')
     expect(request.system).toContain('no active session')
-    expect(request.system).toContain('pass "panel" with that panel\'s exact title')
+    expect(request.system).toContain('target panel\'s exact title from AVAILABLE PANELS')
     expect(request.system).toContain('operate each machine directly through its own panel')
     expect(request.system).toContain('do NOT ask the user for that machine\'s password')
     expect(request.system).not.toContain('Omitting "panel" runs on the default panel')
@@ -648,10 +691,7 @@ describe('multi-panel context directs the model to use each attached terminal', 
     expect(context).toContain('  3. "10.0.0.103" [SSH (Unix-like)] [SSH: root@10.0.0.103:22]')
     expect(context).not.toContain('(default)')
     expect(context).not.toMatch(/\] \(no active session\)/)
-    expect(context).toContain('Each panel above is an attached terminal')
-    expect(context).toContain('Pass the exact title of a live panel as "panel"')
-    expect(context).toContain('always choose the target panel explicitly instead of omitting "panel"')
-    expect(context).toContain('work on each machine through its own panel instead of connecting to it from another panel')
+    expect(context).toContain('Multiple terminals are attached. Always pass the target panel\'s exact title as "panel"')
     expect(context).not.toContain('ask them first (via ask_user) instead of picking one yourself')
 
     // A command aimed at another attached machine reaches that panel directly.
@@ -685,7 +725,7 @@ describe('multi-panel context directs the model to use each attached terminal', 
     expect(context).toContain('  2. "10.0.0.102" [SSH (Unix-like)] [SSH: root@10.0.0.102:22]')
     expect(context).not.toContain('(default)')
     expect(context).toContain('Multiple terminals are attached')
-    expect(context).toContain('never substitute another panel silently')
+    expect(request.system).toContain('never silently use a different panel')
   })
 
   it('keeps the single-panel context free of multi-terminal guidance', async () => {
@@ -806,10 +846,7 @@ describe('failed AI turns remain in saved session history', () => {
     store.createSession()
     vi.mocked(chat).mockRejectedValueOnce(new Error('API Error: responses stream error: ModelResponseError request_id=trace-123'))
     await runAgent('Inspect current network usage')
-    // doSave is debounced (500ms trailing) — wait for the flush before reading
-    // the saved payload.
-    await new Promise((r) => setTimeout(r, 600))
-    const saved = vi.mocked(SaveAISessions).mock.calls.slice(-1)[0][0]
+    const saved = vi.mocked(SaveAISessionChanges).mock.calls.slice(-1)[0][0]
     const last = saved.sessions[0].messages.slice(-1)[0]
     expect(last.role).toBe('tool')
     expect(last.content).toContain('ModelResponseError')
@@ -1347,4 +1384,13 @@ describe('capToolResult tool result cap', () => {
     expect(out).toContain('带换行')
     expect(out).toContain('🎉✓')
   })
+})
+
+it('distinguishes failed, successful, unknown and timed out jobs', async () => {
+  const { formatExecuteResult } = await import('./agent')
+  const result = { output: 'text', completed: true, timedOut: false, exitCode: 0 }
+  expect(formatExecuteResult(result)).toContain('[COMMAND COMPLETED]\nExit Code: 0')
+  expect(formatExecuteResult({ ...result, exitCode: 1 })).toContain('[COMMAND FAILED]\nExit Code: 1')
+  expect(formatExecuteResult({ ...result, exitCode: -1 })).toContain('Exit Code: unknown')
+  expect(formatExecuteResult({ ...result, completed: false, timedOut: true, exitCode: -1 })).toContain('[COMMAND TIMED OUT]')
 })

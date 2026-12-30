@@ -31,13 +31,16 @@
     <div v-if="!collapsed && !tasks.length" class="transfer-empty">{{ t('companion.noTransfers') }}</div>
     <div v-else-if="!collapsed" class="transfer-progress-bar">
       <div v-for="task in orderedTasks" :key="task.id" class="transfer-task-wrap">
-        <div class="transfer-task">
+        <div
+          class="transfer-task"
+          :class="{ 'can-reveal': canOpenInExplorer(task) }"
+          @dblclick="onTaskDblClick(task)"
+        >
           <span class="task-type"><ArrowUp v-if="task.type === 'upload'" :size="lucideSize('0.75rem')" /><ArrowDown v-else :size="lucideSize('0.75rem')" /></span>
           <span
             class="task-name"
             :class="{ clickable: task.files.size > 0 }"
-            :title="task.files.size > 0 ? (expanded[task.id] ? t('sftp.hideFiles') : t('sftp.showFiles')) : undefined"
-            @click="toggleExpand(task)"
+            :title="task.files.size > 0 ? (expanded[task.id] ? t('sftp.hideFiles') : t('sftp.showFiles')) : (canOpenInExplorer(task) ? task.localPath : undefined)"            @click="toggleExpand(task)"
           >{{ task.name }}<span v-if="task.fileCount > 0" class="task-dir-detail">{{ task.completedFiles }}/{{ task.fileCount }}</span></span>
           <span class="task-eta" v-if="task.eta">{{ task.eta }}</span>
           <span class="task-speed" v-if="task.status === 'running' || task.status === 'paused'">{{ task.speed || '--' }}</span>
@@ -47,7 +50,13 @@
             :stroke-width="4"
             style="flex: 1"
           />
-          <div class="task-actions">
+          <div class="task-actions" @dblclick.stop>
+            <button
+              v-if="canOpenInExplorer(task)"
+              class="btn btn-ghost btn-icon btn-sm"
+              :title="t('sftp.revealInExplorer')"
+              @click.stop="openInExplorer(task.localPath)"
+            ><FolderOpen :size="'0.875rem'" /></button>
             <button
               v-if="task.status === 'running'"
               class="btn btn-ghost btn-icon btn-sm"
@@ -101,9 +110,13 @@
 <script setup lang="ts">
 import { lucideSize } from '../utils/lucideSize'
 import { ref, reactive, computed } from 'vue'
-import { X, Pause, Play, ArrowUp, ArrowDown, Check, RotateCcw, BrushCleaning, ChevronUp, ChevronDown } from '@lucide/vue'
+import { X, Pause, Play, ArrowUp, ArrowDown, Check, RotateCcw, BrushCleaning, ChevronUp, ChevronDown, FolderOpen } from '@lucide/vue'
+import { OpenPathInExplorer } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { useI18n } from '../i18n'
 import { fileEntriesRevision } from '../services/transferTaskCenter'
+import { isMobilePlatform } from '../utils/platform'
+import { isWebServerMode } from '../services/webSftpBridge'
+import { msg } from '../services/message'
 import type { TransferTaskUI } from '../stores/panelStore'
 import SimpleProgress from './SimpleProgress.vue'
 
@@ -128,6 +141,26 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const panelRef = ref<HTMLElement | null>(null)
+const webServerMode = ref(false)
+Promise.resolve(isWebServerMode()).then(v => { webServerMode.value = v })
+
+function canOpenInExplorer(task: TransferTaskUI): boolean {
+  return !isMobilePlatform() && !webServerMode.value && Boolean(task.localPath)
+}
+
+async function openInExplorer(path: string) {
+  if (!path || isMobilePlatform() || webServerMode.value) return
+  try {
+    await OpenPathInExplorer(path)
+  } catch (e: any) {
+    msg.error(String(e?.message ?? e))
+  }
+}
+
+function onTaskDblClick(task: TransferTaskUI) {
+  if (!canOpenInExplorer(task)) return
+  void openInExplorer(task.localPath)
+}
 
 /* Clicking anywhere on the title bar toggles collapse — same as the chevron
    button. The chevron carries @click.stop so its own toggle can never pair

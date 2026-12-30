@@ -31,6 +31,8 @@ type ConnectionGroup struct {
 	ID       string  `json:"id"`
 	Name     string  `json:"name"`
 	ParentId *string `json:"parentId,omitempty"`
+	Color    string  `json:"color,omitempty"`
+	Icon     string  `json:"icon,omitempty"`
 }
 
 // SSHAlgoConfig holds per-connection SSH algorithm preferences. See
@@ -83,10 +85,16 @@ type ConnectionConfig struct {
 	// connections to different environments can be told apart at a glance.
 	// Empty means no tint.
 	Color string `json:"color,omitempty"`
-	Type  string `json:"type"`
-	Host  string `json:"host"`
-	Port  int    `json:"port"`
-	User  string `json:"user"`
+	// CustomIcon is an optional icon catalog key overriding the automatic
+	// connection icon; empty means automatic.
+	CustomIcon string `json:"customIcon,omitempty"`
+	// CustomIconColor is an optional preset color key overriding the icon
+	// tint; empty means automatic.
+	CustomIconColor string `json:"customIconColor,omitempty"`
+	Type            string `json:"type"`
+	Host            string `json:"host"`
+	Port            int    `json:"port"`
+	User            string `json:"user"`
 	// SSHAlgorithms customizes the negotiated algorithms for SSH-based
 	// sessions. nil keeps the compatible default.
 	SSHAlgorithms *SSHAlgoConfig `json:"sshAlgorithms,omitempty"`
@@ -339,6 +347,7 @@ type ConnectionConfig struct {
 	// "line" — buffer until Enter, send the whole line.
 	TelnetSendMode string `json:"telnetSendMode,omitempty"`
 	// NewlineMode: "cr" (default) — Enter sends \r. "crlf" — Enter sends \r\n.
+	// "lf" — Enter sends \n and bare \n in device output is rendered as \r\n.
 	NewlineMode string `json:"newlineMode,omitempty"`
 	// WinRM-specific fields
 	// WinRMUseHTTPS selects HTTPS transport. The default port follows the
@@ -1441,10 +1450,10 @@ func (s *baseSession) SetOnBinaryCallback(cb func([]byte)) {
 // event per window instead of one per read: the zmodem byte stream is
 // order-preserving under concatenation, so joining chunks is lossless, and
 // the 10-100x lower event rate keeps the webview's script dispatch queue
-// shallow. Without this, a fast transfer outpaces the frontend's processing
-// rate and the wails event payload store (upstream wails#5930, wails#6619)
-// sweeps aged-out payloads, silently dropping whole events — one dropped
-// event is one broken zmodem CRC (issue #1582).
+// shallow instead of letting a fast transfer outpace the frontend. The
+// event payload store's age-based drop that originally surfaced this as
+// broken zmodem CRCs is fixed in wails v3.2.0, but the throttled event rate
+// remains useful.
 func (s *baseSession) emitBinary(data []byte) {
 	s.mu.Lock()
 	cb := s.onBinaryCallback

@@ -37,15 +37,23 @@
       ref="viewportEl"
       class="rdp-viewport"
       :class="{ 'is-unscaled': !scaleCanvas }"
+      @mouseenter="onViewportMouseEnter"
+      @pointerdown="onPointerDown"
+      @pointermove="onPointerMove"
+      @pointerup="onPointerUp"
+      @pointercancel="onPointerCancel"
+      @lostpointercapture="onLostPointerCapture"
       @mousedown="onMouseDown"
       @mousemove="onMouseMove"
       @wheel="onWheel"
+      @dragstart.prevent
       @contextmenu.prevent
     >
       <canvas
         v-show="status === 'connected'"
         ref="canvasEl"
         class="rdp-area"
+        draggable="false"
         :class="{ 'is-adaptive': isAdaptive(), 'is-unscaled': !scaleCanvas }"
         :style="canvasStyle"
       />
@@ -195,7 +203,7 @@ import type { RdpQuality } from '../utils/rdpQuality'
 import { RDP_RESOLUTION_PRESETS, resolutionSentinels, seedResolutionChoice } from '../utils/rdpResolutions'
 import type { RdpResolutionChoice } from '../utils/rdpResolutions'
 import { proxyAuthToken, toWebSocketURL } from '../utils/webSocketUrl'
-import { rdpErrorHintKey } from '../utils/rdpErrorHint'
+import { rdpErrorHintKey, sanitizeRdpError } from '../utils/rdpErrorHint'
 import { observeRdpCanvas, observeRdpEngineLogs } from '../utils/rdpDiagnostics'
 import { loadWasm } from '../utils/rdpWasm'
 import type { RDPModule } from '../utils/rdpWasm'
@@ -431,7 +439,18 @@ function splitDomainUser(username: string, cfg: ConnectionConfig): { username: s
   return { username, domain }
 }
 
-async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSize) {
+interface RdpRedirectOverride {
+  hop?: number
+  target?: string
+  hasUsername?: boolean
+  username?: string
+  hasDomain?: boolean
+  domain?: string
+  hasPassword?: boolean
+  password?: string
+}
+
+async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSize, redirectOverride?: RdpRedirectOverride) {
   if (disposed || started || !props.config || !canvasEl.value) return
   if (clientGeneration === 0) activeSecurityMode = resolveSecurityMode(props.config)
   started = true
@@ -448,16 +467,18 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
 
   clearConnectTimer()
   try {
-    const ready = await credentials.ensure(activeSecurityMode)
-    if (disposed || generation !== clientGeneration) return
-    if (!ready) {
-      clientLog('credentials canceled')
-      status.value = 'disconnected'
-      teardownClient('credentials canceled')
-      if (currentSessionId.value) {
-        try { await CloseSession(currentSessionId.value) } catch (_) {}
+    if (!redirectOverride) {
+      const ready = await credentials.ensure(activeSecurityMode)
+      if (disposed || generation !== clientGeneration) return
+      if (!ready) {
+        clientLog('credentials canceled')
+        status.value = 'disconnected'
+        teardownClient('credentials canceled')
+        if (currentSessionId.value) {
+          try { await CloseSession(currentSessionId.value) } catch (_) {}
+        }
+        return
       }
-      return
     }
     // Time spent entering credentials is not part of the network deadline.
     stage = 'wasm load'
@@ -475,10 +496,16 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
     wasmModule = mod
     if (disposed || generation !== clientGeneration) return
     clientLog('wasm ready')
-    const { username, domain } = splitDomainUser(effectiveUser.value, props.config)
+    const baseCreds = splitDomainUser(effectiveUser.value, props.config)
+    const username = redirectOverride?.hasUsername ? (redirectOverride.username || '') : baseCreds.username
+    const domain = redirectOverride?.hasDomain ? (redirectOverride.domain || '') : baseCreds.domain
+    const password = redirectOverride?.hasPassword ? (redirectOverride.password || '') : effectivePassword.value
+    if (redirectOverride) {
+      clientLog(`following server redirection: hop=${redirectOverride.hop ?? 1} target=${redirectOverride.target || '(same)'} userOverridden=${!!redirectOverride.hasUsername} domainOverridden=${!!redirectOverride.hasDomain} passwordOverridden=${!!redirectOverride.hasPassword}`)
+    }
     const userForm = effectiveUser.value.includes('\\') ? 'domain-qualified' : effectiveUser.value.includes('@') ? 'upn' : 'bare'
     const domainSource = props.config.rdpDomain ? 'explicit' : domain ? 'username-prefix' : 'empty'
-    clientLog(`authentication config: securityMode=${activeSecurityMode} authType=${props.config.authType} credentialSource=${credentials.credentialSource.value} userForm=${userForm} userPresent=${!!username} domainSource=${domainSource} domainPresent=${!!domain} passwordPresent=${!!effectivePassword.value} adminSession=${!!props.config.rdpAdminSession}`)
+    clientLog(`authentication config: securityMode=${activeSecurityMode} authType=${props.config.authType} credentialSource=${credentials.credentialSource.value} userForm=${userForm} userPresent=${!!username} domainSource=${domainSource} domainPresent=${!!domain} passwordPresent=${!!password} adminSession=${!!props.config.rdpAdminSession}`)
     if (!desktopSizeOverride && isAdaptive() && !adaptiveDesktopSize()) {
       // Hidden tab started before any visible one measured the pane.
       await waitForViewport(500)
@@ -500,7 +527,7 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
 
     const builder = new mod.SessionBuilder()
       .username(username)
-      .password(effectivePassword.value)
+      .password(password)
       .destination(props.config.host)
       .proxyAddress(wsUrl)
       .authToken(authToken)
@@ -515,7 +542,7 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
     builder.extension(new mod.Extension('enable_standard_rdp_security', activeSecurityMode === 'unencrypted'))
     // Auto-logon with the saved credentials (mstsc saved-creds equivalent) —
     // requires the autologon extension patch in the WASM build.
-    builder.extension(new mod.Extension('autologon', !!effectivePassword.value))
+    builder.extension(new mod.Extension('autologon', !!password))
     // Low-bandwidth tiers negotiate a smaller connection_type and strip
     // server-side graphics features (wallpaper, theming, animations). The
     // selected tier is always sent, including the default `balanced`: the
@@ -660,7 +687,7 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
   } catch (e: any) {
     if (disposed || generation !== clientGeneration) return
     clearConnectTimer()
-    const detail = describeError(e)
+    const detail = sanitizeRdpError(describeError(e))
     clientLog(`connect failed: stage=${stage} ${detail}`)
     if (/STATUS_LOGON_FAILURE|STATUS_WRONG_PASSWORD|0xc000006d|0xc000006a/i.test(detail)) credentials.authenticationFailed()
     if (retryWithSecurityFallback(detail)) return
@@ -672,20 +699,21 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
 
 function runEnded(reason: string, isError = false) {
   if (disposed) return
-  if (retryWithSecurityFallback(reason)) return
+  const safeReason = sanitizeRdpError(reason)
+  if (retryWithSecurityFallback(safeReason)) return
   onFocusOut()
   stopClipboardPoll()
   clearResizeProbe()
   pressedMouseButtons.clear()
-  if (isError) rdpLog(`session failed: ${reason || '(unknown)'}`)
+  if (isError) rdpLog(`session failed: ${safeReason || '(unknown)'}`)
   if (status.value === 'connecting') {
     // Never reached an active session.
-    errorMessage.value = reason || t('rdp.error')
+    errorMessage.value = safeReason || t('rdp.error')
     status.value = 'error'
     teardownClient('session ended before connected')
     return
   }
-  if (isError && reason) errorMessage.value = reason
+  if (isError && safeReason) errorMessage.value = safeReason
   status.value = isError ? 'error' : 'disconnected'
   teardownClient(isError ? 'session run error' : 'session run ended')
 }
@@ -1041,23 +1069,41 @@ function onFocusIn() {
   queueRemoteKeyboardChange(() => SetRDPKeyboardCapture(sessionID, captureID, true))
     .then(enabled => {
       rdpLog(`keyboard capture result: enabled=${enabled} current=${keyboardCaptureId === captureID}`)
-      if (!enabled || keyboardCaptureId !== captureID) return
+      if (keyboardCaptureId !== captureID) return
+      if (!enabled) {
+        // Clear captureID so a later focus/hover retries instead of staying
+        // permanently wedged on the failed attempt.
+        keyboardCaptureId = ''
+        return
+      }
       let pending = false
       keyboardHeartbeat = setInterval(() => {
+        if (pressedMouseButtons.size > 0) return
         if (!ownsRemoteKeyboard()) { onFocusOut(); return }
         if (pending) return
         pending = true
         queueRemoteKeyboardChange(() => SetRDPKeyboardCapture(sessionID, captureID, true))
+          .then(renewed => {
+            if (!renewed && keyboardCaptureId === captureID) {
+              if (keyboardHeartbeat !== null) clearInterval(keyboardHeartbeat)
+              keyboardHeartbeat = null
+              keyboardCaptureId = ''
+            }
+          })
           .catch(error => {
             if (keyboardCaptureId !== captureID) return
             if (keyboardHeartbeat !== null) clearInterval(keyboardHeartbeat)
             keyboardHeartbeat = null
+            keyboardCaptureId = ''
             rdpLog(`keyboard capture failed: ${describeError(error)}`)
           })
           .finally(() => { pending = false })
       }, 1000)
     })
-    .catch(error => rdpLog(`keyboard capture failed: ${describeError(error)}`))
+    .catch(error => {
+      if (keyboardCaptureId === captureID) keyboardCaptureId = ''
+      rdpLog(`keyboard capture failed: ${describeError(error)}`)
+    })
 }
 
 function onNativeKey(data: NativeRdpKey) {
@@ -1093,6 +1139,7 @@ function onFocusOut() {
       .catch(error => rdpLog(`keyboard release failed: ${describeError(error)}`))
   }
   inputQueue.clear()
+  releaseActivePointerCapture()
   pressedMouseButtons.clear()
   // Prevent stuck keys when focus leaves the canvas mid-press.
   if (session) {
@@ -1101,6 +1148,23 @@ function onFocusOut() {
 }
 
 const pressedMouseButtons = new Set<number>()
+let activePointerId: number | null = null
+let lastPointerMouseTime = 0
+
+function releaseActivePointerCapture() {
+  if (activePointerId === null) return
+  const pid = activePointerId
+  activePointerId = null
+  try {
+    if (viewportEl.value?.hasPointerCapture?.(pid)) {
+      viewportEl.value.releasePointerCapture(pid)
+    }
+  } catch (_) {}
+}
+
+function isDuplicateMouseEvent(): boolean {
+  return activePointerId !== null || (performance.now() - lastPointerMouseTime) < 50
+}
 
 function canvasCoordsAt(clientX: number, clientY: number, clampOutside = false): { x: number; y: number } | null {
   const canvas = canvasEl.value
@@ -1136,7 +1200,9 @@ function sendMouseButton(e: MouseEvent, down: boolean) {
   if (!pos) return
   e.preventDefault()
   try {
-    container.value?.focus()
+    if (down && document.activeElement !== container.value) {
+      container.value?.focus({ preventScroll: true })
+    }
     const tx = new wasmModule.InputTransaction()
     tx.addEvent(wasmModule.DeviceEvent.mouseMove(pos.x, pos.y))
     tx.addEvent(down ? wasmModule.DeviceEvent.mouseButtonPressed(e.button) : wasmModule.DeviceEvent.mouseButtonReleased(e.button))
@@ -1148,20 +1214,122 @@ function sendMouseButton(e: MouseEvent, down: boolean) {
   }
 }
 
-function onMouseDown(e: MouseEvent) {
+function canAutoFocusDesktop(): boolean {
+  if (status.value !== 'connected' || !document.hasFocus()) return false
+  const active = document.activeElement as HTMLElement | null
+  if (!active || active === document.body || active === document.documentElement) return true
+  if (active === container.value) return false
+  // Do not steal focus from inputs, dialogs, or open dropdown poppers.
+  if (active.closest('input, textarea, select, [contenteditable="true"], .el-dialog, .el-overlay-dialog, .el-popper, .el-select__wrapper')) {
+    return false
+  }
+  return true
+}
+
+function onViewportMouseEnter() {
+  if (canAutoFocusDesktop()) {
+    focusDesktop()
+  } else if (ownsRemoteKeyboard() && !keyboardCaptureId) {
+    onFocusIn()
+  }
+}
+
+function onPointerDown(e: PointerEvent) {
+  // Touch input is owned by MobileTouchOverlay.
+  if (e.pointerType === 'touch') return
   // Leave native scrollbars available when the desktop is larger than its pane.
   if (!scaleCanvas.value && e.target === viewportEl.value) return
+  lastPointerMouseTime = performance.now()
+  activePointerId = e.pointerId
+  // Capture the pointer on macOS WKWebView so mousemove events keep flowing
+  // continuously during window drags instead of being swallowed by native
+  // drag/gesture recognizers or lost outside the canvas bounds.
+  try { viewportEl.value?.setPointerCapture?.(e.pointerId) } catch (_) {}
   syncLockKeys(e)
   flushPendingCommandActions()
   sendMouseButton(e, true)
 }
-function onWindowMouseUp(e: MouseEvent) { sendMouseButton(e, false) }
+
+function onPointerMove(e: PointerEvent) {
+  if (e.pointerType === 'touch') return
+  lastPointerMouseTime = performance.now()
+  // If the OS released the mouse button outside the webview without firing
+  // pointerup, reconcile pressedMouseButtons instead of leaving a button stuck.
+  if (pressedMouseButtons.size > 0 && e.buttons === 0) {
+    releaseActivePointerCapture()
+    const pos = canvasCoords(e, true)
+    if (pos && session && wasmModule) {
+      try {
+        const tx = new wasmModule.InputTransaction()
+        tx.addEvent(wasmModule.DeviceEvent.mouseMove(pos.x, pos.y))
+        for (const btn of pressedMouseButtons) {
+          tx.addEvent(wasmModule.DeviceEvent.mouseButtonReleased(btn))
+        }
+        session.applyInputs(tx)
+      } catch (_) {}
+    }
+    pressedMouseButtons.clear()
+    return
+  }
+  onMouseMoveCore(e)
+}
+
+function onPointerUp(e: PointerEvent) {
+  if (e.pointerType === 'touch') return
+  lastPointerMouseTime = performance.now()
+  if (activePointerId === e.pointerId) releaseActivePointerCapture()
+  sendMouseButton(e, false)
+}
+
+function onPointerCancel(e: PointerEvent) {
+  if (e.pointerType === 'touch') return
+  lastPointerMouseTime = performance.now()
+  if (activePointerId === e.pointerId) releaseActivePointerCapture()
+  if (pressedMouseButtons.size > 0 && session && wasmModule) {
+    const pos = canvasCoords(e, true)
+    try {
+      const tx = new wasmModule.InputTransaction()
+      if (pos) tx.addEvent(wasmModule.DeviceEvent.mouseMove(pos.x, pos.y))
+      for (const btn of pressedMouseButtons) {
+        tx.addEvent(wasmModule.DeviceEvent.mouseButtonReleased(btn))
+      }
+      session.applyInputs(tx)
+    } catch (_) {}
+    pressedMouseButtons.clear()
+  }
+}
+
+function onLostPointerCapture(e: PointerEvent) {
+  if (activePointerId === e.pointerId) activePointerId = null
+}
+
+function onMouseDown(e: MouseEvent) {
+  // Leave native scrollbars available when the desktop is larger than its pane.
+  if (!scaleCanvas.value && e.target === viewportEl.value) return
+  if (isDuplicateMouseEvent()) {
+    e.preventDefault()
+    return
+  }
+  syncLockKeys(e)
+  flushPendingCommandActions()
+  sendMouseButton(e, true)
+}
+function onWindowMouseUp(e: MouseEvent) {
+  if (isDuplicateMouseEvent()) return
+  sendMouseButton(e, false)
+}
 
 function onWindowMouseMove(e: MouseEvent) {
-  if (pressedMouseButtons.size && e.target instanceof Node && !viewportEl.value?.contains(e.target)) onMouseMove(e)
+  if (isDuplicateMouseEvent()) return
+  if (pressedMouseButtons.size && e.target instanceof Node && !viewportEl.value?.contains(e.target)) onMouseMoveCore(e)
 }
 
 function onMouseMove(e: MouseEvent) {
+  if (isDuplicateMouseEvent()) return
+  onMouseMoveCore(e)
+}
+
+function onMouseMoveCore(e: MouseEvent) {
   if (!session || !wasmModule) return
   syncLockKeys(e)
   const pos = canvasCoords(e, pressedMouseButtons.size > 0)
@@ -1666,6 +1834,7 @@ function onContainerResize() {
 // ── Lifecycle ──
 
 let unsubStatus: (() => void) | null = null
+let unsubRedirect: (() => void) | null = null
 let unsubKeyboard: (() => void) | null = null
 let stopProxyWatch: (() => void) | null = null
 
@@ -1683,6 +1852,17 @@ onMounted(() => {
   canvasObserver.observe(canvasEl.value!, { attributes: true, attributeFilter: ['width', 'height'] })
   unsubKeyboard = Events.On('remote-desktop:keyboard', ev => onNativeKey(ev.data as NativeRdpKey))
   if (props.sessionId) currentSessionId.value = props.sessionId
+
+  unsubRedirect = Events.On('rdp:redirect', (ev) => {
+    if (disposed) return
+    const data = ev.data as (RdpRedirectOverride & { sessionId?: string }) | undefined
+    if (!data || data.sessionId !== currentSessionId.value) return
+    const proxyAddr = panelStore.getProxyAddr(props.panelId)
+    if (!proxyAddr) return
+    rdpLog(`server redirection event: hop=${data.hop ?? 1} target=${data.target || '(same)'} hasUser=${!!data.hasUsername} hasDomain=${!!data.hasDomain} hasPass=${!!data.hasPassword}`)
+    teardownClient('server redirection')
+    void startClient(proxyAddr, undefined, data)
+  })
 
   // Register BEFORE starting the client — with the synchronous proxy connect
   // the session:status event fires during CreateSession (VNC lesson).
@@ -1757,6 +1937,8 @@ function disposeComponent(reason: string) {
   resetKeyboardState()
   unsubKeyboard?.()
   unsubKeyboard = null
+  unsubRedirect?.()
+  unsubRedirect = null
   unsubStatus?.()
   unsubStatus = null
   stopProxyWatch?.()
@@ -1806,7 +1988,14 @@ watch(() => props.sessionId, (newId) => {
   if (newId && !currentSessionId.value) currentSessionId.value = newId
 })
 
-watch(status, value => value === 'connected' ? onFocusIn() : onFocusOut(), { flush: 'post' })
+watch(status, value => {
+  if (value === 'connected') {
+    if (canAutoFocusDesktop()) focusDesktop()
+    onFocusIn()
+  } else {
+    onFocusOut()
+  }
+}, { flush: 'post' })
 watch(zoom, () => nextTick(() => {
   viewportEl.value?.scrollTo(0, 0)
   onContainerResize()
@@ -1857,6 +2046,10 @@ watch(activeResolution, (mode) => {
   background: var(--bg-primary);
   position: relative;
   outline: none;
+  --wails-draggable: no-drag;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
 }
 .rdp-viewport {
   flex: 1;
@@ -1865,8 +2058,12 @@ watch(activeResolution, (mode) => {
   position: relative;
   overflow: hidden;
   background: #000;
-  /* Drop the double-tap-zoom / tap-delay behavior on touch devices. */
-  touch-action: manipulation;
+  /* Prevent WKWebView/touch browsers from claiming drags for scrolling or native drag. */
+  touch-action: none;
+  --wails-draggable: no-drag;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
 }
 .rdp-viewport.is-unscaled {
   display: flex;
@@ -1880,6 +2077,10 @@ watch(activeResolution, (mode) => {
   height: 100%;
   object-fit: contain;
   object-position: center;
+  --wails-draggable: no-drag;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
 }
 .rdp-area.is-adaptive {
   object-fit: fill;

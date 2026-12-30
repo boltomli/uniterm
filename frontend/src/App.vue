@@ -23,7 +23,7 @@
     <div class="main-content">
       <!-- Left dock: the Sidebar shell (dock="sidebar") hosting the panel
            bodies (SidebarPanels) in its slot. -->
-      <Sidebar dock="sidebar" :visible="sidebarVisible" @collapse="sidebarVisible = !sidebarVisible" @select="onSidebarStripSelect">
+      <Sidebar dock="sidebar" :visible="sidebarVisible" @collapse="sidebarVisible = !sidebarVisible" @reveal="sidebarVisible = true" @select="onSidebarStripSelect">
         <SidebarPanels ref="sidebarPanelsRef" @connect="onSidebarConnect" @connect-to-workspace="onSidebarConnectToWorkspace" @create-workspace="(configs: any) => onCreateWorkspaceFromConfigs(configs)" @connect-only="onConnectOnly" @open-netscan="openNetscan" @open-settings="openSettings" />
       </Sidebar>
       <div class="center-column">
@@ -163,9 +163,9 @@
       <!-- Bottom + right docks: the same Sidebar shell as the left dock,
            hosting the views docked there. Tab clicks route inside the shell
            (active view + companion sessions); collapse hides the dock. -->
-      <Sidebar dock="bottom" body-id="bottom-panel-body" @collapse="uiLayout.setBottomPanelVisible(false)" />
+      <Sidebar dock="bottom" body-id="bottom-panel-body" @collapse="uiLayout.setBottomPanelVisible(false)" @reveal="sidebarVisible = true" />
       </div>
-      <Sidebar dock="right" body-id="right-panel-body" @collapse="uiLayout.setRightPanelVisible(false)" />
+      <Sidebar dock="right" body-id="right-panel-body" @collapse="uiLayout.setRightPanelVisible(false)" @reveal="sidebarVisible = true" />
     </div>
     <!-- Universal ＋ junctions: four-way grips wherever a vertical drag bar
          (workspace splitter / sidebar / AI sidebar handle) crosses a
@@ -222,6 +222,7 @@
 </template>
 
 <script setup lang="ts">
+import { updateWinRMVersion } from './services/panelShell'
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, provide, h, defineAsyncComponent } from 'vue'
 import { Scissors, Copy, ClipboardPaste, ListChecks } from '@lucide/vue'
 import { remoteDesktopOwnsKey } from './utils/remoteKeyboard'
@@ -279,10 +280,11 @@ const EncryptionModeDialog = defineAsyncComponent(() => import('./components/Enc
 const CredentialUnlockDialog = defineAsyncComponent(() => import('./components/CredentialUnlockDialog.vue'))
 const CredentialPrompt = defineAsyncComponent(() => import('./components/CredentialPrompt.vue'))
 const MCPApprovalDialog = defineAsyncComponent(() => import('./components/MCPApprovalDialog.vue'))
-import { ElMessageBox, ElCheckbox } from 'element-plus'
+import { ElMessage, ElMessageBox, ElCheckbox } from 'element-plus'
 // element-plus emit payload type: ElCheckbox's modelValue is string | number | boolean.
 import type { CheckboxValueType } from 'element-plus'
 import { useConnectionStore } from './stores/connectionStore'
+import { useIdentityStore } from './stores/identityStore'
 import { useTabStore } from './stores/tabStore'
 import { usePanelStore } from './stores/panelStore'
 import { useSessionStore } from './stores/sessionStore'
@@ -313,6 +315,7 @@ import { useDuplicateSession } from './composables/useDuplicateSession'
 import { useTunnelCredentials } from './composables/useTunnelCredentials'
 import type { ShortcutAction } from './types/settings'
 import { useI18n, elementPlusLocale } from './i18n'
+import { flushAIForExit } from './services/quitGuard'
 import { CreateSession, CloseSession, RecordRecentConnection, GetPlatform, GetBackgroundImage, SessionStart, RelaunchApp, ResolveMCPApproval, SessionGetCwd } from '../bindings/github.com/ys-ll/uniterm/app'
 import { waitForTerminalSize, followRemoteTitle, disposeTerminal } from './services/terminalManager'
 import { msg } from './services/message'
@@ -389,6 +392,7 @@ const bgStyle = computed(() => {
 })
 
 const connectionStore = useConnectionStore()
+const identityStore = useIdentityStore()
 const tabStore = useTabStore()
 const activeTab = computed(() => tabStore.activeTab)
 // Open embedded-browser tabs, kept permanently mounted in the tab area
@@ -506,6 +510,25 @@ const keyBarSessionId = computed(() => {
 })
 const { duplicateSession } = useDuplicateSession()
 const aiStore = useAIStore()
+watch(() => aiStore.saveFailed, failed => {
+  if (failed) ElMessage.error(t('ai.historySaveFailed'))
+})
+let flushingQuit = false
+async function flushAndQuit() {
+  if (flushingQuit) return
+  flushingQuit = true
+  try {
+    if (await flushAIForExit()) Application.Quit()
+  } finally {
+    flushingQuit = false
+  }
+}
+const unsubFlushQuit = Events.On('app:flush-quit', () => { void flushAndQuit() })
+window.addEventListener('uniterm:flush-quit', flushAndQuit)
+onUnmounted(() => {
+  unsubFlushQuit()
+  window.removeEventListener('uniterm:flush-quit', flushAndQuit)
+})
 const companionStore = useCompanionStore()
 const settingsStore = useSettingsStore()
 const localStateStore = useLocalStateStore()
@@ -576,7 +599,7 @@ function onDataDirDone(restart: boolean) {
   if (restart) {
     ElMessageBox.confirm(t('dataDir.restartMsg'), t('dataDir.restartTitle'),
       { confirmButtonText: t('settings.restartNow'), cancelButtonText: t('common.cancel'), type: 'warning' })
-      .then(() => RelaunchApp()).catch(() => {})
+      .then(async () => { if (await flushAIForExit()) await RelaunchApp() }).catch(() => {})
     return
   }
   // Backend just initialized the stores for the newly selected data dir. Reload
@@ -694,6 +717,8 @@ const mcpApprovalVisible = ref(false)
 const mcpApprovalRequest = ref<MCPApprovalRequest | null>(null)
 const mcpApprovalQueue = new MCPApprovalQueue()
 let unsubMcpApproval: (() => void) | null = null
+let unsubMcpApprovalCancelled: (() => void) | null = null
+let unsubMcpSessionControl: (() => void) | null = null
 let unsubMcpSessionCreated: (() => void) | null = null
 let unsubMcpSessionStatus: (() => void) | null = null
 
@@ -703,14 +728,25 @@ let unsubMcpSessionStatus: (() => void) | null = null
 unsubMcpSessionCreated = Events.On('mcp:session-created', (ev) => {
   void onMcpSessionCreated(ev.data)
 })
+unsubMcpSessionControl = Events.On('mcp:session-control', (ev) => {
+  if (ev?.data) mcpSessionStore.onControl(ev.data)
+})
 // Status can arrive before mcp:session-created; onCreated reconciles that
 // case, so an unknown id here is simply not a tracked MCP session.
+const unsubWinRMVersion = Events.On('session:winrm-version', ev => {
+  const { id, version } = ev.data || {}
+  if (typeof id === 'string') updateWinRMVersion(id, version)
+})
 unsubMcpSessionStatus = Events.On('session:status', (ev) => {
   const payload: { id?: string; status?: SessionStatus } = ev.data || {}
   if (!payload.id || !payload.status) return
   mcpSessionStore.onStatus(payload.id, payload.status)
   if (payload.status === 'disconnected' || payload.status === 'error') {
+    updateWinRMVersion(payload.id)
     void autoCleanupMcpSession(payload.id)
+  }
+  if (payload.status === 'disconnected') {
+    onExitWhenDoneSessionEnded(payload.id)
   }
 })
 
@@ -1132,7 +1168,7 @@ function onPlatformSystemShortcut(e: KeyboardEvent) {
   const key = e.key.toLowerCase()
   if (key === 'q') {
     e.preventDefault()
-    Application.Quit()
+    void flushAndQuit()
   } else if (key === 'w') {
     e.preventDefault()
     const t = tabStore.activeTab
@@ -1231,7 +1267,17 @@ onMounted(async () => {
   unsubTrayOpenNetscan = Events.On('app:open-netscan', () => openNetscan())
   unsubTrayOpenPacketcap = Events.On('app:open-packetcap', () => openPacketcap())
   unsubDeepLink = Events.On('app:deeplink', (ev) => {
-    const p = ev?.data as { action?: string; connectionId?: string; section?: string; telnet?: { host?: unknown; port?: unknown; name?: unknown } } | undefined
+    const p = ev?.data as {
+      action?: string
+      connectionId?: string
+      bookmarkName?: string
+      section?: string
+      exitWhenDone?: boolean
+      telnet?: { host?: unknown; port?: unknown; name?: unknown }
+      connection?: { type?: string; host?: string; port?: number; user?: string; name?: string; identity?: string; group?: string }
+      ssh?: { host?: unknown; port?: unknown; user?: unknown; keyPath?: unknown; remoteCommand?: unknown; enableX11?: unknown }
+      local?: { command?: unknown }
+    } | undefined
     if (!p?.action) return
     if (p.action === 'settings') {
       openSettings(p.section || undefined)
@@ -1243,11 +1289,22 @@ onMounted(async () => {
         const conn = connectionStore.connections.find(c => c.id === p.connectionId)
         if (conn) await onConnect(conn)
       })()
+    } else if (p.action === 'bookmark' && p.bookmarkName) {
+      void openCLIBookmark(p.bookmarkName, !!p.exitWhenDone)
     } else if (p.action === 'telnet-open') {
-      enqueueTelnetConsole(p.telnet)
+      enqueueTelnetConsole(p.telnet, !!p.exitWhenDone)
+    } else if (p.action === 'quick-connect' && p.connection) {
+      void openDeepLinkQuickConnect(p.connection)
+    } else if (p.action === 'new-connection' && p.connection) {
+      void openDeepLinkNewConnection(p.connection)
+    } else if (p.action === 'cli-ssh') {
+      void openCLISSH(p.ssh, !!p.exitWhenDone)
+    } else if (p.action === 'cli-local') {
+      void openCLILocal(p.local, !!p.exitWhenDone)
     }
   })
   try {
+    Events.Emit('app:ui-ready')
     Events.Emit('app:deeplink-ready')
   } catch { /* non-Wails test environment */ }
   // MCP (external AI agents): approval dialogs + session takeover.
@@ -1256,6 +1313,13 @@ onMounted(async () => {
     // idle, otherwise the request already on screen (the new one waits).
     mcpApprovalRequest.value = mcpApprovalQueue.enqueue(ev.data as MCPApprovalRequest)
     mcpApprovalVisible.value = mcpApprovalRequest.value !== null
+  })
+  unsubMcpApprovalCancelled = Events.On('mcp:approval-cancelled', (ev) => {
+    const id = ev?.data?.id
+    if (id && mcpApprovalRequest.value?.id === id) {
+      mcpApprovalVisible.value = false
+      mcpApprovalRequest.value = null
+    }
   })
   // Remember every terminal session's last reported cwd (OSC 7) regardless of
   // the file sidebar's follow toggle — enabling follow or opening an SFTP view
@@ -1584,7 +1648,10 @@ onUnmounted(() => {
   unsubTrayOpenPacketcap?.()
   unsubDeepLink?.()
   unsubMcpApproval?.()
+  unsubMcpApprovalCancelled?.()
+  unsubMcpSessionControl?.()
   unsubMcpSessionCreated?.()
+  unsubWinRMVersion()
   unsubMcpSessionStatus?.()
   mcpApprovalQueue.clear()
   unsubTerminalCwd?.()
@@ -2087,6 +2154,142 @@ async function connectTerminalSession(config: ConnectionConfig, persist: boolean
   return { status: 'ok', panelId: panel.id }
 }
 
+// ── CLI -exitwhendone lifecycle tracking (issue #1831) ──
+const exitWhenDoneSessionIds = new Set<string>()
+let exitWhenDonePendingCount = 0
+
+function onExitWhenDoneSessionEnded(sessionId: string) {
+  if (!exitWhenDoneSessionIds.delete(sessionId)) return
+  if (exitWhenDoneSessionIds.size === 0 && exitWhenDonePendingCount === 0) {
+    try {
+      Events.Emit('app:cli-exit-when-done')
+    } catch { /* non-Wails test environment */ }
+  }
+}
+
+function trackExitWhenDonePanel(panelId: string | undefined) {
+  if (!panelId) return
+  const sid = panelStore.getPanel(panelId)?.sessionId
+  if (sid) exitWhenDoneSessionIds.add(sid)
+}
+
+// ── MobaXterm-compatible CLI actions (-newtab / -exec / -bookmark) ──
+function findBookmarkConnection(name: string): ConnectionConfig | undefined {
+  const trimmed = name.trim()
+  if (!trimmed) return undefined
+  const lower = trimmed.toLowerCase()
+  const conns = connectionStore.connections
+  return (
+    conns.find(c => !c.groupId && c.name === trimmed) ||
+    conns.find(c => c.name === trimmed) ||
+    conns.find(c => !c.groupId && c.name.toLowerCase() === lower) ||
+    conns.find(c => c.name.toLowerCase() === lower)
+  )
+}
+
+async function openCLIBookmark(name: string, exitWhenDone: boolean) {
+  if (exitWhenDone) exitWhenDonePendingCount++
+  try {
+    if (connectionStore.connections.length === 0) {
+      await connectionStore.load()
+    }
+    const conn = findBookmarkConnection(name)
+    if (!conn) {
+      const msg = `Bookmark not found: ${name}`
+      console.error(msg)
+      ElMessage.error(msg)
+      try {
+        Events.Emit('app:cli-error', msg)
+      } catch { /* non-Wails test environment */ }
+      return
+    }
+    const beforePanelIds = new Set(panelStore.panels.keys())
+    await onConnect(conn)
+    if (exitWhenDone) {
+      for (const [id, panel] of panelStore.panels.entries()) {
+        if (!beforePanelIds.has(id) && panel.sessionId) {
+          exitWhenDoneSessionIds.add(panel.sessionId)
+        }
+      }
+    }
+  } finally {
+    if (exitWhenDone) exitWhenDonePendingCount = Math.max(0, exitWhenDonePendingCount - 1)
+  }
+}
+
+async function openCLISSH(target: unknown, exitWhenDone: boolean) {
+  const s = (target ?? {}) as {
+    host?: unknown
+    port?: unknown
+    user?: unknown
+    keyPath?: unknown
+    remoteCommand?: unknown
+    enableX11?: unknown
+  }
+  const host = typeof s.host === 'string' ? s.host.trim() : ''
+  const port = Number(s.port) || 22
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return
+  const user = typeof s.user === 'string' ? s.user.trim() : ''
+  const keyPath = typeof s.keyPath === 'string' ? s.keyPath.trim() : ''
+  const remoteCommand = typeof s.remoteCommand === 'string' ? s.remoteCommand.trim() : ''
+  const enableX11 = s.enableX11 === true
+
+  const label = user ? `${user}@${host}` : host
+  const config: ConnectionConfig = {
+    id: `cli-ssh-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    name: port !== 22 ? `${label}:${port}` : label,
+    type: 'ssh',
+    host,
+    port,
+    user,
+    authType: keyPath ? 'key' : 'password',
+    ...(keyPath ? { keyPath } : {}),
+    ...(remoteCommand ? { postLoginScript: remoteCommand } : {}),
+    ...(enableX11 ? { enableX11: true } : {}),
+  }
+  if (exitWhenDone) exitWhenDonePendingCount++
+  try {
+    const res = await connectTerminalSession(config, false, undefined)
+    if (exitWhenDone) {
+      if (res.status === 'ok') {
+        trackExitWhenDonePanel(res.panelId)
+      } else if (res.status === 'cancelled' && exitWhenDoneSessionIds.size === 0 && exitWhenDonePendingCount <= 1) {
+        try {
+          Events.Emit('app:cli-exit-when-done')
+        } catch { /* non-Wails test environment */ }
+      }
+    }
+  } finally {
+    if (exitWhenDone) exitWhenDonePendingCount = Math.max(0, exitWhenDonePendingCount - 1)
+  }
+}
+
+async function openCLILocal(target: unknown, exitWhenDone: boolean) {
+  const l = (target ?? {}) as { command?: unknown }
+  const command = typeof l.command === 'string' ? l.command.trim() : ''
+  if (!command) return
+  const label = command.length > 32 ? `${command.slice(0, 32)}…` : command
+  const config: ConnectionConfig = {
+    id: `cli-local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    name: label,
+    type: 'local',
+    host: '',
+    port: 0,
+    user: '',
+    authType: 'password',
+    postLoginScript: command,
+  }
+  if (exitWhenDone) exitWhenDonePendingCount++
+  try {
+    const res = await connectTerminalSession(config, false, undefined)
+    if (exitWhenDone && res.status === 'ok') {
+      trackExitWhenDonePanel(res.panelId)
+    }
+  } finally {
+    if (exitWhenDone) exitWhenDonePendingCount = Math.max(0, exitWhenDonePendingCount - 1)
+  }
+}
+
 // ── telnet:// console links (EVE-NG / GNS3) ──
 // The backend validates the URL and hands over only { host, port, name }
 // through the same app:deeplink event used by uniterm:// actions. Links open
@@ -2095,16 +2298,82 @@ async function connectTerminalSession(config: ConnectionConfig, persist: boolean
 // unreachable device cannot hold back the tabs queued behind it.
 let telnetConsoleChain: Promise<unknown> = Promise.resolve()
 
-function enqueueTelnetConsole(target: unknown) {
+function enqueueTelnetConsole(target: unknown, exitWhenDone = false) {
   telnetConsoleChain = telnetConsoleChain
     .then(() => Promise.race([
-      openTelnetConsole(target),
+      openTelnetConsole(target, exitWhenDone),
       new Promise(r => setTimeout(r, 3000)),
     ]))
     .catch((e) => console.error('Failed to open telnet link:', e))
 }
 
-async function openTelnetConsole(target: unknown) {
+async function resolveDeepLinkIdentity(ref?: string) {
+  const key = (ref || '').trim()
+  if (!key) return null
+  if (identityStore.identities.length === 0) {
+    await identityStore.load()
+  }
+  const exactId = identityStore.identities.find(i => i.id === key)
+  if (exactId) return exactId
+  const exactName = identityStore.identities.find(i => i.name === key)
+  if (exactName) return exactName
+  const lower = key.toLowerCase()
+  return identityStore.identities.find(i => i.name.toLowerCase() === lower) || null
+}
+
+async function openDeepLinkQuickConnect(c: {
+  type?: string; host?: string; port?: number; user?: string; name?: string; identity?: string
+}) {
+  const host = (c.host || '').trim()
+  if (!host) return
+  const type = (c.type || 'ssh') as ConnectionConfig['type']
+  const port = Number(c.port) || 22
+  const identity = await resolveDeepLinkIdentity(c.identity)
+  const label = (c.name || '').trim() || (host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`)
+  const config: ConnectionConfig = {
+    id: `deeplink-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    name: label,
+    type,
+    host,
+    port,
+    user: (c.user || '').trim() || identity?.username || '',
+    authType: identity ? 'identity' : 'password',
+    ...(identity ? { identityId: identity.id } : {}),
+  }
+  onConnectOnly(config)
+}
+
+async function openDeepLinkNewConnection(c: {
+  type?: string; host?: string; port?: number; user?: string; name?: string; identity?: string; group?: string
+}) {
+  const identity = await resolveDeepLinkIdentity(c.identity)
+  let groupId: string | undefined
+  if (c.group) {
+    if (connectionStore.groups.length === 0) {
+      await connectionStore.load()
+    }
+    const gKey = c.group.trim()
+    const matched = connectionStore.groups.find(g => g.id === gKey)
+      || connectionStore.groups.find(g => g.name === gKey)
+      || connectionStore.groups.find(g => g.name.toLowerCase() === gKey.toLowerCase())
+    groupId = matched?.id
+  }
+  pendingGroupId.value = groupId
+  editConfig.value = {
+    id: '',
+    name: (c.name || '').trim() || (c.host || '').trim(),
+    type: (c.type || 'ssh') as ConnectionConfig['type'],
+    host: (c.host || '').trim(),
+    port: Number(c.port) || 22,
+    user: (c.user || '').trim() || identity?.username || '',
+    authType: identity ? 'identity' : 'password',
+    ...(identity ? { identityId: identity.id } : {}),
+    ...(groupId ? { groupId } : {}),
+  } as ConnectionConfig
+  showConnectionForm.value = true
+}
+
+async function openTelnetConsole(target: unknown, exitWhenDone = false) {
   const t = (target ?? {}) as { host?: unknown; port?: unknown; name?: unknown }
   const host = typeof t.host === 'string' ? t.host : ''
   const port = Number(t.port)
@@ -2124,7 +2393,15 @@ async function openTelnetConsole(target: unknown) {
   // sends the node name on connect) retitle the tab, the way terminal
   // emulators do.
   if (!name) followRemoteTitle(config.id)
-  await connectTerminalSession(config, false, undefined)
+  if (exitWhenDone) exitWhenDonePendingCount++
+  try {
+    const res = await connectTerminalSession(config, false, undefined)
+    if (exitWhenDone && res.status === 'ok') {
+      trackExitWhenDonePanel(res.panelId)
+    }
+  } finally {
+    if (exitWhenDone) exitWhenDonePendingCount = Math.max(0, exitWhenDonePendingCount - 1)
+  }
 }
 
 // ── Workspace orchestration ──

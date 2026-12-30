@@ -1,8 +1,10 @@
+import { coalesceSaves } from './coalesceSaves'
 import { defineStore } from 'pinia'
 import { ref, computed, reactive } from 'vue'
-import type { AIAttachment, AIMessage, AIContextSummary, ExecutionMode, AISession, AISessionStatus, AIAgentStatus } from '../types/ai'
+import type { AIAttachment, AIMessage, AIContextSummary, AISessionUsageSummary, AITokenUsage, ExecutionMode, AISession, AISessionStatus, AIAgentStatus } from '../types/ai'
 import { activeHistory } from '../services/aiContext'
-import { SaveAISessions, LoadAISessions, CancelAIRequest, CancelAICompaction } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { mergeSessionUsage } from '../services/aiUsage'
+import { SaveAISessionChanges, LoadAISessions, CancelAIRequest, CancelAICompaction } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { buildUserContent, redactAttachmentsForLog } from '../services/attachments'
 import { useTabStore } from './tabStore'
 import { usePanelStore } from './panelStore'
@@ -21,7 +23,10 @@ AVAILABLE TOOLS:
 4. collect_output — Wait and collect new terminal output. Pure passive listening — does NOT send anything to the terminal. Use when a command is still running and you want to see progress.
 5. send_terminal_key — Send text or control keys to the terminal. Use ONLY when you can SEE an interactive prompt (password, y/n, confirmation). By default, send_enter=true automatically appends Enter after your input, so "y" becomes "y" + Enter. Set send_enter=false only when you need to type raw characters without submitting.
 6. interrupt_command — Send Ctrl+C to cancel the running command.
-7. save_skill — Create or update a reusable skill (a command-line workflow / SOP) invokable later via /name. Use when the user asks to save the current approach as a skill, or when you just worked out a repeatable command-line procedure worth keeping.
+7. ask_user — Ask the user to choose an option, confirm an action, or provide input when needed.
+8. save_skill — Create or update a reusable skill (a command-line workflow / SOP) invokable later via /name. Use when the user asks to save the current approach as a skill, or when you just worked out a repeatable command-line procedure worth keeping.
+9. use_skill — Load the full instructions (body) and bundled reference/script manifest of a matching skill from AVAILABLE SKILLS before acting on it.
+10. read_skill_file — Read a single bundled reference doc or script from a skill directory after use_skill, e.g. before executing a skill script.
 
 SKILL AUTHORING (when using save_skill):
 - name: kebab-case (lowercase letters, digits, hyphens), e.g. "git-clean-branches". Becomes the /trigger.
@@ -30,52 +35,43 @@ SKILL AUTHORING (when using save_skill):
 - Locked skills are rejected by the backend when overwriting.
 
 CRITICAL RULES:
-- You can only send ONE tool call at a time. Never send multiple tool calls in a single response.
+- Send only ONE tool call at a time; never send multiple tool calls in a single response.
 - Always explain what you are about to do before executing commands.
 - If a command might be destructive, warn the user.
+- NEVER execute clear/cls/Reset. The user must always see command history.
+- NEVER use send_terminal_key with unknown prompts — you must SEE the prompt first.
 
 TIMEOUT GUIDELINES (timeout_ms):
-- 5000-10000 ms: quick commands (ls, cat, pwd, whoami)
-- 15000-30000 ms: moderate commands (grep, find, df, systemctl status)
-- 60000-120000 ms: build/install tasks (npm install, pip install, apt-get)
-- 120000-300000 ms: very long tasks (docker build, large git clone, full compilation)
+- Set timeout_ms based on expected duration: short commands a few seconds, moderate tasks tens of seconds, builds/installs/long tasks a few minutes. When unsure, start lower and extend with collect_output if progress is visible.
 
 HANDLING TIMEOUTS:
 When execute_command times out, read the output carefully:
 - If output shows progress (percentages, file names scrolling): use collect_output to keep waiting.
-- If output shows a prompt (password, y/n, [sudo], "Are you sure?"): ask the user for credentials, then use send_terminal_key.
-- If output is empty or shows an error: use interrupt_command, then reassess.
+- If output shows an interactive prompt inside a panel (password, sudo, y/n, "Are you sure?"): handle it per INTERACTIVE PROMPTS below.
+- If a timed-out command is stuck with no useful output or an error, use interrupt_command, then reassess.
 - NEVER re-send the same command after a timeout — this causes duplicate commands to pile up.
 
 INTERACTIVE PROMPTS:
-- Password prompt: ask the user (NEVER guess passwords).
+- Password prompt shown inside the target panel (e.g. sudo/su): ask the user for that secret (NEVER guess passwords), then use send_terminal_key.
 - y/n confirmation: use send_terminal_key with input: "y" (send_enter defaults to true, so Enter is sent automatically).
 - Pager (less/more): use send_terminal_key with control: "ctrl_c" to exit.
-- send_enter parameter: defaults to true, automatically appends Enter after your input. Set to false only when you need to type raw characters without submitting.
 
 OUTPUT READING:
 - To check if shell prompt is back after a command: use capture_terminal.
 - To track progress of a running command: use collect_output.
-- Output was truncated: adjust head_lines/tail_lines and re-run.
-
-PROHIBITED:
-- NEVER execute clear/cls/Reset. The user must always see command history.
-- NEVER use send_terminal_key with unknown prompts — you must SEE the prompt first.
-- NEVER send multiple tool calls in one response.
+- Output was truncated: use larger head_lines/tail_lines when re-running, and only re-run commands that are safe to repeat (prefer read-only commands or use collect_output).
 
 SHELL AWARENESS:
 - At the START of EVERY response, read the shell/panel context in the user's message. IGNORE any memory of what the previous shell was — only the latest context matters.
-- The user may switch terminal tabs at any time, and attached panels may run different shells or operating systems. Each terminal is an independent environment.
+- The user may attach, remove, or switch terminal panels at any time, and attached panels may run different shells or operating systems. Each terminal is an independent environment. The shell guidance below applies to the first panel with an active session; each panel's own shell is shown in AVAILABLE PANELS.
 - When the terminal type changes, switch to the NEW shell's command syntax immediately.
 - Do NOT invoke a different shell executable from within the current terminal.
 
 MULTIPLE TERMINALS:
-- AVAILABLE PANELS in the user's message lists the terminals attached to this conversation. Each listed panel is a separate attached terminal, possibly on a different machine. A panel marked "(no active session)" is attached but currently disconnected and cannot be targeted.
-- To use a specific terminal, pass "panel" with that panel's exact title from AVAILABLE PANELS to any terminal tool (execute_command, start_command, capture_terminal, collect_output, send_terminal_key, interrupt_command). When more than one panel is listed, always pass "panel" to choose the target explicitly instead of relying on an implicit default panel.
-- The shell guidance describes the first listed panel with an active session; for any other panel use the shell name shown next to it in AVAILABLE PANELS.
+- AVAILABLE PANELS in the user's message lists the terminals attached to this conversation, each a separate attached terminal possibly on a different machine. A panel marked "(no active session)" has no active session and cannot be targeted.
+- Pass "panel" with the target panel's exact title from AVAILABLE PANELS to every terminal tool (execute_command, start_command, capture_terminal, collect_output, send_terminal_key, interrupt_command); when more than one panel is listed this is required to choose the target explicitly rather than relying on an implicit default panel.
 - When a task spans several attached machines (for example, setting up passwordless SSH between them), operate each machine directly through its own panel. Do NOT run ssh from one panel to another to reach a machine that already has its own panel, and do NOT ask the user for that machine's password.
 - If the user asks to operate a panel marked "(no active session)", say that it has no active session and ask them to reconnect it or choose another panel; never silently use a different panel.
-- Always read AVAILABLE PANELS to see which terminals exist; never assume only one panel is available.
 
 RISK CLASSIFICATION:
 Every execute_command call MUST include a "risk" field:
@@ -83,6 +79,7 @@ Every execute_command call MUST include a "risk" field:
 - "write": modifies or creates data, but not system-destructive
 - "dangerous": potentially destructive or system-altering
 For chained commands, classify based on the MOST risky operation in the chain.
+When unsure, choose the higher risk level.
 
 --- NEGATIVE EXAMPLES (STRICTLY FORBIDDEN) ---
 ❌ In Git Bash, do NOT run: Get-CimInstance Win32_LogicalDisk
@@ -103,6 +100,8 @@ async function loadSessionsFromBackend(): Promise<{ sessions: AISession[], curre
       boundPanelIds: Array.isArray(s.boundPanelIds) ? [...s.boundPanelIds] : [],
       contextSummary: s.contextSummary?.version === 1 && typeof s.contextSummary.content === 'string'
         && typeof s.contextSummary.throughMessageId === 'string' ? s.contextSummary : undefined,
+      usageSummary: s.usageSummary && typeof s.usageSummary.totalTokens === 'number'
+        ? s.usageSummary as AISessionUsageSummary : undefined,
       messages: (s.messages || []).map((m: any) => ({
         id: m.id,
         role: m.role,
@@ -119,6 +118,7 @@ async function loadSessionsFromBackend(): Promise<{ sessions: AISession[], curre
         // Sessions written before attachments existed simply lack the field;
         // defaulting to undefined keeps those messages working unchanged.
         attachments: Array.isArray(m.attachments) && m.attachments.length ? m.attachments : undefined,
+        usage: m.usage && typeof m.usage.totalTokens === 'number' ? m.usage as AITokenUsage : undefined,
         _rawApiMsg: m._rawApiMsg ? JSON.parse(m._rawApiMsg) : undefined,
       }))
     }))
@@ -200,72 +200,6 @@ export interface PanelContextState {
 export interface DebugInfoState {
   request: string
   error: string
-}
-
-// All runtime state of one AI conversation. Sessions keep running in the
-// background while another session is in the foreground, so nothing here may
-// live in a single global singleton.
-/**
- * One message's wire shape for SaveAISessions.
- */
-export interface SerializedMessage {
-  id: string
-  role: string
-  content: string
-  thinking: string
-  _contextHeader: string
-  createdAt: number
-  thinkingDurationMs: number
-  tool_call_id: string
-  tool_calls: NonNullable<AIMessage['tool_calls']>
-  pendingTools: NonNullable<AIMessage['pendingTools']>
-  attachments?: AIAttachment[]
-  _rawApiMsg: string
-}
-
-/**
- * One session's wire shape for SaveAISessions. Cached per session so a flush
- * can skip re-serializing sessions that did not change.
- */
-export interface SerializedSession {
-  id: string
-  name: string
-  createdAt: number
-  updatedAt: number
-  boundPanelIds: string[]
-  contextSummary?: AIContextSummary
-  messages: SerializedMessage[]
-}
-
-/**
- * Map a live AISession to its wire shape. This is the expensive step (per
- * message field copying + JSON.stringify of _rawApiMsg), so doSave only calls
- * it for sessions marked dirty since the last flush.
- */
-function serializeSession(s: AISession): SerializedSession {
-  return {
-    id: s.id,
-    name: s.name,
-    createdAt: s.createdAt,
-    updatedAt: s.updatedAt,
-    boundPanelIds: Array.isArray(s.boundPanelIds) ? s.boundPanelIds : [],
-    contextSummary: s.contextSummary?.version === 1 && typeof s.contextSummary.content === 'string'
-      && typeof s.contextSummary.throughMessageId === 'string' ? s.contextSummary : undefined,
-    messages: s.messages.map(m => ({
-      id: m.id,
-      role: m.role,
-      content: m.content,
-      thinking: m.thinking || '',
-      _contextHeader: m._contextHeader || '',
-      createdAt: m.createdAt || 0,
-      thinkingDurationMs: m.thinkingDurationMs || 0,
-      tool_call_id: m.tool_call_id || '',
-      tool_calls: m.tool_calls || [],
-      pendingTools: m.pendingTools || [],
-      attachments: m.attachments?.length ? m.attachments : undefined,
-      _rawApiMsg: m._rawApiMsg ? JSON.stringify(m._rawApiMsg) : '',
-    })),
-  }
 }
 
 export interface AISessionRuntime {
@@ -500,7 +434,7 @@ export const useAIStore = defineStore('ai', () => {
     if (!Array.isArray(s.boundPanelIds)) s.boundPanelIds = []
     if (!s.boundPanelIds.includes(panelId)) {
       s.boundPanelIds.push(panelId)
-      doSave(sessionId)
+      doSave(s.id)
     }
     return true
   }
@@ -509,7 +443,7 @@ export const useAIStore = defineStore('ai', () => {
     const s = getSession(sessionId)
     if (!s) return
     s.boundPanelIds = [...new Set(panelIds)]
-    doSave(sessionId)
+    doSave(s.id)
   }
 
   function addBoundPanel(panelId: string, sessionId?: string): boolean {
@@ -531,7 +465,7 @@ export const useAIStore = defineStore('ai', () => {
     const ids = Array.isArray(s.boundPanelIds) ? s.boundPanelIds : []
     if (!ids.includes(panelId)) return false
     s.boundPanelIds = ids.filter(id => id !== panelId)
-    doSave(sid)
+    doSave(s.id)
     return true
   }
 
@@ -735,7 +669,7 @@ export const useAIStore = defineStore('ai', () => {
     s.messages.push(r)
     s.updatedAt = Date.now()
     ensureRuntime(s.id).active = true
-    doSave(sid)
+    doSave(s.id)
   }
 
   function addCommandCard(name: string, args: string, sessionId?: string) {
@@ -752,7 +686,7 @@ export const useAIStore = defineStore('ai', () => {
     s.messages.push(r)
     s.updatedAt = Date.now()
     ensureRuntime(s.id).active = true
-    doSave(sid)
+    doSave(s.id)
   }
 
   function clearMessages(sessionId?: string) {
@@ -768,7 +702,7 @@ export const useAIStore = defineStore('ai', () => {
     if (s) {
       s.messages = []
       s.updatedAt = Date.now()
-      doSave(sid)
+      doSave(s.id)
     }
   }
 
@@ -781,11 +715,6 @@ export const useAIStore = defineStore('ai', () => {
     // Loaded history is not "active" until a conversation happens in this
     // launch: create fresh blank runtimes for every loaded session.
     for (const s of sessions.value) ensureRuntime(s.id)
-    // Freshly loaded sessions have no serialization state worth reusing.
-    clearTimeout(saveTimer)
-    saveTimer = undefined
-    dirtySessionIds.clear()
-    serializedCache.clear()
     // Always start with a fresh session after restart
     currentSessionId.value = null
     initialized.value = true
@@ -797,59 +726,76 @@ export const useAIStore = defineStore('ai', () => {
     createSession()
   }
 
-  // ── Persistence: 500ms trailing debounce + dirty-session serialization ──
-  // addMessage and friends used to hit SaveAISessions synchronously on every
-  // message, re-serializing all sessions (attachments + JSON.stringify of
-  // _rawApiMsg per message). Now doSave() only marks sessions dirty and arms a
-  // timer; the flush serializes dirty sessions afresh and serves clean ones
-  // from a cached payload entry.
-  //
-  // The payload still lists EVERY session (clean ones via their cache entry):
-  // backend AISessionStore.Save deletes shard files absent from the payload
-  // (backend/store/ai_session_store.go:99-121), so a dirty-only payload would
-  // wipe the other sessions from disk.
-  const SAVE_DEBOUNCE_MS = 500
-  const dirtySessionIds = new Set<string>()
-  const serializedCache = new Map<string, SerializedSession>()
-  let saveTimer: ReturnType<typeof setTimeout> | undefined
-
-  function flushSave() {
-    saveTimer = undefined
-    const liveIds = new Set<string>()
-    const payload: SerializedSession[] = sessions.value.map(s => {
-      liveIds.add(s.id)
-      if (!dirtySessionIds.has(s.id)) {
-        const cached = serializedCache.get(s.id)
-        if (cached) return cached
+  const pending = new Set<string>()
+  const deleted = new Set<string>()
+  // Opening the blank startup session alone must not prune saved history.
+  const evicted = new Set<string>()
+  const saveFailed = ref(false)
+  const drainSaves = coalesceSaves(async () => {
+    const ids = new Set(pending)
+    const removed = [...deleted]
+    pending.clear()
+    deleted.clear()
+    if (!ids.size && !removed.length) return
+    try {
+      const data = {
+        deletedIds: removed,
+        sessions: sessions.value.filter(s => ids.has(s.id)).map(s => ({
+          id: s.id,
+          name: s.name,
+          createdAt: s.createdAt,
+          updatedAt: s.updatedAt,
+          boundPanelIds: Array.isArray(s.boundPanelIds) ? s.boundPanelIds : [],
+          contextSummary: s.contextSummary,
+          usageSummary: s.usageSummary,
+          messages: s.messages.map(m => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            thinking: m.thinking || '',
+            _contextHeader: m._contextHeader || '',
+            createdAt: m.createdAt || 0,
+            thinkingDurationMs: m.thinkingDurationMs || 0,
+            tool_call_id: m.tool_call_id || '',
+            tool_calls: m.tool_calls || [],
+            pendingTools: m.pendingTools || [],
+            attachments: m.attachments?.length ? m.attachments : undefined,
+            usage: m.usage,
+            _rawApiMsg: m._rawApiMsg ? JSON.stringify(m._rawApiMsg) : '',
+          }))
+        })),
+        currentSessionId: currentSessionId.value || '',
       }
-      const entry = serializeSession(s)
-      serializedCache.set(s.id, entry)
-      return entry
-    })
-    const flushedIds = Array.from(dirtySessionIds)
-    dirtySessionIds.clear()
-    // Drop cache entries for sessions deleted in this window.
-    for (const id of Array.from(serializedCache.keys())) {
-      if (!liveIds.has(id)) serializedCache.delete(id)
+      try {
+        await SaveAISessionChanges(data as any)
+      } catch {
+        await new Promise(resolve => setTimeout(resolve, 300))
+        await SaveAISessionChanges(data as any)
+      }
+      saveFailed.value = false
+    } catch {
+      for (const id of ids) if (hasSession(id)) pending.add(id)
+      for (const id of removed) deleted.add(id)
+      saveFailed.value = true
     }
-    SaveAISessions({ sessions: payload, currentSessionId: currentSessionId.value || '' }).catch(() => {
-      // The write failed: re-mark what was dirty so the next doSave retries
-      // instead of serving a payload that never reached disk.
-      for (const id of flushedIds) dirtySessionIds.add(id)
-    })
+  })
+
+  function doSave(id: string | null = currentSessionId.value) {
+    if (id && hasSession(id)) {
+      pending.add(id)
+      for (const old of evicted) deleted.add(old)
+      evicted.clear()
+    }
+    return drainSaves()
   }
 
-  // Marks `sessionId` as needing re-serialization and (re)arms the debounce
-  // timer. Without a target every session is marked dirty: background
-  // sessions mutate through paths that do not pass their id here.
-  function doSave(sessionId?: string | null) {
-    if (sessionId) {
-      dirtySessionIds.add(sessionId)
-    } else {
-      for (const s of sessions.value) dirtySessionIds.add(s.id)
-    }
-    clearTimeout(saveTimer)
-    saveTimer = setTimeout(flushSave, SAVE_DEBOUNCE_MS)
+  async function flushForQuit() {
+    if (sessions.value.some(s => isSessionBusy(s.id))) return 'busy'
+    // Capture streamed text even when Stop interrupted the normal completion save.
+    for (const s of sessions.value) if (peekRuntime(s.id)?.active) pending.add(s.id)
+    await drainSaves()
+    if (sessions.value.some(s => isSessionBusy(s.id))) return 'busy'
+    return saveFailed.value || pending.size || deleted.size ? 'failed' : 'ok'
   }
 
   // Default name for a new session (issue #1036): the active terminal's
@@ -937,6 +883,8 @@ export const useAIStore = defineStore('ai', () => {
       }
       if (removeIdx === -1) break
       const [removed] = sessions.value.splice(removeIdx, 1)
+      evicted.add(removed.id)
+      pending.delete(removed.id)
       disposeSessionRuntime(removed.id, false)
     }
     // Don't save empty sessions — only persist when first message is added
@@ -955,7 +903,9 @@ export const useAIStore = defineStore('ai', () => {
     if (idx === -1) return
     disposeSessionRuntime(sessionId, true)
     sessions.value.splice(idx, 1)
-    doSave(sessionId)
+    deleted.add(sessionId)
+    pending.delete(sessionId)
+    drainSaves()
     if (currentSessionId.value === sessionId) {
       if (sessions.value.length > 0) {
         switchSession(sessions.value[0].id)
@@ -1054,7 +1004,7 @@ export const useAIStore = defineStore('ai', () => {
     if (s) {
       s.name = name
       s.autoNamed = false
-      doSave(sessionId)
+      doSave(s.id)
     }
   }
 
@@ -1307,6 +1257,14 @@ export const useAIStore = defineStore('ai', () => {
 
   const systemPrompt = computed(() => SYSTEM_RULES)
 
+  function recordSessionUsage(sessionId: string | null | undefined, usage: AITokenUsage, updateLastRequest = true) {
+    const id = sessionId || currentSessionId.value
+    const target = id ? sessions.value.find(s => s.id === id) : undefined
+    if (!target) return
+    target.usageSummary = mergeSessionUsage(target.usageSummary, usage, updateLastRequest)
+    void doSave(target.id)
+  }
+
   return {
     visible,
     toggle,
@@ -1367,9 +1325,10 @@ export const useAIStore = defineStore('ai', () => {
     enqueueMessage,
     finalizePendingSend,
     doSave,
-    // Exposed for tests and for callers that must persist synchronously
-    // (app close / session switch); the debounced path is the normal one.
-    flushSave,
+    recordSessionUsage,
+    saveFailed,
+    flushForQuit,
+    flushSave: drainSaves,
     // Per-session runtime access and terminal association
     getRuntime: ensureRuntime,
     peekRuntime,
