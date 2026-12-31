@@ -72,6 +72,31 @@
           <el-input v-model="passphraseInput" type="password" show-password :placeholder="savedPasswordPlaceholder || t('conn.keyPassphrasePlaceholder')" />
         </el-form-item>
       </template>
+      <el-form-item :label="t('conn.otp')">
+        <el-switch v-model="otpEnabled" />
+        <div class="field-hint">{{ t('conn.otpIdentityHint') }}</div>
+      </el-form-item>
+      <template v-if="otpEnabled">
+        <el-form-item :label="t('conn.otpType')">
+          <el-select v-model="otpType">
+            <el-option value="separate" :label="t('conn.otpSeparate')" />
+            <template v-if="form.authType === 'password'">
+              <el-option value="append" :label="t('conn.otpAppend')" />
+              <el-option value="append-ask" :label="t('conn.otpAppendAsk')" />
+            </template>
+          </el-select>
+          <div v-if="form.totpMode === 'append'" class="field-hint">{{ t('conn.otpAppendHint') }}</div>
+        </el-form-item>
+        <el-form-item v-if="form.totpMode === 'append'" :label="t('conn.otpReuse')">
+          <el-input-number v-model="form.totpReuseMinutes" :min="0" :max="1440" :step="1" />
+          <div class="field-hint">{{ t('conn.otpReuseHint') }}</div>
+        </el-form-item>
+        <el-form-item v-if="form.totpEnabled" :label="t('conn.totpSecret')" required>
+          <el-input v-model="form.totpSecret" type="password" show-password autocomplete="new-password" :placeholder="t('conn.totpSecretPlaceholder')" />
+          <div class="field-hint">{{ t('conn.totpHint') }}</div>
+          <TotpCodePanel v-if="form.totpSecret" :secret="form.totpSecret" :active="visible" />
+        </el-form-item>
+      </template>
     </el-form>
     <template #footer>
       <el-button @click="emit('update:visible', false)">{{ t('common.cancel') }}</el-button>
@@ -81,7 +106,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from '../i18n'
 import { ElMessage } from 'element-plus'
 import { OpenFileDialog, OpenPrivateKeyFile, ResolveIdentitySecret } from '../../bindings/github.com/ys-ll/uniterm/app'
@@ -89,6 +114,8 @@ import { backendErrorText } from '../utils/backendError'
 import { FolderOpen, Eye, EyeOff } from '@lucide/vue'
 import { useIdentityStore } from '../stores/identityStore'
 import type { Identity } from '../types/identity'
+import TotpCodePanel from './TotpCodePanel.vue'
+import { setOtpEnabled, setOtpType, normalizeTotpSecret, otpEnabledOf, otpTypeOf, type OtpType } from '../utils/otpSettings'
 import {
   isWebServerMode,
   pickBrowserFiles,
@@ -113,7 +140,21 @@ function newId(): string {
   return `id-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
 }
 
-const form = reactive<Identity>({ id: '', name: '', username: '', authType: 'password', password: '', keyPath: '', keyContent: '' })
+const NO_OTP = { totpEnabled: false, totpSecret: '', totpMode: '' as const, totpReuseMinutes: 0 }
+const form = reactive<Identity>({ id: '', name: '', username: '', authType: 'password', password: '', keyPath: '', keyContent: '', ...NO_OTP })
+
+const otpEnabled = computed({
+  get: () => otpEnabledOf(form),
+  set: (v: boolean) => setOtpEnabled(form, v),
+})
+const otpType = computed({
+  get: () => otpTypeOf(form),
+  set: (v: OtpType) => setOtpType(form, v),
+})
+// Appending needs a password; a key identity can only fill a separate prompt.
+watch(() => form.authType, (v) => {
+  if (v !== 'password' && form.totpMode === 'append') setOtpType(form, 'separate')
+})
 
 // The persisted Identity carries a single `password` field that doubles as the
 // login password (authType "password") and the private-key passphrase
@@ -138,7 +179,7 @@ watch(() => props.visible, (v) => {
     // Always re-hide the keyText paste area when opening, so a prior reveal in
     // another identity can't leak into this edit.
     keyContentRevealed.value = false
-    Object.assign(form, props.identity ?? { id: newId(), name: '', username: '', authType: 'password', password: '', keyPath: '', keyContent: '' })
+    Object.assign(form, NO_OTP, props.identity ?? { id: newId(), name: '', username: '', authType: 'password', password: '', keyPath: '', keyContent: '' })
     originalAuthType.value = props.identity?.authType ?? null
     const keepPassword = !!props.identity?.hasPassword
     const keepKeyContent = !!props.identity?.hasKeyContent
@@ -217,6 +258,16 @@ async function save() {
     entity.hasPassword = false
     entity.hasKeyContent = false
   }
+  if (entity.totpEnabled) {
+    entity.totpSecret = normalizeTotpSecret(entity.totpSecret)
+    if (!entity.totpSecret) { ElMessage.warning(t('conn.totpSecretInvalid')); return }
+  } else {
+    entity.totpSecret = undefined
+  }
+  if (entity.totpMode !== 'append') {
+    entity.totpMode = undefined
+    entity.totpReuseMinutes = undefined
+  }
   try {
     if (props.identity) await store.update(entity)
     else await store.add(entity)
@@ -234,6 +285,11 @@ async function save() {
 </script>
 
 <style scoped>
+.field-hint {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
 .key-text-area :deep(textarea) {
   font-family: var(--font-mono, ui-monospace, "JetBrains Mono", monospace);
 }

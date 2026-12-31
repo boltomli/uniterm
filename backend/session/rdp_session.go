@@ -490,8 +490,13 @@ func (p *RDPProxy) handleWebSocket(ws *websocket.Conn) {
 	clientTrace, serverTrace := trace("client -> server"), trace("server -> client")
 
 	handshake := &rdpClientHandshake{
-		adminSession:           p.options.AdminSession,
-		redirectedSessionID:    func() uint32 { if activeRedirect != nil { return activeRedirect.sessionID }; return 0 }(),
+		adminSession: p.options.AdminSession,
+		redirectedSessionID: func() uint32 {
+			if activeRedirect != nil {
+				return activeRedirect.sessionID
+			}
+			return 0
+		}(),
 		hasRedirectedSessionID: activeRedirect != nil && activeRedirect.hasSessionID,
 	}
 	var redirected bool

@@ -7,10 +7,14 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"time"
+	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 	"github.com/ys-ll/uniterm/backend/log"
 )
+
+const vncHandshakeTimeout = 15 * time.Second
 
 // wsPair is one active WebSocket↔TCP bridge: both live legs plus a channel
 // that closes once the pair's two pump goroutines have exited.
@@ -105,13 +109,18 @@ func (r *wsPairRegistry) closeAll() []*wsPair {
 	return pairs
 }
 
-// VNCProxy bridges WebSocket (frontend noVNC) to TCP (VNC server).
+// VNCProxy bridges WebSocket (frontend noVNC) to TCP/TLS (VNC server).
 // One instance per VNC session, bound to a random local port. When upstream
 // is set the server-side dial goes through the configured SOCKS5/HTTP proxy.
+//
+// The proxy intercepts the RFB handshake to terminate VeNCrypt/TLS (which
+// browser-side noVNC cannot do), enforce security/auth preferences, and
+// report actionable diagnostics on dial/handshake failure.
 type VNCProxy struct {
-	listener net.Listener
-	target   string
-	upstream *SocksProxy
+	listener      net.Listener
+	target        string
+	upstream      *SocksProxy
+	handshakeOpts VNCHandshakeOptions
 	// authToken is the per-listen random secret: it scopes the proxy's path
 	// in server mode, keys the /api/web dispatch registry, and is the only
 	// way to attach in loopback mode (?token=). Knowing the port is not
@@ -121,15 +130,105 @@ type VNCProxy struct {
 	stopCh    chan struct{}
 	stopOnce  sync.Once
 	wg        sync.WaitGroup // the http.Serve goroutine
+	mu        sync.Mutex
+	wsConn    *websocket.Conn
+	tcpConn   net.Conn
+	onError   func(string)
 	pairs     wsPairRegistry
 }
 
-func NewVNCProxy(target string, upstream *SocksProxy) *VNCProxy {
-	return &VNCProxy{
-		target:   target,
-		upstream: upstream,
-		stopCh:   make(chan struct{}),
+func NewVNCProxy(target string, upstream *SocksProxy, opts ...VNCHandshakeOptions) *VNCProxy {
+	var hOpts VNCHandshakeOptions
+	if len(opts) > 0 {
+		hOpts = opts[0]
+	} else {
+		hOpts = VNCHandshakeOptions{AllowPassthrough: true}
 	}
+	return &VNCProxy{
+		target:        target,
+		upstream:      upstream,
+		handshakeOpts: hOpts,
+		stopCh:        make(chan struct{}),
+	}
+}
+
+// SetOnError registers a callback invoked when TCP dialing or RFB security
+// negotiation fails so the session layer can surface the exact reason to the UI.
+func (p *VNCProxy) SetOnError(cb func(string)) {
+	p.mu.Lock()
+	p.onError = cb
+	p.mu.Unlock()
+}
+
+func (p *VNCProxy) reportError(msg string) {
+	select {
+	case <-p.stopCh:
+		return
+	default:
+	}
+	p.mu.Lock()
+	cb := p.onError
+	p.mu.Unlock()
+	if cb != nil {
+		cb(msg)
+	}
+}
+
+// closeWSWithReason sends a WebSocket close control frame with a UTF-8 safe
+// reason (RFC 6455 limits close reasons to 123 bytes) and closes the socket.
+func closeWSWithReason(ws *websocket.Conn, reason string) {
+	const maxCloseReason = 120
+	if len(reason) > maxCloseReason {
+		// Trim at a valid UTF-8 rune boundary.
+		cut := maxCloseReason
+		for cut > 0 && !utf8.RuneStart(reason[cut]) {
+			cut--
+		}
+		reason = reason[:cut]
+	}
+	_ = ws.WriteControl(
+		websocket.CloseMessage,
+		websocket.FormatCloseMessage(4000, reason),
+		time.Now().Add(time.Second),
+	)
+	_ = ws.Close()
+}
+
+// wsBinaryStream adapts a *websocket.Conn to io.ReadWriter for the short
+// local RFB handshake with noVNC, preserving any extra bytes read from a
+// coalesced binary frame via Remaining().
+type wsBinaryStream struct {
+	ws  *websocket.Conn
+	buf []byte
+}
+
+func (s *wsBinaryStream) Read(p []byte) (int, error) {
+	for len(s.buf) == 0 {
+		msgType, data, err := s.ws.ReadMessage()
+		if err != nil {
+			return 0, err
+		}
+		if msgType != websocket.BinaryMessage {
+			continue
+		}
+		s.buf = data
+	}
+	n := copy(p, s.buf)
+	s.buf = s.buf[n:]
+	return n, nil
+}
+
+func (s *wsBinaryStream) Write(p []byte) (int, error) {
+	if err := s.ws.WriteMessage(websocket.BinaryMessage, p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func (s *wsBinaryStream) Remaining() []byte {
+	rem := s.buf
+	s.buf = nil
+	return rem
 }
 
 // Start begins listening on a random local port and returns the WebSocket URL.
@@ -200,7 +299,9 @@ func (p *VNCProxy) handleWebSocket(ws *websocket.Conn, pair *wsPair) {
 	tcp, err := dialFirstHop(p.target, p.upstream)
 	if err != nil {
 		log.Writef("[VNCProxy] TCP dial to %s failed: %v", p.target, err)
-		ws.Close()
+		errMsg := fmt.Sprintf("TCP connect to %s failed: %v", p.target, err)
+		p.reportError(errMsg)
+		closeWSWithReason(ws, errMsg)
 		p.pairs.drop(pair)
 		return
 	}
@@ -215,9 +316,70 @@ func (p *VNCProxy) handleWebSocket(ws *websocket.Conn, pair *wsPair) {
 	var pumps sync.WaitGroup
 	pumps.Add(2)
 
+	p.mu.Lock()
+	p.tcpConn = tcp
+	p.mu.Unlock()
+
+	// Perform upstream RFB handshake (with timeout) to handle VeNCrypt/TLS,
+	// security policy enforcement, and structured diagnostics.
+	_ = tcp.SetDeadline(time.Now().Add(vncHandshakeTimeout))
+	hsRes, err := performVNCHandshake(tcp, p.handshakeOpts)
+	if err != nil {
+		errMsg := fmt.Sprintf("VNC handshake with %s failed: %v", p.target, err)
+		log.Writef("[VNCProxy] %s", errMsg)
+		_ = tcp.Close()
+		p.reportError(errMsg)
+		closeWSWithReason(ws, errMsg)
+		p.pairs.drop(pair)
+		return
+	}
+	remoteConn := hsRes.Conn
+	_ = remoteConn.SetDeadline(time.Time{})
+
+	p.mu.Lock()
+	p.tcpConn = remoteConn
+	p.mu.Unlock()
+
+	log.Writef("[VNCProxy] Upstream handshake OK: %s (tls=%v, passthrough=%v)", hsRes.Summary, hsRes.TLS, hsRes.Passthrough)
+
+	// Complete the local RFB handshake with noVNC over WebSocket.
+	_ = ws.SetReadDeadline(time.Now().Add(vncHandshakeTimeout))
+	stream := &wsBinaryStream{ws: ws}
+	if err := runLocalNoVNCHandshake(stream, hsRes); err != nil {
+		errMsg := fmt.Sprintf("Local VNC client handshake failed: %v", err)
+		log.Writef("[VNCProxy] %s", errMsg)
+		_ = remoteConn.Close()
+		p.reportError(errMsg)
+		closeWSWithReason(ws, errMsg)
+		p.pairs.drop(pair)
+		return
+	}
+	_ = ws.SetReadDeadline(time.Time{})
+
+	if rem := stream.Remaining(); len(rem) > 0 {
+		if _, err := remoteConn.Write(rem); err != nil {
+			log.Writef("[VNCProxy] TCP write (pipelined) error: %v", err)
+			_ = remoteConn.Close()
+			_ = ws.Close()
+			p.pairs.drop(pair)
+			return
+		}
+	}
+
+	// Check stopCh before starting pumps so Stop() cannot race with the
+	// pair registration.
+	select {
+	case <-p.stopCh:
+		_ = remoteConn.Close()
+		_ = ws.Close()
+		p.pairs.drop(pair)
+		return
+	default:
+	}
+
 	go func() {
 		defer pumps.Done()
-		defer tcp.Close()
+		defer remoteConn.Close()
 		for {
 			select {
 			case <-p.stopCh:
@@ -230,8 +392,8 @@ func (p *VNCProxy) handleWebSocket(ws *websocket.Conn, pair *wsPair) {
 				return
 			}
 			if msgType == websocket.BinaryMessage {
-				if _, err := tcp.Write(data); err != nil {
-					log.Writef("[VNCProxy] TCP write error: %v", err)
+				if _, err := remoteConn.Write(data); err != nil {
+					log.Writef("[VNCProxy] Remote write error: %v", err)
 					return
 				}
 			}
@@ -248,9 +410,9 @@ func (p *VNCProxy) handleWebSocket(ws *websocket.Conn, pair *wsPair) {
 				return
 			default:
 			}
-			n, err := tcp.Read(buf)
+			n, err := remoteConn.Read(buf)
 			if err != nil {
-				log.Writef("[VNCProxy] TCP read error: %v", err)
+				log.Writef("[VNCProxy] Remote read error: %v", err)
 				return
 			}
 			if err := ws.WriteMessage(websocket.BinaryMessage, buf[:n]); err != nil {

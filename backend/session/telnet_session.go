@@ -84,7 +84,6 @@ type TelnetSession struct {
 	serverBinary bool
 	// nawsAgreed gates every NAWS sub-negotiation we send: window size is
 	// only transmitted after the server answered IAC WILL NAWS with
-	// only transmitted after the server answered IAC WILL NAWS with
 	// IAC DO NAWS (RFC 1073). Servers that never agreed — IRIS/Caché
 	// ctelnetd, legacy consoles — would otherwise take the four payload
 	// bytes of the sub-negotiation as user keystrokes ("s)" garbage in the
@@ -157,6 +156,9 @@ func (s *TelnetSession) Connect(config ConnectionConfig) error {
 
 	s.startEmitLoop()
 	go s.readLoop(ctx)
+	if config.BBSMode == "on" && config.BBSKeepAlive {
+		go runBBSKeepAlive(ctx.Done(), func() error { _, err := conn.Write([]byte{0}); return err })
+	}
 	go s.runPostLoginScript(ctx, config.PostLoginScript)
 
 	// Auto-login: send username/password if configured
@@ -732,18 +734,30 @@ func (s *TelnetSession) IsConnected() bool {
 // name: "" / "utf-8" (passthrough) | "gbk" | "gb2312" | "gb18030" |
 // "big5" | "shift-jis" | "euc-jp" | "euc-kr".
 func (s *TelnetSession) SetEncoding(name string) {
-	enc := encodingByName(name)
+	s.SetTerminalEncodings(name, "")
+}
+
+// SetTerminalEncodings uses the receive codec for both directions unless overridden.
+func (s *TelnetSession) SetTerminalEncodings(receive, send string) {
+	if send == "" {
+		send = receive
+	}
 	s.mu.Lock()
-	s.enc = enc
-	if enc == nil {
-		s.decoder = nil
+	defer s.mu.Unlock()
+	sendEnc := encodingByName(send)
+	recvEnc := encodingByName(receive)
+	s.enc = sendEnc
+	if sendEnc == nil {
 		s.encIn.set(nil)
 	} else {
-		s.decoder = enc.NewDecoder()
-		s.encIn.set(enc.NewEncoder())
+		s.encIn.set(sendEnc.NewEncoder())
+	}
+	if recvEnc == nil {
+		s.decoder = nil
+	} else {
+		s.decoder = recvEnc.NewDecoder()
 	}
 	s.decodeLeftover = nil
-	s.mu.Unlock()
 }
 
 // decodeOutput converts a chunk of remote bytes to UTF-8 using the configured

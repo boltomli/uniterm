@@ -64,8 +64,7 @@ var SecretFiles = []SecretFile{
 		"connections.*.k8sConfigInline",
 		"connections.*.postLoginScript",
 	}},
-	{File: "identities.json", Paths: []string{"identities.*.password", "identities.*.keyContent"}},
-	{File: "proxies.json", Paths: []string{"proxies.*.pass"}},
+	{File: "identities.json", Paths: []string{"identities.*.password", "identities.*.keyContent", "identities.*.totpSecret"}}, {File: "proxies.json", Paths: []string{"proxies.*.pass"}},
 	{File: "ai.json", Paths: []string{"models.*.apiKey"}},
 	{File: "mcp_clients.json", Paths: []string{"clients.*.headers.*", "clients.*.env.*"}},
 	// Server builds only (server_secrets.go): the sync keychain's encrypted

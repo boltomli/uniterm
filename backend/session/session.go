@@ -117,7 +117,20 @@ type ConnectionConfig struct {
 	Password    string `json:"password,omitempty"`
 	TOTPEnabled bool   `json:"totpEnabled,omitempty"`
 	TOTPSecret  string `json:"totpSecret,omitempty"`
-	KeyPath     string `json:"keyPath,omitempty"`
+	// TOTPMode "append" sends password and code as one password (see
+	// otp_append.go). With TOTPEnabled off the code is asked in the terminal.
+	TOTPMode string `json:"totpMode,omitempty"`
+	// TOTPReuseMinutes: how long the server accepts the same password+code
+	// again after its first use. 0 = every login needs a new code.
+	TOTPReuseMinutes int `json:"totpReuseMinutes,omitempty"`
+	// otpBasePassword is the password without code on a resolved config
+	// whose Password holds the combination. Runtime-only.
+	otpBasePassword string
+	// otpSent is set once the "password" method has sent the combination, so
+	// keyboard-interactive does not send the same refused one again (servers
+	// count both towards an account lockout). Runtime-only.
+	otpSent *atomic.Bool
+	KeyPath string `json:"keyPath,omitempty"`
 	// KeyContent holds the inline private-key text (PEM) for authType "keyText".
 	// When set, the connection authenticates from the text directly instead of
 	// reading KeyPath from disk. Encrypted at rest and normalized across cloud
@@ -271,6 +284,24 @@ type ConnectionConfig struct {
 	VncRepeaterID string `json:"vncRepeaterID,omitempty"`
 
 	VncClipboardEncoding string `json:"vncClipboardEncoding,omitempty"`
+	// VncSecurity controls transport security negotiation for VNC (issue #2083):
+	// "" / "auto" (default) negotiates TLS/VeNCrypt when offered and falls back
+	// to standard RFB types; "tls" requires TLS via VeNCrypt; "none" disables TLS.
+	VncSecurity string `json:"vncSecurity,omitempty"`
+	// VncSkipVerify skips TLS certificate verification for VeNCrypt TLS/X509.
+	VncSkipVerify bool `json:"vncSkipVerify,omitempty"`
+	// VncAuthType constrains authentication negotiation: "" / "auto" (default),
+	// "none", "vnc" (VNC password), or "plain" (username + password).
+	VncAuthType string `json:"vncAuthType,omitempty"`
+	// VncQuality is the noVNC JPEG quality level (0-9). Nil uses noVNC default (6).
+	VncQuality *int `json:"vncQuality,omitempty"`
+	// VncCompression is the noVNC compression level (0-9). Nil uses noVNC default (2).
+	VncCompression *int `json:"vncCompression,omitempty"`
+	// VncEncoding selects the preferred RFB encoding: "" / "auto" (default),
+	// "tight", "zrle", "hextile", or "raw".
+	VncEncoding string `json:"vncEncoding,omitempty"`
+	// VncResizeSession forwards to noVNC's RFB.resizeSession option.
+	VncResizeSession bool `json:"vncResizeSession,omitempty"`
 	// SMB-specific fields
 	SmbDomain string `json:"smbDomain,omitempty"`
 	SmbShare  string `json:"smbShare,omitempty"`
@@ -286,11 +317,26 @@ type ConnectionConfig struct {
 	S3URLStyle string `json:"s3UrlStyle,omitempty"`
 	// Terminal character encoding for ssh/telnet, filename charset for ftp:
 	// "" / "utf-8"(default) | "gbk" | "gb2312" | "gb18030" | "big5" | "shift-jis" | "euc-jp" | "euc-kr" | "latin-1"
-	Encoding string `json:"encoding,omitempty"`
+	Encoding     string `json:"encoding,omitempty"`
+	SendEncoding string `json:"sendEncoding,omitempty"`
 	// TermType is the terminal type reported to the remote host (SSH
 	// pty-req / telnet TTYPE / local TERM env). "" falls back to
 	// DefaultTermType; see EffectiveTermType for the whitelist.
 	TermType string `json:"termType,omitempty"`
+	// FontFamily overrides the terminal font family for this connection.
+	// Empty follows the global terminal font setting.
+	FontFamily string `json:"fontFamily,omitempty"`
+	// Terminal scene options for terminal-stream connections. Empty/zero
+	// values mean defaults: fit the pane, Unicode 11 widths, shell input
+	// assistance, normal shortcut routing, and the global clear mode.
+	GridCols          int    `json:"gridCols,omitempty"`
+	GridRows          int    `json:"gridRows,omitempty"`
+	SymbolWidth       string `json:"symbolWidth,omitempty"`
+	InputAssist       string `json:"inputAssist,omitempty"`
+	ShortcutMode      string `json:"shortcutMode,omitempty"`
+	BBSMode           string `json:"bbsMode,omitempty"`
+	BBSKeepAlive      bool   `json:"bbsKeepAlive,omitempty"`
+	ClearToScrollback *bool  `json:"clearToScrollback,omitempty"`
 	// X11Forwarding enables SSH X11 forwarding (ssh -X semantics). Sends an
 	// "x11-req" global request after RequestPty; accepts "x11" channels from
 	// the server and bridges them to the local X server at $DISPLAY. If

@@ -243,6 +243,22 @@ describe('connectionTypes registry', () => {
     expect(connectionDisplayColor({ ...ubuntu, customIconColor: 'not-a-color' })).toBe(iconColorValue('orange'))
   })
 
+  it('resolves hand-picked brand icons to their official color when icon color is auto', () => {
+    // matching auto-detection: brand:huawei → red (same as OS_BRAND_COLORS)
+    expect(connectionBrandColor({ type: 'ssh', customIcon: 'brand:huawei' })).toBe(iconColorValue('red'))
+    // Qianxin brand yellow; Sangfor and Inspur blue
+    expect(connectionBrandColor({ type: 'ssh', customIcon: 'brand:qianxin' })).toBe(iconColorValue('yellow'))
+    expect(connectionBrandColor({ type: 'ssh', customIcon: 'brand:sangfor' })).toBe(iconColorValue('blue'))
+    expect(connectionBrandColor({ type: 'ssh', customIcon: 'brand:inspur' })).toBe(iconColorValue('blue'))
+    expect(connectionBrandColor({ type: 'ssh', detectedOS: 'inspur' })).toBe(iconColorValue('blue'))
+    // explicit icon color still wins over the brand's official color
+    expect(connectionBrandColor({ type: 'ssh', customIcon: 'brand:huawei', customIconColor: 'purple' })).toBe(iconColorValue('purple'))
+    // unknown brand falls through the brand lookup to the type branch
+    expect(connectionBrandColor({ type: 'database', customIcon: 'brand:missing', dbType: 'mysql' })).toBe(iconColorValue('cyan'))
+    // bare type (no customIcon) stays undefined → category-color fallback
+    expect(connectionBrandColor({ type: 'ssh' })).toBeUndefined()
+  })
+
   it('applies custom icon overrides before automatic resolution', () => {
     const ubuntu = { type: 'ssh', detectedOS: 'ubuntu' }
     expect(connectionDisplayIcon({ ...ubuntu, customIcon: 'lucide:database' })).toBe(customIconComponent('lucide:database'))

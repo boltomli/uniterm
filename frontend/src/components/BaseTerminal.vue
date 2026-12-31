@@ -44,7 +44,9 @@
         :show-timestamps="showTimestamps"
         :get-host="getTerminalHost"
       />
-      <div ref="terminalRef" class="terminal-host"></div>
+      <div ref="terminalRef" class="terminal-host"
+        @mousemove.capture="updateBbsCursor" @mouseleave="updateBbsCursor"
+        @wheel.capture="onBbsMouse" @click.capture="onBbsMouse" :class="{ 'bbs-host': bbs, 'fixed-grid-host': fixedGrid, 'terminal-only-shortcuts': terminalOnlyShortcuts }"></div>
     </div>
 
     <div v-if="dragOver" class="drop-overlay">
@@ -90,6 +92,14 @@
       <MenuItem iconic :icon="Copy" :class="{ disabled: !menu.hasSelection.value }" :shortcut="menuShortcut('copy')" @click="menu.copySelection">
         {{ t('common.copy') }}
       </MenuItem>
+      <MenuSubmenu :label="t('terminal.copyTextTo')" :icon="Send">
+        <MenuItem iconic :icon="Sparkles" :class="{ disabled: !menu.hasSelection.value }" @click="menu.askAI">
+          {{ t('terminal.askAI') }}
+        </MenuItem>
+        <MenuItem iconic :icon="NotebookPen" :class="{ disabled: !menu.hasSelection.value }" @click="menu.saveToNote">
+          {{ t('notes.saveToNote') }}
+        </MenuItem>
+      </MenuSubmenu>
       <MenuItem iconic :icon="TextSelect" :class="{ disabled: !menu.hasSelection.value }" @click="menu.copySingleLine">{{ t('terminal.copySingleLine') }}</MenuItem>
       <MenuItem iconic :icon="ClipboardCopy" :class="{ disabled: !menu.hasSelection.value }" @click="menu.copyAndPaste">
         {{ t('terminal.copyAndPaste') }}
@@ -102,9 +112,6 @@
       </MenuItem>
       <MenuItem iconic :icon="BoxSelect" @click="menu.selectAll">
         {{ t('terminal.selectAll') }}
-      </MenuItem>
-      <MenuItem iconic :icon="Sparkles" :class="{ disabled: !menu.hasSelection.value }" @click="menu.askAI">
-        {{ t('terminal.askAI') }}
       </MenuItem>
 
       <!-- ② 查找 / 视图 / 记录 -->
@@ -211,6 +218,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { createDisposeBag } from '../utils/disposeBag'
 import '@xterm/xterm/css/xterm.css'
 import { SessionResize, SessionEndZmodem, SessionPauseOutput, SessionResumeOutput, PasteClipboardImage, TakeoverMCPSession, SetMCPSessionAccess } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { isBbs, bbsKey, bbsHit, mouseAction } from '../services/bbs'
 import { queuedSessionWrite as queueRawSessionWrite } from '../services/sessionWriter'
 import { recordTerminalInput } from '../services/macroRuntime'
 import { observeCommandInput, updateCommandWraps, getTerminalSelection } from '../services/terminalCommandWrap'
@@ -234,6 +242,7 @@ import { useMcpSessionStore } from '../stores/mcpSessionStore'
 import { useTabStore } from '../stores/tabStore'
 import { usePanelStore } from '../stores/panelStore'
 import { useTerminalMenu } from '../composables/useTerminalMenu'
+import { saveTextToNote } from '../composables/useSaveToNote'
 import { useOutputLog } from '../composables/useOutputLog'
 import { writeClipboard, readClipboardTextWithStatus, canReadBrowserClipboard } from '../composables/useClipboardWrite'
 import { filterTerminalInput, stripDeviceReplies } from '../utils/terminalInputFilter'
@@ -288,7 +297,7 @@ import { commandFromScreenLine } from '../services/passwordPrompt'
 import { getSessionRecorder, maybeWarnSensitive } from '../services/terminalRecorder'
 import { Events } from '@wailsio/runtime'
 import type { ISearchOptions } from '@xterm/addon-search'
-import { Bot, CaseSensitive, ChevronUp, ChevronDown, Regex, WholeWord, X, Copy, TextSelect, ClipboardCopy, ClipboardPaste, ImagePlus, BoxSelect, Sparkles, Search, Eye, ListOrdered, Clock, Eraser, RotateCcw, Trash2, Download, FileText, FolderOpen, Upload, ArrowLeftRight, Activity, CirclePlay, CircleStop, ListVideo } from '@lucide/vue'
+import { Bot, CaseSensitive, ChevronUp, ChevronDown, Regex, WholeWord, X, Copy, TextSelect, ClipboardCopy, ClipboardPaste, ImagePlus, BoxSelect, Sparkles, NotebookPen, Send, Search, Eye, ListOrdered, Clock, Eraser, RotateCcw, Trash2, Download, FileText, FolderOpen, Upload, ArrowLeftRight, Activity, CirclePlay, CircleStop, ListVideo } from '@lucide/vue'
 
 const props = defineProps<{
   mode: 'ssh' | 'sftp' | 'local'
@@ -354,6 +363,18 @@ function menuShortcut(action: ShortcutAction): string {
 const sessionStore = useSessionStore()
 const tabStore = useTabStore()
 const panelStore = usePanelStore()
+const terminalConfig = computed(() => panelStore.getPanel(props.panelId || '')?.config)
+// Input left raw (no shell line editing, history or hints).
+const bbs = computed(() => isBbs(terminalConfig.value))
+const rawInput = computed(() => terminalConfig.value?.inputAssist === 'raw')
+// Scene profiles that need a fixed grid (e.g. 80x24 for traditional BBS).
+const fixedGrid = computed(() => {
+  const cols = terminalConfig.value?.gridCols ?? 0
+  const rows = terminalConfig.value?.gridRows ?? 0
+  return cols > 0 && rows > 0
+})
+// Keys belong to the remote: only terminal clipboard shortcuts stay local.
+const terminalOnlyShortcuts = computed(() => terminalConfig.value?.shortcutMode === 'terminal-only')
 // Session logs and recordings live on the worker's disk — meaningless to a
 // browser user; hide the whole 日志与录制 submenu in web deployments.
 const webServerMode = ref(false)
@@ -377,9 +398,9 @@ const terminalInstanceRef = crypto.randomUUID?.() ||
 const terminalRef = ref<HTMLDivElement>()
 
 // Whether the line-number gutter is enabled (from the persistent setting).
-const showLineNumbers = computed(() => settingsStore.settings.terminal.showLineNumbers ?? false)
+const showLineNumbers = computed(() => !!settingsStore.settings.terminal.showLineNumbers)
 // Whether the timestamp column is enabled (from the persistent setting).
-const showTimestamps = computed(() => settingsStore.settings.terminal.showTimestamps ?? false)
+const showTimestamps = computed(() => !!settingsStore.settings.terminal.showTimestamps)
 
 // --- End-to-end output flow control (P-02) ---------------------------------
 // Count bytes handed to xterm but not yet parsed (the write callback is the
@@ -661,7 +682,9 @@ function renderTerminalData(rawData: string, countChunk = true) {
   // ED2 passes through natively and only wipes the screen, and ED3 passes
   // through too, so e.g. a `clear && printf '\e[3J'` alias wipes both the
   // screen and the scrollback (issue #1549).
-  const preserveHistory = settingsStore.settings.terminal.clearToScrollback ?? true
+  const preserveHistory = terminalConfig.value?.clearToScrollback
+    ?? settingsStore.settings.terminal.clearToScrollback
+    ?? true
   let data = stripCursorBlink(rawData, settingsStore.settings.terminal.cursorBlink ?? true)
   if (preserveHistory) {
     data = data.replace(/\x1b\[3J/g, '')
@@ -920,8 +943,12 @@ let inputBuffer = ''
 function getTerminalOptions() {
   const ts = settingsStore.settings.terminal
   return {
+    bbs: bbs.value,
+    gridCols: terminalConfig.value?.gridCols,
+    gridRows: terminalConfig.value?.gridRows,
+    symbolWidth: terminalConfig.value?.symbolWidth,
     fontSize: ts.fontSize || 13,
-    fontFamily: ts.fontFamily,
+    fontFamily: terminalConfig.value?.fontFamily || ts.fontFamily,
     fallbackFont: ts.fallbackFont || '',
     fontWeight: ts.fontWeight || 400,
     themeName: ts.theme || 'dark',
@@ -968,6 +995,7 @@ function ghostSuggestion(): SuggestionItem | null {
 // Re-created per attach: the overlay lives inside the terminal's own screen
 // element, so switching this panel to another session needs a new one.
 function mountGhostText() {
+  if (rawInput.value) return
   clearGhostText()
   ghostText?.dispose()
   ghostText = terminal ? installGhostText(terminal) : null
@@ -1526,10 +1554,36 @@ function isNativeBrowserPasteKey(e: KeyboardEvent): boolean {
   return e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey
 }
 
+function updateBbsCursor(e: MouseEvent) {
+  const host = e.currentTarget as HTMLElement
+  const back = bbs.value && e.type !== 'mouseleave' && !e.buttons && terminal &&
+    props.sessionId && sessionStore.getStatus(props.sessionId) === 'connected' &&
+    bbsHit(terminal, e)?.back
+  host.classList.toggle('bbs-back', !!back)
+}
+
+function onBbsMouse(e: MouseEvent | WheelEvent) {
+  const sid = props.sessionId
+  if (!bbs.value || !terminal || !sid || sessionStore.getStatus(sid) !== 'connected') return
+  const data = mouseAction(terminal, e)
+  if (!data) return
+  e.preventDefault()
+  e.stopPropagation()
+  if (e.type === 'click') terminal.focus()
+  queueRawSessionWrite(sid, data)
+}
+
 function handleTerminalKey(e: KeyboardEvent): boolean {
+  if (bbs.value && bbsKey(e)) {
+    if (e.type === 'keydown') {
+      e.preventDefault()
+      writeTerminalInput(bbsKey(e), true)
+    }
+    return false
+  }
   // Password offer first: its fill shortcut / Esc must not reach global
   // shortcuts or the remote while a password prompt is waiting.
-  if (passwordOffer.handleKey(e) === false) return false
+  if (!rawInput.value && passwordOffer.handleKey(e) === false) return false
 
   // Web/Docker deployment over plain HTTP (issue #2022): browsers forbid
   // programmatic navigator.clipboard.readText(). Letting native browser paste
@@ -1647,6 +1701,7 @@ function handleTerminalKey(e: KeyboardEvent): boolean {
   }
 
   // Suggestion navigation (only on keydown, ignore keyup)
+  if (rawInput.value) return true
   if (suggestions.isVisible() && e.type === 'keydown') {
     if (e.key === 'ArrowDown') {
       e.preventDefault()
@@ -1811,7 +1866,7 @@ onMounted(() => {
   // Keyword highlighting scans the parsed buffer and overlays decorations;
   // the enable switch is re-read on every refresh, so toggling the setting
   // takes effect live. Applies to every terminal type.
-  attachOverlayHighlighter(terminal)
+  if (!bbs.value) attachOverlayHighlighter(terminal)
 
   // Load WebLinksAddon per-component (has custom callbacks)
   let hoverEl: HTMLDivElement | null = null
@@ -2033,6 +2088,14 @@ onMounted(() => {
         if (props.onSessionStatus) {
           props.onSessionStatus('retry')
         }
+        return
+      }
+
+      // Keep IME ordering, reconnect and transport guards, but never treat
+      // raw-input navigation, private messages or article text as shell
+      // commands.
+      if (rawInput.value) {
+        writeTerminalInput(data, true)
         return
       }
 
@@ -2920,7 +2983,7 @@ function toggleSearchOption(key: 'caseSensitive' | 'regex' | 'wholeWord') {
 }
 
 function applyXtermTheme(themeName: string) {
-  if (!terminal) return
+  if (!terminal || bbs.value) return
   const theme = resolveXtermBackground(
     getXtermTheme(resolveTerminalThemeName(themeName, settingsStore.rawAppTheme), settingsStore.settings.customTerminalThemes),
     localStateStore.state.backgroundEnabled,
@@ -2937,7 +3000,8 @@ function applyXtermTheme(themeName: string) {
 watch(() => settingsStore.settings.terminal, (ts) => {
   if (!terminal) return
   if (ts.fontSize) terminal.options.fontSize = ts.fontSize
-  if (ts.fontFamily) terminal.options.fontFamily = formatFontFamily(ts.fontFamily, ts.fallbackFont)
+  const fontFamily = terminalConfig.value?.fontFamily || ts.fontFamily
+  if (fontFamily) terminal.options.fontFamily = formatFontFamily(fontFamily, ts.fallbackFont)
   if (ts.fontWeight) terminal.options.fontWeight = ts.fontWeight
   if (ts.maxHistoryLines) terminal.options.scrollback = ts.maxHistoryLines
   if (ts.theme) applyXtermTheme(ts.theme)
@@ -2957,7 +3021,7 @@ watch(() => settingsStore.settings.terminal, (ts) => {
   }
   // Live minimum-contrast (F-039): xterm reads it on each render, so a plain
   // assignment re-evaluates the atlas without recreating the terminal.
-  if (typeof ts.minimumContrast === 'number') {
+  if (!bbs.value && typeof ts.minimumContrast === 'number') {
     terminal.options.minimumContrastRatio = ts.minimumContrast
   }
   // Live cursorStyle is applied by xterm on the next cursor render.
@@ -3390,6 +3454,9 @@ const menu = useTerminalMenu({
   onAskAI: (text) => {
     window.dispatchEvent(new CustomEvent('ai:ask', { detail: text }))
   },
+  onSaveToNote: (text) => {
+    void saveTextToNote(text)
+  },
 })
 
 // `menu.menuVisible` is a ref nested in a plain object, so the template would
@@ -3430,6 +3497,22 @@ defineExpose({
   min-height: 0;
   min-width: 0;
   overflow: hidden;
+}
+.bbs-host { background: #000; }
+.bbs-host.bbs-back :deep(.xterm),
+.bbs-host.bbs-back :deep(.xterm *) {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='24' viewBox='0 0 28 24'%3E%3Cpath d='M2 12 L13 2 V9 H26 V15 H13 V22 Z' fill='white' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E") 2 12, w-resize !important;
+}
+.fixed-grid-host {
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.terminal-area .fixed-grid-host :deep(.xterm) {
+  padding: 0;
+  width: max-content;
+  height: max-content;
 }
 .terminal-host {
   flex: 1;

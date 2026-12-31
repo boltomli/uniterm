@@ -23,7 +23,7 @@
     <div class="main-content">
       <!-- Left dock: the Sidebar shell (dock="sidebar") hosting the panel
            bodies (SidebarPanels) in its slot. -->
-      <Sidebar dock="sidebar" :visible="sidebarVisible" @collapse="sidebarVisible = !sidebarVisible" @reveal="sidebarVisible = true" @select="onSidebarStripSelect">
+      <Sidebar ref="sidebarRef" dock="sidebar" :visible="sidebarVisible" @collapse="sidebarVisible = !sidebarVisible" @reveal="sidebarVisible = true" @select="onSidebarStripSelect">
         <SidebarPanels ref="sidebarPanelsRef" @connect="onSidebarConnect" @connect-to-workspace="onSidebarConnectToWorkspace" @create-workspace="(configs: any) => onCreateWorkspaceFromConfigs(configs)" @connect-only="onConnectOnly" @open-netscan="openNetscan" @open-settings="openSettings" />
       </Sidebar>
       <div class="center-column">
@@ -43,6 +43,11 @@
             <component :is="getTabComponent(ToolsTabContent, activeTab.id)"
               :key="activeTab.id"
               v-else-if="activeTab.type === 'tools'"
+            />
+            <component :is="getTabComponent(NoteTabContent, activeTab.id)"
+              :key="activeTab.id"
+              v-else-if="activeTab.type === 'note'"
+              :note-id="activeTab.noteId"
             />
             <component :is="getTabComponent(WorkspaceContent, activeTab.id)"
               :key="activeTab.id"
@@ -193,7 +198,7 @@
 
     <MCPApprovalDialog
       v-if="mcpApprovalMounted"
-      v-model:visible="mcpApprovalVisible"
+      :visible="mcpApprovalVisible"
       :request="mcpApprovalRequest"
       @resolve="onMcpApprovalResolve"
     />
@@ -222,6 +227,7 @@
 </template>
 
 <script setup lang="ts">
+import { isTerminalOnlyShortcutKey } from './composables/useKeyboardShortcuts'
 import { updateWinRMVersion } from './services/panelShell'
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, provide, h, defineAsyncComponent } from 'vue'
 import { Scissors, Copy, ClipboardPaste, ListChecks } from '@lucide/vue'
@@ -234,6 +240,9 @@ import AppHeader from './components/AppHeader.vue'
 import Sidebar from './components/Sidebar.vue'
 import MobileKeyBar from './components/MobileKeyBar.vue'
 import { isMobilePlatform } from './utils/platform'
+import { mergeMcpApprovalQueue, removeMcpApprovalFromQueue } from './utils/mcpApprovalQueue'
+import { shouldAutoSwitchToFiles } from './utils/autoSwitchFiles'
+import { noteDisplayTitle } from './utils/noteTitle'
 import { startAndroidKeepAlive, stopAndroidKeepAlive } from './utils/androidKeepAlive'
 import { writeClipboard } from './composables/useClipboardWrite'
 import { installExternalLinkGuard } from './utils/externalLinks'
@@ -244,7 +253,6 @@ import StartTabContent from './components/StartTabContent.vue'
 import SidebarPanels from './components/SidebarPanels.vue'
 import SplitterCrossings from './components/SplitterCrossings.vue'
 import type { CredentialResult } from './components/CredentialPrompt.vue'
-import { MCPApprovalQueue } from './services/mcpApprovalQueue'
 import type { MCPApprovalRequest } from './types/mcp'
 import Menu from './components/Menu.vue'
 import MenuItem from './components/MenuItem.vue'
@@ -252,6 +260,7 @@ import { useLazyMount } from './composables/useLazyMount'
 import { useWorkspaceNameDialogState } from './composables/workspaceNameDialog'
 import { useMultilinePasteDialogState } from './composables/multilinePasteDialog'
 
+const NoteTabContent = defineAsyncComponent(() => import('./components/NoteTabContent.vue'))
 const WorkspaceContent = defineAsyncComponent(() => import('./components/WorkspaceContent.vue'))
 const FileTabContent = defineAsyncComponent(() => import('./components/FileTabContent.vue'))
 const RDPTabContent = defineAsyncComponent(() => import('./components/RDPTabContent.vue'))
@@ -316,7 +325,7 @@ import { useTunnelCredentials } from './composables/useTunnelCredentials'
 import type { ShortcutAction } from './types/settings'
 import { useI18n, elementPlusLocale } from './i18n'
 import { flushAIForExit } from './services/quitGuard'
-import { CreateSession, CloseSession, RecordRecentConnection, GetPlatform, GetBackgroundImage, SessionStart, RelaunchApp, ResolveMCPApproval, SessionGetCwd } from '../bindings/github.com/ys-ll/uniterm/app'
+import { CreateSession, CloseSession, RecordRecentConnection, GetPlatform, GetBackgroundImage, SessionStart, RelaunchApp, ResolveMCPApproval, GetPendingMCPApprovals, SessionGetCwd } from '../bindings/github.com/ys-ll/uniterm/app'
 import { waitForTerminalSize, followRemoteTitle, disposeTerminal } from './services/terminalManager'
 import { msg } from './services/message'
 import { unregisterTransferRoute } from './services/transferTaskCenter'
@@ -394,6 +403,24 @@ const bgStyle = computed(() => {
 const connectionStore = useConnectionStore()
 const identityStore = useIdentityStore()
 const tabStore = useTabStore()
+const notesStore = useNotesStore()
+// Note tabs follow their note: the tab name mirrors the note title, and a
+// deleted note closes its tab (the note itself is only removed by the store).
+watch(
+  () => notesStore.notes.map(n => `${n.id}:${n.title || ''}:${(n.content || '').slice(0, 80)}`),
+  () => {
+    for (const tab of [...tabStore.tabs]) {
+      if (tab.type !== 'note') continue
+      const note = notesStore.get(tab.noteId)
+      if (!note) {
+        void closeTab(tab.id, { skipConfirm: true })
+        continue
+      }
+      const name = noteDisplayTitle(note) || t('notes.untitled')
+      if (tab.name !== name) tabStore.renameTab(tab.id, name)
+    }
+  }
+)
 const activeTab = computed(() => tabStore.activeTab)
 // Open embedded-browser tabs, kept permanently mounted in the tab area
 // (see the browser-tab-slot markup in the template for why).
@@ -659,6 +686,7 @@ const sidebarVisible = ref(false)
 // The left dock's panel bodies (connection tree, view hosts, dialogs) —
 // mounted inside the Sidebar shell's slot.
 const sidebarPanelsRef = ref<any>(null)
+const sidebarRef = ref<any>(null)
 
 // Sidebar strip click: opening the connections view focuses its search box.
 function onSidebarStripSelect(view: string) {
@@ -709,13 +737,17 @@ function onCredentialResolve(result: CredentialResult | null) {
   }
 }
 
-// ── MCP approval bridge (external AI agents) ──────────────────────────────
-// backend mcp:approval-request event → queue → dialog → ResolveMCPApproval
-// binding. Requests are shown one at a time, keyed by id (P1: a newer
-// request must never replace the dialog the user is already reading).
-const mcpApprovalVisible = ref(false)
-const mcpApprovalRequest = ref<MCPApprovalRequest | null>(null)
-const mcpApprovalQueue = new MCPApprovalQueue()
+// ── MCP approval bridge (external AI agents) ──────────────────────
+// backend mcp:approval-request event → queue → dialog → ResolveMCPApproval.
+// Concurrent approvals queue up instead of overwriting each other; the
+// backend's mcp:approval-cancelled closes items that timed out or were
+// cancelled elsewhere.
+const pendingMcpApprovals = ref<MCPApprovalRequest[]>([])
+// Tracks ids resolved locally or cancelled by the backend so a startup
+// snapshot arriving late cannot re-add a dialog the user already closed.
+const dismissedMcpApprovalIds = new Set<string>()
+const mcpApprovalVisible = computed(() => pendingMcpApprovals.value.length > 0)
+const mcpApprovalRequest = computed(() => pendingMcpApprovals.value[0] ?? null)
 let unsubMcpApproval: (() => void) | null = null
 let unsubMcpApprovalCancelled: (() => void) | null = null
 let unsubMcpSessionControl: (() => void) | null = null
@@ -725,6 +757,43 @@ let unsubMcpSessionStatus: (() => void) | null = null
 // Subscribe during setup, before any awaited startup work: the backend can
 // emit mcp:session-created / session:status while the shell is still loading,
 // and a late subscriber silently loses the header MCP sessions entry.
+// Subscribe to approval events during setup as well: requests emitted while
+// onMounted is awaiting startup stores would otherwise be missed forever
+// (backend emits once), leaving a Windows toast with no in-app dialog.
+unsubMcpApproval = Events.On('mcp:approval-request', (ev) => {
+  const item = ev.data as MCPApprovalRequest | null
+  if (!item?.id) return
+  dismissedMcpApprovalIds.delete(item.id)
+  pendingMcpApprovals.value = mergeMcpApprovalQueue(pendingMcpApprovals.value, [item])
+})
+unsubMcpApprovalCancelled = Events.On('mcp:approval-cancelled', (ev) => {
+  dismissMcpApprovalById(ev?.data?.id)
+})
+
+function dismissMcpApprovalById(id: unknown) {
+  if (typeof id !== 'string' || !id) return
+  if (!dismissedMcpApprovalIds.has(id)) {
+    dismissedMcpApprovalIds.add(id)
+    if (dismissedMcpApprovalIds.size > 500) {
+      const oldest = dismissedMcpApprovalIds.values().next().value
+      if (oldest !== undefined) dismissedMcpApprovalIds.delete(oldest)
+    }
+  }
+  pendingMcpApprovals.value = removeMcpApprovalFromQueue(pendingMcpApprovals.value, id)
+}
+
+async function syncPendingMcpApprovals() {
+  try {
+    const list = await GetPendingMCPApprovals()
+    if (!Array.isArray(list)) return
+    pendingMcpApprovals.value = mergeMcpApprovalQueue(
+      pendingMcpApprovals.value,
+      list as MCPApprovalRequest[],
+      id => dismissedMcpApprovalIds.has(id)
+    )
+  } catch { /* non-Wails environment or binding unavailable */ }
+}
+
 unsubMcpSessionCreated = Events.On('mcp:session-created', (ev) => {
   void onMcpSessionCreated(ev.data)
 })
@@ -753,11 +822,12 @@ unsubMcpSessionStatus = Events.On('session:status', (ev) => {
 function onMcpApprovalResolve(approved: boolean, always: boolean, reason: string) {
   const req = mcpApprovalRequest.value
   if (!req) return
-  // Approve answers exactly the request on screen; a stale id answers
-  // nothing (the queue keeps its current entry).
-  ResolveMCPApproval(req.id, approved, always, reason).catch(() => {})
-  mcpApprovalRequest.value = mcpApprovalQueue.resolve(req.id)
-  mcpApprovalVisible.value = mcpApprovalRequest.value !== null
+  dismissMcpApprovalById(req.id)
+  ResolveMCPApproval(req.id, approved, always, reason).catch(() => {
+    // Backend no longer has this request (timeout or cancelled elsewhere);
+    // never fail silently as if the click had taken effect.
+    ElMessage.warning(t('mcp.approvalNoLongerPending'))
+  })
 }
 
 const connectionFormMounted = useLazyMount(showConnectionForm)
@@ -1091,6 +1161,10 @@ let lastModDownAt = 0
 let modPairBroken = false
 
 function onPlatformSystemShortcut(e: KeyboardEvent) {
+  // Keep configured digit switching local in BBS panes, but leave other
+  // terminal-only scenes and all other shortcut combinations untouched.
+  if (isTerminalOnlyShortcutKey(e) && !(e.target instanceof Element &&
+      e.target.closest('.bbs-host') && /^Digit[1-9]$/.test(e.code))) return
   // Stand down while the settings page captures a rebind — otherwise
   // recording e.g. Ctrl+1 would switch tabs (and Cmd+Q would quit on mac).
   if (e.defaultPrevented || isRebinding() || remoteDesktopOwnsKey(e)) return
@@ -1131,7 +1205,12 @@ function onPlatformSystemShortcut(e: KeyboardEvent) {
   const digitMatch = e.code.match(/^Digit([1-9])$/)
   if (digitMatch) {
     const kb = settingsStore.settings.keyboard
-    const target = matchDigitShortcut(e, isMac, kb.tabSwitchModifier, kb.panelSwitchModifier)
+    const active = tabStore.activeTab
+    const bbsPanel = e.target instanceof Element && e.target.closest('.bbs-host') &&
+      active?.type === 'workspace' && active.panelIds.length > 1 &&
+      kb.tabSwitchModifier === undefined && kb.panelSwitchModifier === undefined &&
+      e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey
+    const target = bbsPanel ? 'panel' : matchDigitShortcut(e, isMac, kb.tabSwitchModifier, kb.panelSwitchModifier)
     if (target === 'panel') {
       const tab = tabStore.activeTab
       if (!tab || tab.type !== 'workspace') return
@@ -1307,20 +1386,10 @@ onMounted(async () => {
     Events.Emit('app:ui-ready')
     Events.Emit('app:deeplink-ready')
   } catch { /* non-Wails test environment */ }
-  // MCP (external AI agents): approval dialogs + session takeover.
-  unsubMcpApproval = Events.On('mcp:approval-request', (ev) => {
-    // The queue decides what is shown: the new request when the dialog is
-    // idle, otherwise the request already on screen (the new one waits).
-    mcpApprovalRequest.value = mcpApprovalQueue.enqueue(ev.data as MCPApprovalRequest)
-    mcpApprovalVisible.value = mcpApprovalRequest.value !== null
-  })
-  unsubMcpApprovalCancelled = Events.On('mcp:approval-cancelled', (ev) => {
-    const id = ev?.data?.id
-    if (id && mcpApprovalRequest.value?.id === id) {
-      mcpApprovalVisible.value = false
-      mcpApprovalRequest.value = null
-    }
-  })
+  // MCP (external AI agents): approval events are subscribed in setup above;
+  // pull the authoritative pending snapshot now that the UI is up so any
+  // request emitted before mount is surfaced too.
+  void syncPendingMcpApprovals()
   // Remember every terminal session's last reported cwd (OSC 7) regardless of
   // the file sidebar's follow toggle — enabling follow or opening an SFTP view
   // jumps straight to this directory.
@@ -1653,7 +1722,6 @@ onUnmounted(() => {
   unsubMcpSessionCreated?.()
   unsubWinRMVersion()
   unsubMcpSessionStatus?.()
-  mcpApprovalQueue.clear()
   unsubTerminalCwd?.()
   settingsStore.dispose?.()
   connectionStore.dispose?.()
@@ -1736,7 +1804,7 @@ async function closeTab(tabId: string, opts: { skipConfirm?: boolean } = {}) {
     return
   }
   // Confirm before closing connected sessions to prevent accidental disconnect
-  if (tab && tab.type !== 'settings' && tab.type !== 'netscan' && !opts.skipConfirm) {
+  if (tab && tab.type !== 'settings' && tab.type !== 'netscan' && tab.type !== 'note' && !opts.skipConfirm) {
     const panelIds = tab.type === 'workspace' ? tab.panelIds : 'panelId' in tab ? [tab.panelId] : []
     const hasConnected = panelIds.some(pid => {
       const p = panelStore.getPanel(pid)
@@ -1911,7 +1979,7 @@ async function closeTabBatch(tabIds: string[]) {
   if (!targets.length) return
 
   const connectedCount = targets.reduce((n, tab) => {
-    if (tab.type === 'settings' || tab.type === 'tools' || tab.type === 'start' || tab.type === 'netscan') return n
+    if (tab.type === 'settings' || tab.type === 'tools' || tab.type === 'start' || tab.type === 'netscan' || tab.type === 'note') return n
     const panelIds = tab.type === 'workspace' ? tab.panelIds : 'panelId' in tab ? [tab.panelId] : []
     const hit = panelIds.some(pid => {
       const p = panelStore.getPanel(pid)
@@ -2132,6 +2200,16 @@ async function connectTerminalSession(config: ConnectionConfig, persist: boolean
       : tabStore.createTerminalTab(panel.title, panel.id)
   panelStore.movePanelToTab(panel.id, tab.id)
   if (persist) RecordRecentConnection(config.id)
+  if (shouldAutoSwitchToFiles({
+    enabled: settingsStore.settings.autoSwitchToFilesOnConnect,
+    config,
+    filesTabVisible: settingsStore.settings.sidebarTabs?.files !== false,
+    filesDockLocation: uiLayout.effectiveLocation('files'),
+    sidebarVisible: sidebarVisible.value,
+    narrowLayout: uiLayout.narrowLayout,
+  })) {
+    sidebarRef.value?.openView('files')
+  }
 
   // Wait for BaseTerminal to mount + fitAddon.fit() to compute the real
   // xterm cols/rows (which itself waits for document.fonts.ready + 2 rAFs

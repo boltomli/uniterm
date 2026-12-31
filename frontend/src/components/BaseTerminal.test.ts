@@ -47,6 +47,7 @@ const writeExecutable = ts.transpile(
 )
 
 interface SetupOverrides {
+  rawInput?: boolean
   ghostShown?: unknown
   acceptGhostSuggestion?: (item: unknown) => void
   scheduleGhostText?: () => void
@@ -67,6 +68,7 @@ function setup(overrides: SetupOverrides = {}) {
   let pipe: (data: string) => void = () => {}
   const extracted = runInNewContext(executable, {
     imeOrder: { push: (data: string) => pipe(data) },
+    rawInput: { value: !!overrides.rawInput },
     sidNow: 'test', gen: 1,
     getManagedTerminal: () => ({ onDataGeneration: 1 }),
     replaySuppressDepth: overrides.replaySuppressDepth ?? 0,
@@ -302,4 +304,15 @@ describe('BaseTerminal device-reply suppression and broadcast isolation (#2051)'
     writeTerminalInput('hello', false)
     expect(sent).toEqual([])
   })
+})
+
+it('forwards raw-input navigation and text without shell history or inline hints', () => {
+  const scheduleGhostText = vi.fn()
+  const { onData, writes, recorded, input } = setup({ rawInput: true, scheduleGhostText })
+  const keys = ['x', '\x1b[B', '\t', '水木', '\r']
+  keys.forEach(onData)
+  expect(writes).toEqual(keys)
+  expect(recorded).toEqual([])
+  expect(input.lineBuffer.value).toBe('')
+  expect(scheduleGhostText).not.toHaveBeenCalled()
 })

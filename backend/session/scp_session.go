@@ -60,6 +60,10 @@ func (s *SCPSession) SetMaxConcurrency(n int) {
 }
 
 func (s *SCPSession) Connect(config ConnectionConfig) error {
+	return connectWithAppendedOTP(config, s.connect)
+}
+
+func (s *SCPSession) connect(config ConnectionConfig) error {
 	s.setStatus(StatusConnecting)
 	s.title = fmt.Sprintf("%s@%s", config.User, config.Host)
 

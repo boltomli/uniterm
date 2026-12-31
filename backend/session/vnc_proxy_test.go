@@ -1,9 +1,12 @@
 package session
 
 import (
+	"bytes"
+	"fmt"
 	"io"
 	"net"
 	"net/url"
+	"strconv"
 	"testing"
 	"time"
 
@@ -44,6 +47,70 @@ func startProxyTarget(t *testing.T) string {
 	return ln.Addr().String()
 }
 
+// startVNCRFBProxyTarget runs a mock RFB server (3.8, no auth) the VNC proxy
+// can complete its handshake against, then echo bytes so the bridge goroutines
+// have a live peer on the TCP leg.
+func startVNCRFBProxyTarget(t *testing.T) string {
+	t.Helper()
+	host, port := startMockRFBServer(t, func(c net.Conn) {
+		_, _ = c.Write([]byte("RFB 003.008\n"))
+		ver := make([]byte, 12)
+		if _, err := io.ReadFull(c, ver); err != nil {
+			return
+		}
+		_, _ = c.Write([]byte{1, rfbSecNone})
+		choice := make([]byte, 1)
+		if _, err := io.ReadFull(c, choice); err != nil {
+			return
+		}
+		_, _ = c.Write([]byte{0, 0, 0, 0})
+		clientInit := make([]byte, 1)
+		if _, err := io.ReadFull(c, clientInit); err != nil {
+			return
+		}
+		_, _ = io.Copy(c, c)
+	})
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
+// dialProxyVNC opens a WebSocket and completes the local RFB 3.8 None
+// handshake VNCProxy now performs with noVNC before starting the relay pumps.
+func dialProxyVNC(t *testing.T, wsURL string) (*websocket.Conn, error) {
+	t.Helper()
+	ws, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	_, banner, err := ws.ReadMessage()
+	if err != nil || string(banner) != "RFB 003.008\n" {
+		ws.Close()
+		return nil, fmt.Errorf("banner = %q, err=%v", banner, err)
+	}
+	if err := ws.WriteMessage(websocket.BinaryMessage, []byte("RFB 003.008\n")); err != nil {
+		ws.Close()
+		return nil, err
+	}
+	_, typesMsg, err := ws.ReadMessage()
+	if err != nil || !bytes.Equal(typesMsg, []byte{1, rfbSecNone}) {
+		ws.Close()
+		return nil, fmt.Errorf("security types = %v, err=%v", typesMsg, err)
+	}
+	if err := ws.WriteMessage(websocket.BinaryMessage, []byte{rfbSecNone}); err != nil {
+		ws.Close()
+		return nil, err
+	}
+	_, secRes, err := ws.ReadMessage()
+	if err != nil || !bytes.Equal(secRes, []byte{0, 0, 0, 0}) {
+		ws.Close()
+		return nil, fmt.Errorf("security result = %v, err=%v", secRes, err)
+	}
+	if err := ws.WriteMessage(websocket.BinaryMessage, []byte{1}); err != nil {
+		ws.Close()
+		return nil, err
+	}
+	return ws, nil
+}
+
 func startTestProxy(t *testing.T, p proxyUnderTest) string {
 	t.Helper()
 	wsURL, err := p.Start()
@@ -70,12 +137,12 @@ func startTestProxy(t *testing.T, p proxyUnderTest) string {
 // checkProxyRejectsSecondClient: the bridge serves exactly one client; a
 // second WebSocket (a frontend remount, another local process that found the
 // port) must be turned away while the first one is attached.
-func checkProxyRejectsSecondClient(t *testing.T, newProxy newProxyUnderTest) {
+func checkProxyRejectsSecondClient(t *testing.T, newProxy newProxyUnderTest, target func(*testing.T) string) {
 	t.Helper()
-	p := newProxy(startProxyTarget(t))
+	p := newProxy(target(t))
 	wsURL := startTestProxy(t, p)
 
-	c1, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	c1, err := dialProxyVNC(t, wsURL)
 	if err != nil {
 		t.Fatalf("first connection: %v", err)
 	}
@@ -95,12 +162,12 @@ func checkProxyRejectsSecondClient(t *testing.T, newProxy newProxyUnderTest) {
 // checkProxyStopReturns: Stop must close every active pair — including one
 // that an earlier, already-returned handleWebSocket left behind — so it never
 // blocks in wg.Wait().
-func checkProxyStopReturns(t *testing.T, newProxy newProxyUnderTest) {
+func checkProxyStopReturns(t *testing.T, newProxy newProxyUnderTest, target func(*testing.T) string) {
 	t.Helper()
-	p := newProxy(startProxyTarget(t))
+	p := newProxy(target(t))
 	wsURL := startTestProxy(t, p)
 
-	c1, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	c1, err := dialProxyVNC(t, wsURL)
 	if err != nil {
 		t.Fatalf("first connection: %v", err)
 	}
@@ -143,12 +210,12 @@ func checkProxyStopReturns(t *testing.T, newProxy newProxyUnderTest) {
 
 // checkProxyFreesSlotOnDisconnect: once the attached client goes away the
 // pair is released, so the next connector (frontend remount) gets in.
-func checkProxyFreesSlotOnDisconnect(t *testing.T, newProxy newProxyUnderTest) {
+func checkProxyFreesSlotOnDisconnect(t *testing.T, newProxy newProxyUnderTest, target func(*testing.T) string) {
 	t.Helper()
-	p := newProxy(startProxyTarget(t))
+	p := newProxy(target(t))
 	wsURL := startTestProxy(t, p)
 
-	c1, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	c1, err := dialProxyVNC(t, wsURL)
 	if err != nil {
 		t.Fatalf("first connection: %v", err)
 	}
@@ -158,7 +225,7 @@ func checkProxyFreesSlotOnDisconnect(t *testing.T, newProxy newProxyUnderTest) {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		c2, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		c2, err := dialProxyVNC(t, wsURL)
 		if err == nil {
 			c2.Close()
 			return
@@ -173,13 +240,13 @@ func checkProxyFreesSlotOnDisconnect(t *testing.T, newProxy newProxyUnderTest) {
 func newVNCProxyUnderTest(target string) proxyUnderTest { return NewVNCProxy(target, nil) }
 
 func TestVNCProxyRejectsSecondClient(t *testing.T) {
-	checkProxyRejectsSecondClient(t, newVNCProxyUnderTest)
+	checkProxyRejectsSecondClient(t, newVNCProxyUnderTest, startVNCRFBProxyTarget)
 }
 
 func TestVNCProxyStopClosesActivePairs(t *testing.T) {
-	checkProxyStopReturns(t, newVNCProxyUnderTest)
+	checkProxyStopReturns(t, newVNCProxyUnderTest, startVNCRFBProxyTarget)
 }
 
 func TestVNCProxyFreesSlotOnDisconnect(t *testing.T) {
-	checkProxyFreesSlotOnDisconnect(t, newVNCProxyUnderTest)
+	checkProxyFreesSlotOnDisconnect(t, newVNCProxyUnderTest, startVNCRFBProxyTarget)
 }

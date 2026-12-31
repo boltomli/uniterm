@@ -2,6 +2,7 @@ package session
 
 import (
 	"sync"
+	"unicode/utf8"
 
 	"golang.org/x/text/transform"
 )
@@ -34,26 +35,43 @@ func (e *inputEncoder) set(tr transform.Transformer) {
 func (e *inputEncoder) encode(data []byte) []byte {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.tr == nil {
+	if e.tr == nil || !utf8.Valid(data) {
 		return data
 	}
 	e.tr.Reset()
-	dst := e.grow(len(data))
+	dst := e.grow(len(data) + 16)
 	nDst, _, err := e.tr.Transform(dst, data, true)
-	if err == transform.ErrShortDst {
-		// Output larger than input: grow once and restart (Reset undoes any
-		// partial transformer state from the failed attempt).
+	for err == transform.ErrShortDst {
 		e.tr.Reset()
-		dst = e.grow(len(data) * 2)
+		dst = e.grow(len(dst) * 2)
 		nDst, _, err = e.tr.Transform(dst, data, true)
 	}
-	if err != nil && err != transform.ErrShortSrc {
-		// Conversion failed mid-stream: fall back to raw UTF-8, matching the
-		// previous per-session behaviour.
-		return data
+	if err == nil || err == transform.ErrShortSrc {
+		out := make([]byte, nDst)
+		copy(out, dst[:nDst])
+		return out
 	}
-	out := make([]byte, nDst)
-	copy(out, dst[:nDst])
+	// At least one rune is unsupported by the encoding: convert rune by rune
+	// and substitute '?' for each unrepresentable one, so a single emoji in a
+	// paste never switches the whole input back to raw UTF-8.
+	out := make([]byte, 0, len(data))
+	buf := make([]byte, 32)
+	for i := 0; i < len(data); {
+		_, size := utf8.DecodeRune(data[i:])
+		e.tr.Reset()
+		n, _, rerr := e.tr.Transform(buf, data[i:i+size], true)
+		if rerr == transform.ErrShortDst {
+			buf = make([]byte, size*8+32)
+			e.tr.Reset()
+			n, _, rerr = e.tr.Transform(buf, data[i:i+size], true)
+		}
+		if rerr == nil {
+			out = append(out, buf[:n]...)
+		} else {
+			out = append(out, '?')
+		}
+		i += size
+	}
 	return out
 }
 

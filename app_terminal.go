@@ -134,10 +134,10 @@ func (a *App) CreateSession(sessionType string, config session.ConnectionConfig)
 	}
 	// Apply terminal character encoding. No-op for utf-8/empty.
 	if ssh, ok := s.(*session.SSHSession); ok {
-		ssh.SetEncoding(config.Encoding)
+		ssh.SetTerminalEncodings(config.Encoding, config.SendEncoding)
 	}
 	if telnet, ok := s.(*session.TelnetSession); ok {
-		telnet.SetEncoding(config.Encoding)
+		telnet.SetTerminalEncodings(config.Encoding, config.SendEncoding)
 	}
 	if serial, ok := s.(*session.SerialSession); ok {
 		serial.SetEncoding(config.Encoding)
@@ -309,6 +309,15 @@ func (a *App) CreateSession(sessionType string, config session.ConnectionConfig)
 		// so the proxyAddr is available when CreateSession returns.
 		// Avoids a race between the goroutine's session:status emit and
 		// the frontend's CreateSession IPC response.
+		if vncSess, ok := s.(*session.VNCSession); ok {
+			vncSess.SetOnErrorCallback(func(errMsg string) {
+				a.emit("session:status", map[string]interface{}{
+					"id":           s.ID(),
+					"status":       "error",
+					"errorMessage": errMsg,
+				})
+			})
+		}
 		if err := a.setupJumpHostTunnel(s.ID(), sessionType, &config); err != nil {
 			_ = a.sessionManager.Close(s.ID())
 			return nil, err
@@ -529,7 +538,7 @@ func (a *App) DuplicateSSHChannel(sourceSessionID string, config session.Connect
 	if config.InitialCols > 0 && config.InitialRows > 0 {
 		s.SetPendingSize(config.InitialCols, config.InitialRows)
 	}
-	s.SetEncoding(config.Encoding)
+	s.SetTerminalEncodings(config.Encoding, config.SendEncoding)
 
 	a.sessionCaptureFor(s)
 	s.SetOnDataCallback(func(data []byte) {

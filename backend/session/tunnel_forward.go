@@ -453,69 +453,71 @@ func (ts *TunnelService) dialChain(ctx context.Context, chain []ConnectionConfig
 	}()
 
 	for i, cfg := range chain {
-		addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
-		authMethods, cleanup, authCallback, err := makeSSHAuthMethodsForAttemptWithCallback(cfg, nil)
-		if err != nil {
-			closeClients(clients)
-			return nil, nil, fmt.Errorf("ssh auth %s: %w", addr, err)
-		}
-
-		cleanup = sync.OnceFunc(cleanup)
-		stopClose = append(stopClose, context.AfterFunc(ctx, cleanup))
-
-		var raw net.Conn
-		if i == 0 {
-			// Tests may substitute the first-hop dialer to observe or stall
-			// dialing without a network.
-			if ts.dialHop != nil {
-				raw, err = ts.dialHop(addr, upstream)
-			} else {
-				raw, err = dialFirstHopContext(ctx, addr, upstream)
+		client, _, err := withAppendedOTP(cfg, otpInteraction{done: ctx.Done()}, func(cfg ConnectionConfig, _ bool) (*ssh.Client, error) {
+			addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+			authMethods, cleanup, authCallback, err := makeSSHAuthMethodsForAttemptWithCallback(cfg, nil)
+			if err != nil {
+				return nil, fmt.Errorf("ssh auth %s: %w", addr, err)
 			}
-		} else {
-			raw, err = prev.DialContext(ctx, "tcp", addr)
-		}
-		if err != nil {
-			cleanup()
-			closeClients(clients)
-			return nil, nil, fmt.Errorf("dial %s: %w", addr, err)
-		}
 
-		stopClose = append(stopClose, context.AfterFunc(ctx, func() { raw.Close() }))
-		// Verify and record under the ORIGINAL host:port when a jump-host tunnel
-		// rewrote the dial address to 127.0.0.1:<ephemeral> (hostKeyVerifyTarget).
-		verifyHost, verifyPort := hostKeyVerifyTarget(cfg)
-		verifyKey := knownHostsKey(verifyHost, strconv.Itoa(verifyPort))
-		algoSet, _, err := resolveSSHAlgorithms(cfg.SSHAlgorithms)
-		if err != nil {
+			cleanup = sync.OnceFunc(cleanup)
+			stopClose = append(stopClose, context.AfterFunc(ctx, cleanup))
+
+			var raw net.Conn
+			if i == 0 {
+				// Tests may substitute the first-hop dialer to observe or stall
+				// dialing without a network.
+				if ts.dialHop != nil {
+					raw, err = ts.dialHop(addr, upstream)
+				} else {
+					raw, err = dialFirstHopContext(ctx, addr, upstream)
+				}
+			} else {
+				raw, err = prev.DialContext(ctx, "tcp", addr)
+			}
+			if err != nil {
+				cleanup()
+				return nil, fmt.Errorf("dial %s: %w", addr, err)
+			}
+
+			stopClose = append(stopClose, context.AfterFunc(ctx, func() { raw.Close() }))
+			// Verify and record under the ORIGINAL host:port when a jump-host tunnel
+			// rewrote the dial address to 127.0.0.1:<ephemeral> (hostKeyVerifyTarget).
+			verifyHost, verifyPort := hostKeyVerifyTarget(cfg)
+			verifyKey := knownHostsKey(verifyHost, strconv.Itoa(verifyPort))
+			algoSet, _, err := resolveSSHAlgorithms(cfg.SSHAlgorithms)
+			if err != nil {
+				cleanup()
+				raw.Close()
+				return nil, err
+			}
+			clientConfig := &ssh.ClientConfig{
+				User:              cfg.User,
+				Auth:              authMethods,
+				AuthCallback:      authCallback,
+				Timeout:           sshHandshakeTimeout,
+				HostKeyCallback:   HostKeyCallback(verifyHost, strconv.Itoa(verifyPort), chainSessionID),
+				Config:            algoSet.config(),
+				HostKeyAlgorithms: preferPinnedHostKeyAlgorithms(algoSet.HostKeys, verifyKey),
+			}
+			// Bound the handshake like the other SSH dial paths (ClientConfig.
+			// Timeout alone only covers ssh.Dial's TCP connect). Best-effort:
+			// hops behind another SSH client are channel-backed and don't
+			// support deadlines. Cleared on success so the tunnel lives on.
+			_ = raw.SetDeadline(time.Now().Add(sshHandshakeDeadline(clientConfig)))
+			sshConn, chans, reqs, err := ssh.NewClientConn(raw, addr, clientConfig)
 			cleanup()
-			raw.Close()
+			if err != nil {
+				raw.Close()
+				return nil, fmt.Errorf("ssh handshake %s: %w", addr, err)
+			}
+			_ = raw.SetDeadline(time.Time{})
+			return ssh.NewClient(sshConn, chans, reqs), nil
+		})
+		if err != nil {
 			closeClients(clients)
 			return nil, nil, err
 		}
-		clientConfig := &ssh.ClientConfig{
-			User:              cfg.User,
-			Auth:              authMethods,
-			AuthCallback:      authCallback,
-			Timeout:           sshHandshakeTimeout,
-			HostKeyCallback:   HostKeyCallback(verifyHost, strconv.Itoa(verifyPort), chainSessionID),
-			Config:            algoSet.config(),
-			HostKeyAlgorithms: preferPinnedHostKeyAlgorithms(algoSet.HostKeys, verifyKey),
-		}
-		// Bound the handshake like the other SSH dial paths (ClientConfig.
-		// Timeout alone only covers ssh.Dial's TCP connect). Best-effort:
-		// hops behind another SSH client are channel-backed and don't
-		// support deadlines. Cleared on success so the tunnel lives on.
-		_ = raw.SetDeadline(time.Now().Add(sshHandshakeDeadline(clientConfig)))
-		sshConn, chans, reqs, err := ssh.NewClientConn(raw, addr, clientConfig)
-		cleanup()
-		if err != nil {
-			raw.Close()
-			closeClients(clients)
-			return nil, nil, fmt.Errorf("ssh handshake %s: %w", addr, err)
-		}
-		_ = raw.SetDeadline(time.Time{})
-		client := ssh.NewClient(sshConn, chans, reqs)
 		clients = append(clients, client)
 		prev = client
 	}

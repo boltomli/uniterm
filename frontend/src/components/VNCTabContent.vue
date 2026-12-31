@@ -139,6 +139,7 @@ import type { ConnectionConfig } from '../types/session'
 import { Events } from '@wailsio/runtime'
 import { CreateSession, CloseSession, ResolveConnectionSecret, SetVNCKeyboardCapture, EncodeVNCClipboardText } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { createVncClipboard } from '../utils/vncClipboard'
+import { clampVncLevel, installVncEncoding } from '../utils/vncEncoding'
 import { installVncPixelScaling } from '../utils/vncScaling'
 import { installVncCursor } from '../utils/vncCursor'
 import { captureVncPreview, installVncDisplays, type DesktopDisplayState, type DesktopPreview, type DesktopRegion, type DesktopView } from '../utils/vncDisplays'
@@ -273,6 +274,7 @@ let disposed = false
 let rfb33RetryTimer: ReturnType<typeof setTimeout> | null = null
 let restorePixelScaling: (() => void) | null = null
 let restoreCursor: (() => void) | null = null
+let restoreEncoding: (() => void) | null = null
 let pixelRatioQuery: MediaQueryList | null = null
 
 function onPixelRatioChange() {
@@ -307,9 +309,12 @@ async function resolveCredentials(): Promise<VNCCredentials> {
 }
 // RFB version-negotiation retry state: currentProxyAddr powers the 3.3
 // downgrade rebuild; everConnected/rfb33Retried guard the one-shot retry.
+// backendErrorReceived suppresses blind 3.3 retry when VNCProxy already
+// reported a definitive dial/TLS/auth/handshake diagnostic.
 let currentProxyAddr = ''
 let everConnected = false
 let rfb33Retried = false
+let backendErrorReceived = false
 
 async function connect() {
   if (disposed || !props.config) return
@@ -356,6 +361,8 @@ async function reconnect() {
   restorePixelScaling = null
   restoreCursor?.()
   restoreCursor = null
+  restoreEncoding?.()
+  restoreEncoding = null
   if (currentSessionId.value) {
     try { await CloseSession(currentSessionId.value) } catch (_) {}
     currentSessionId.value = null
@@ -384,6 +391,8 @@ function initRFB(proxyAddr: string, credentials: VNCCredentials, forceRfb33 = fa
   restorePixelScaling = null
   restoreCursor?.()
   restoreCursor = null
+  restoreEncoding?.()
+  restoreEncoding = null
 
   // Fresh attempt (not the 3.3 downgrade retry): reset negotiation state
   // and remember the proxy address the downgrade retry would reuse.
@@ -391,6 +400,7 @@ function initRFB(proxyAddr: string, credentials: VNCCredentials, forceRfb33 = fa
     currentProxyAddr = proxyAddr
     everConnected = false
     rfb33Retried = false
+    backendErrorReceived = false
   }
 
   if (rfb) {
@@ -426,6 +436,11 @@ function applyRFBOptions() {
   restorePixelScaling = installVncPixelScaling(rfb, () => zoom.value)
   restoreCursor?.()
   if (container.value) restoreCursor = installVncCursor(rfb, container.value)
+  restoreEncoding?.()
+  restoreEncoding = installVncEncoding(rfb, (window as any).__novnc_RFB, props.config?.vncEncoding)
+  rfb.qualityLevel = clampVncLevel(props.config?.vncQuality, 6)
+  rfb.compressionLevel = clampVncLevel(props.config?.vncCompression, 2)
+  rfb.resizeSession = props.config?.vncResizeSession ?? false
   rfb.viewOnly = viewOnly.value
   rfb.scaleViewport = scaleViewport.value
   rfb.showDotCursor = showDotCursor.value
@@ -638,10 +653,12 @@ function createRFB(RFB: any, proxyAddr: string, credentials: VNCCredentials, for
   }
 
   try {
+    // VNCProxy handles UltraVNC Repeater Mode II upstream before RFB
+    // negotiation, so repeaterID is intentionally omitted on the local hop.
     rfb = new RFB(vncContainer.value, toWebSocketURL(proxyAddr), {
       credentials: { ...credentials },
       shared: props.config?.vncShared ?? true,
-      repeaterID: props.config?.vncRepeaterID || '',
+      repeaterID: '',
     })
   } catch (e: any) {
     console.error('Failed to create RFB instance:', e)
@@ -718,13 +735,16 @@ function onRfbDisconnect(e: any) {
   // reaching 'connected' (typical symptom: unexplained 1006 close or a
   // legacy server that refuses modern viewers), rebuild once under
   // RFB 3.3 before surfacing the error to the user.
-  if (!e.detail.clean && !everConnected && !rfb33Retried && currentProxyAddr) {
+  if (disposed) return
+  if (!e.detail.clean && !everConnected && !rfb33Retried && !backendErrorReceived && currentProxyAddr) {
     rfb33Retried = true
     status.value = 'connecting'
     // Give the backend VNCProxy a beat to release the previous
     // WebSocket/TCP pair before reconnecting through it.
-    setTimeout(() => {
-      initRFB(currentProxyAddr, savedCredentials.value, true)
+    rfb33RetryTimer = setTimeout(() => {
+      rfb33RetryTimer = null
+      if (disposed || backendErrorReceived) return
+      initRFB(currentProxyAddr!, savedCredentials.value, true)
     }, 500)
     return
   }
@@ -861,7 +881,16 @@ onMounted(() => {
         if (status.value !== 'error') status.value = 'disconnected'
         break
       case 'error':
-        if (!lastError.value) lastError.value = t('vnc.errorClosed')
+        if (data.errorMessage) {
+          backendErrorReceived = true
+          if (rfb33RetryTimer !== null) {
+            clearTimeout(rfb33RetryTimer)
+            rfb33RetryTimer = null
+          }
+          lastError.value = String(data.errorMessage)
+        } else if (!lastError.value) {
+          lastError.value = t('vnc.errorClosed')
+        }
         status.value = 'error'
         break
     }
@@ -928,6 +957,8 @@ function cleanupListeners() {
   restorePixelScaling = null
   restoreCursor?.()
   restoreCursor = null
+  restoreEncoding?.()
+  restoreEncoding = null
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   window.removeEventListener('vnc:fullscreen', onFullscreenEvent)
   themeObserver?.disconnect()

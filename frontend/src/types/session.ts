@@ -41,7 +41,7 @@ export interface ConnectionConfig {
   customIcon?: string
   // Optional preset color key overriding the icon tint; empty = automatic.
   customIconColor?: IconColorKey
-  type: 'ssh' | 'telnet' | 'winrm' | 'mosh' | 'rdp' | 'vnc' | 'spice' | 'database' | 'redis' | 'mongodb' | 'elasticsearch' | 'opensearch' | 'valkey' | 'local' | 'wsl' | 'wsl-file' | 'local-file' | 'sftp' | 'scp' | 'monitor' | 'ftp' | 'serial' | 'smb' | 'webdav' | 's3' | 'tcp' | 'k8s' | 'container' | 'container-file' | 'x11-desktop' | 'web' | 'workspace'
+  type: 'ssh' | 'telnet' | 'winrm' | 'mosh' | 'rdp' | 'vnc' | 'spice' | 'database' | 'redis' | 'mongodb' | 'elasticsearch' | 'opensearch' | 'valkey' | 'local' | 'wsl' | 'wsl-file' | 'local-file' | 'sftp' | 'scp' | 'monitor' | 'ftp' | 'serial' | 'smb' | 'webdav' | 's3' | 'tcp' | 'k8s' | 'container' | 'container-file' | 'container-exec' | 'x11-desktop' | 'web' | 'workspace'
   host: string
   port: number
   user: string
@@ -50,6 +50,10 @@ export interface ConnectionConfig {
   sshAlgorithms?: SSHAlgoConfig // undefined = compatible default
   totpEnabled?: boolean
   totpSecret?: string
+  /** 'append' = send password+code as one password; empty = separate prompt. */
+  totpMode?: '' | 'append'
+  /** Minutes the server accepts the same password+code again (0 = never). */
+  totpReuseMinutes?: number
   password?: string
   keyPath?: string
   keyContent?: string // inline private-key text (authType === 'keyText')
@@ -196,6 +200,14 @@ export interface ConnectionConfig {
   // Non-empty — connect via an UltraVNC-compatible repeater using the given ID.
   vncRepeaterID?: string
   vncClipboardEncoding?: 'auto' | 'latin1' | 'utf-8' | 'gbk' | 'gb2312' | 'gb18030' | 'big5' | 'shift-jis' | 'euc-jp' | 'euc-kr'
+  // VNC security, auth, quality & encoding options (issue #2083)
+  vncSecurity?: 'auto' | 'tls' | 'none'
+  vncSkipVerify?: boolean
+  vncAuthType?: 'auto' | 'none' | 'vnc' | 'plain'
+  vncQuality?: number
+  vncCompression?: number
+  vncEncoding?: 'auto' | 'tight' | 'zrle' | 'hextile' | 'raw'
+  vncResizeSession?: boolean
   // SMB-specific
   smbDomain?: string
   smbShare?: string
@@ -208,11 +220,36 @@ export interface ConnectionConfig {
   // (https://endpoint/bucket/key) for AWS S3 and MinIO.
   s3UrlStyle?: 'virtual' | 'path'
   // Terminal encoding (SSH/Telnet)
+  sendEncoding?: string
   encoding?: string // "utf-8" | "gbk" | "gb2312" | "gb18030" | "big5" | "shift-jis" | "euc-jp" | "euc-kr"
   // Terminal type reported to the remote host (SSH pty-req / telnet TTYPE /
   // local TERM env). Values outside the backend session.EffectiveTermType
   // whitelist fall back to xterm-256color.
   termType?: string
+  // Per-connection terminal font family override. Empty/undefined follows the
+  // global settings.terminal.fontFamily.
+  fontFamily?: string
+  // Fixed terminal grid (e.g. 80x24 for traditional BBS servers). Both must be
+  // set: the terminal keeps the grid and scales the font to fit the pane.
+  // Omitted/0 fits the pane like any ordinary terminal.
+  gridCols?: number
+  gridRows?: number
+  // Symbol width provider: omitted/'' or 'unicode11' uses the Unicode 11
+  // width table; 'legacy-double' treats traditional GBK/Big5 two-byte symbols
+  // below U+3000 as two cells, matching legacy BBS clients.
+  symbolWidth?: '' | 'unicode11' | 'legacy-double'
+  // 'raw' forwards terminal input untouched: no local line editing, command
+  // history, suggestions, inline hints or zmodem detection. Omitted or
+  // 'shell' keeps the shell-oriented input assistance.
+  inputAssist?: '' | 'shell' | 'raw'
+  // 'terminal-only' keeps terminal copy/paste shortcuts but lets every other
+  // key reach the remote, bypassing global macro and platform shortcuts.
+  shortcutMode?: '' | 'normal' | 'terminal-only'
+  bbsMode?: 'on' | 'off'
+  bbsKeepAlive?: boolean
+  // Per-connection override for settings.terminal.clearToScrollback.
+  // Undefined follows the global setting.
+  clearToScrollback?: boolean
   // Backspace key byte sequence for terminal-stream types (ssh/telnet/serial).
   // 'del'  = ASCII DEL (0x7F) — xterm.js default
   // 'bs'   = ASCII BS  (0x08) — Huawei/H3C/Cisco network gear, Windows convention

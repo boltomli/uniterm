@@ -155,6 +155,11 @@ func dialSSHTCP(addr string, clientConfig *ssh.ClientConfig, upstream *SocksProx
 // 与 ssh_session 的交互式拨号共享认证与密钥交换配置。启用 TOTP 时，
 // keyboard-interactive 自动应答已知提示；其他问题直接失败，不等待手动输入。
 func DialSSHClient(config ConnectionConfig) (*ssh.Client, error) {
+	client, _, err := withAppendedOTP(config, otpInteraction{}, dialSSHClientOnce)
+	return client, err
+}
+
+func dialSSHClientOnce(config ConnectionConfig, _ bool) (*ssh.Client, error) {
 	addr := net.JoinHostPort(config.Host, strconv.Itoa(config.Port))
 	// Verify and record under the ORIGINAL host:port when a jump-host tunnel
 	// rewrote the dial address to 127.0.0.1:<ephemeral> (hostKeyVerifyTarget).
