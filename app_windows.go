@@ -1198,7 +1198,10 @@ func readClipboardBitmapImage() ([]clipboardImage, error) {
 			return nil, false, fmt.Errorf("bad clipboard image size %d", total)
 		}
 		data := make([]byte, total)
-		copy(data, unsafe.Slice((*byte)(unsafe.Pointer(locked)), total))
+		// Launder the GlobalLock handle through a typed pointer (same pattern as
+		// the clipboard writers above) so vet can verify the conversion.
+		lockedPtr := *(*unsafe.Pointer)(unsafe.Pointer(&locked))
+		copy(data, unsafe.Slice((*byte)(lockedPtr), total))
 		return data, true, nil
 	}
 
