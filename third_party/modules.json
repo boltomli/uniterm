@@ -62,7 +62,8 @@
         "fix(windows): recheck tab focus handoff before the deferred webview focus restore (1143f7a414).",
         "fix(windows): delay first window show until the webview surface re-presents (34c7a5e9a4).",
         "fix(windows): prevent quit teardown callback re-entry race (acaf3ebf45).",
-        "fix(windows): correct stale WebView2 rasterization scale after un-minimise (b2105dd2a7)."
+        "fix(windows): correct stale WebView2 rasterization scale after un-minimise (b2105dd2a7).",
+        "fix(windows): defer Hidden window StartState until the first show() (port of ys-ll/wails v3.2.0-fork.2, PR #2098)."
       ],
       "note": "Source base is upstream main at 1e7a88809c (2026-11-10, post-v3.1.0); only the package closure imported by uniterm across windows/linux/darwin is copied, tests stripped. upstream_version stays v3.1.0 for go.mod/OSV lookup."
     },
@@ -76,6 +77,19 @@
       "patches": [
         "tls: stop splitting application records on TLS 1.0 CBC (dc4119e680f1) so legacy Windows schannel accepts CredSSP."
       ]
+    },
+    {
+      "module": "go.bug.st/serial",
+      "dir": "third_party/go-serial",
+      "upstream": "github.com/bugst/go-serial",
+      "upstream_version": "v1.8.0",
+      "upstream_commit": "9b9e4a4b829f",
+      "license": "BSD-3-Clause",
+      "patches": [
+        "feat: FlowControl mode field (\"\", \"none\", \"rtscts\", \"xonxoff\") with RTS/CTS and XON/XOFF handling on unix and windows (ported from the former ys-ll/go-serial fork, PR #2099).",
+        "fix(enumerator): non-cgo darwin port-list fallback, adapted to the v1.8.0 shouldProbeUSB signature."
+      ],
+      "note": "Tests and examples stripped per repo convention; module path stays go.bug.st/serial so imports are unchanged."
     },
     {
       "module": "gitee.com/GBase8s/go-gbase8s",

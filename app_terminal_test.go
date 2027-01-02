@@ -263,7 +263,7 @@ func TestRawFileBindingsRequireGrant(t *testing.T) {
 	}
 
 	// The other webview-facing file bindings refuse ungranted paths too.
-	if err := app.ExportConnections(outside, ""); err == nil {
+	if err := app.ExportConnections(outside, "", ExportOptions{}); err == nil {
 		t.Fatal("ExportConnections accepted an ungranted path")
 	}
 	if _, err := app.SetBackgroundImage(outside); err == nil {

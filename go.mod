@@ -28,6 +28,7 @@ require (
 	github.com/ebitengine/purego v0.11.3
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/go-sql-driver/mysql v1.11.0
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/gomodule/redigo v1.9.3
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
@@ -38,6 +39,7 @@ require (
 	github.com/kevinburke/ssh_config v1.6.0
 	github.com/masterzen/winrm v0.0.0-20261203182748-da935e8e1142
 	github.com/mattn/go-ieproxy v0.0.12
+	github.com/mattn/go-runewidth v0.0.33
 	github.com/microsoft/go-mssqldb v1.12.0
 	github.com/minio/selfupdate v0.6.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
@@ -98,7 +100,6 @@ require (
 	github.com/go-git/gcfg v1.5.1-0.20230307220236-3a3c6141e376 // indirect
 	github.com/go-git/go-billy/v5 v5.9.2 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
-	github.com/godbus/dbus/v5 v5.2.4 // indirect
 	github.com/gofrs/uuid v4.4.0+incompatible // indirect
 	github.com/golang-sql/civil v0.0.0-20220223132316-b832511892a9 // indirect
 	github.com/golang-sql/sqlexp v0.1.0 // indirect
@@ -119,7 +120,6 @@ require (
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
 	github.com/masterzen/simplexml v0.0.0-20190410153822-31eea3082786 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
-	github.com/mattn/go-runewidth v0.0.33 // indirect
 	github.com/montanaflynn/stats v0.16.1 // indirect
 	github.com/muesli/cancelreader v0.2.2 // indirect
 	github.com/ncruces/go-strftime v1.2.2 // indirect
@@ -173,3 +173,5 @@ replace github.com/refraction-networking/utls => ./third_party/utls
 replace gitee.com/GBase8s/go-gbase8s => ./third_party/go-gbase8s
 
 replace gitee.com/travelliu/dm => ./third_party/dm
+
+replace go.bug.st/serial => ./third_party/go-serial

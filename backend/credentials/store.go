@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,14 +56,15 @@ type Status struct {
 type Store struct {
 	// secretFiles is the wired list of config files that may carry in-place
 	// ciphertext (see SetSecretFiles). Read under mu.
-	secretFiles   []string
-	dataDir       string
-	keychain      Keychain
-	mu            stdsync.Mutex
-	mode          string
-	salt          []byte
-	key           []byte
-	decryptFailed bool
+	secretFiles         []string
+	dataDir             string
+	keychain            Keychain
+	mu                  stdsync.Mutex
+	mode                string
+	salt                []byte
+	key                 []byte
+	decryptFailed       bool
+	keychainUnavailable bool
 }
 
 func New(dataDir string, kc Keychain) *Store {
@@ -91,7 +93,7 @@ func (s *Store) Status() Status {
 		// verification (entry present but the key cannot open the data)
 		// stays DecryptFailed — the remedies differ: lost offers only
 		// clearing, decrypt-failed also asks for the master password.
-		st.KeychainLost = true
+		st.KeychainLost = !s.keychainUnavailable
 	}
 	return st
 }
@@ -118,6 +120,11 @@ func (s *Store) AutoUnlock() error {
 			// temporarily denied). NOT the same as a lost key: surfacing it
 			// avoids the KeychainLost→reset flow that would wipe stored
 			// passwords.
+			s.mu.Lock()
+			if s.key == nil {
+				s.mode, s.keychainUnavailable = meta.Mode, true
+			}
+			s.mu.Unlock()
 			return err
 		}
 		if k == nil {
@@ -133,8 +140,19 @@ func (s *Store) AutoUnlock() error {
 		}
 		key = k
 	case ModeMasterPassword:
-		if k, err := s.getKey("master-key/" + h); err == nil && k != nil {
-			key = k
+		k, err := s.getKey("master-key/" + h)
+		if err != nil {
+			// The password is authoritative. Do not enumerate an unavailable service.
+			s.set(meta.Mode, meta.Salt, nil)
+			return nil
+		}
+		key = k
+		if key == nil {
+			if rk, entry := s.recoverKey(); rk != nil {
+				return s.Rekey(recoveredMode(meta, entry), recoveredSalt(meta, entry), rk)
+			}
+			s.set(meta.Mode, meta.Salt, nil)
+			return nil
 		}
 	default:
 		return fmt.Errorf("unknown credential mode %q", meta.Mode)
@@ -179,7 +197,10 @@ func (s *Store) Setup(mode, masterPassword string) error {
 	switch mode {
 	case ModeKeychain:
 		existing, err := s.getKey("keychain-key/" + s.DirHash())
-		if err == nil && existing != nil {
+		if err != nil {
+			return err
+		}
+		if existing != nil {
 			key = existing // reuse the surviving key so existing ciphertext stays readable
 		} else if hasSecrets {
 			return errors.New("existing encrypted data but no keychain key; refusing to overwrite")
@@ -208,7 +229,7 @@ func (s *Store) Setup(mode, masterPassword string) error {
 	return s.Rekey(mode, salt, key)
 }
 
-// Unlock derives the master key from a master password (master-password mode only).
+// Unlock retries an unavailable keychain or verifies a master password.
 // The derived key is checked against the verifier in credentials.meta BEFORE
 // anything is cached: a typo must not produce Unlocked=true, must not be
 // written to the keychain (it survived restarts through AutoUnlock), and must
@@ -216,7 +237,17 @@ func (s *Store) Setup(mode, masterPassword string) error {
 func (s *Store) Unlock(masterPassword string) error {
 	s.mu.Lock()
 	mode, salt := s.mode, s.salt
+	retry := s.keychainUnavailable
 	s.mu.Unlock()
+	if mode == ModeKeychain && retry {
+		if err := s.AutoUnlock(); err != nil {
+			return err
+		}
+		if !s.Unlocked() {
+			return errors.New("keychain could not unlock credentials")
+		}
+		return nil
+	}
 	if mode != ModeMasterPassword {
 		return errors.New("not in master-password mode")
 	}
@@ -230,10 +261,7 @@ func (s *Store) Unlock(masterPassword string) error {
 	if !s.keyOpensVault(key) {
 		return ErrWrongMasterPassword
 	}
-	// Cache the derived key for future auto-unlock.
-	if err := s.keychain.Set("master-key/"+s.DirHash(), hex.EncodeToString(key)); err != nil {
-		return err
-	}
+	s.cacheMasterKey(key)
 	s.set(mode, salt, key)
 	return nil
 }
@@ -290,17 +318,22 @@ func (s *Store) SetKey(key []byte) {
 	s.mu.Unlock()
 }
 
+func (s *Store) cacheMasterKey(key []byte) {
+	if err := s.keychain.Set("master-key/"+s.DirHash(), hex.EncodeToString(key)); err != nil {
+		log.Printf("credentials: auto-unlock cache unavailable: %v", err)
+	}
+}
+
 // Rekey persists the new mode/salt/key/verifier and swaps them into memory.
 // Used by Setup and switch-mode orchestration. Ordering is deliberate:
 // credentials.meta is written FIRST (atomically) and the keychain second, so
 // a failed meta write can no longer leave the keychain holding a key that no
-// meta points at; a failed keychain write rolls meta back to its previous
-// bytes so the two never diverge.
+// meta points at. In keychain mode the keychain entry IS the key: a failed
+// write rolls meta back to its previous bytes so the two never diverge. In
+// master-password mode the entry is only the auto-unlock cache, so a failed
+// cache write is logged, not rolled back — an unavailable keychain must not
+// block setting up a password-derived vault (PR #1034).
 func (s *Store) Rekey(mode string, salt, key []byte) error {
-	entry := "keychain-key/" + s.DirHash()
-	if mode == ModeMasterPassword {
-		entry = "master-key/" + s.DirHash()
-	}
 	verifier, err := EncryptField(VerifyPlaintext, key)
 	if err != nil {
 		return err
@@ -312,13 +345,17 @@ func (s *Store) Rekey(mode string, salt, key []byte) error {
 	if err := WriteMeta(s.dataDir, &Meta{Mode: mode, Salt: salt, Verifier: verifier}); err != nil {
 		return err
 	}
-	if err := s.keychain.Set(entry, hex.EncodeToString(key)); err != nil {
-		if hadPrev {
-			_ = writeFileAtomic(metaPath, prevRaw, 0600)
-		} else {
-			_ = os.Remove(metaPath)
+	if mode == ModeMasterPassword {
+		s.cacheMasterKey(key)
+	} else {
+		if err := s.keychain.Set("keychain-key/"+s.DirHash(), hex.EncodeToString(key)); err != nil {
+			if hadPrev {
+				_ = writeFileAtomic(metaPath, prevRaw, 0600)
+			} else {
+				_ = os.Remove(metaPath)
+			}
+			return err
 		}
-		return err
 	}
 	s.set(mode, salt, key)
 	return nil
@@ -449,6 +486,7 @@ func (s *Store) keyOpensVault(key []byte) bool {
 func (s *Store) set(mode string, salt, key []byte) {
 	s.mu.Lock()
 	s.mode, s.salt, s.key = mode, salt, key
+	s.keychainUnavailable = false
 	s.decryptFailed = false
 	s.mu.Unlock()
 }
@@ -461,7 +499,8 @@ var ErrWrongMasterPassword = errors.New("master password does not decrypt this d
 // verifyKey reports whether key actually decrypts the data dir's ciphertext:
 // the wired secret files are scanned for the first enc:v1 value and one
 // decryption is attempted. A dir without ciphertext verifies trivially —
-// there is nothing a wrong key could break (fresh install, post-reset). The
+// there is nothing a wrong key could break (fresh install, post-reset);
+// keyOpensVault's meta verifier covers the stale-key case. The
 // generic JSON walk is deliberate: the field manifest lives in the store
 // package, which cannot be imported from here (store → credentials).
 func (s *Store) verifyKey(key []byte) bool {

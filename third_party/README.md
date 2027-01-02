@@ -19,8 +19,9 @@ upstream identities so replaced modules cannot hide advisories again.
 | `mosh-go` | `github.com/unixshells/mosh-go` | v0.5.2 (8dca5c67ec) | prevent character ghosting from overlapping diffs | MIT |
 | `simples3` | `github.com/rhnvrm/simples3` | v0.11.1 (57fa0ece6f) | path.Clean URI, UseVirtualHostedStyle, zero-byte uploads | MIT |
 | `x-crypto` | `golang.org/x/crypto` | v0.62.0 | add aes192-cbc / aes256-cbc cipher modes | BSD-3-Clause |
-| `wails` | `github.com/wailsapp/wails/v3` | main @ 1e7a88809c (2026-11-10) | MethodFilter + Windows focus/quit/DPI fixes (7 patches) | MIT |
+| `wails` | `github.com/wailsapp/wails/v3` | main @ 1e7a88809c (2026-11-10) | MethodFilter + Windows focus/quit/DPI/hidden-start fixes (8 patches) | MIT |
 | `utls` | `github.com/refraction-networking/utls` | v1.8.2 | stop splitting TLS 1.0 CBC application records | BSD-3-Clause |
+| `go-serial` | `go.bug.st/serial` | v1.8.0 (9b9e4a4b829f) | FlowControl (RTS/CTS, XON/XOFF) + non-cgo darwin fallback | BSD-3-Clause |
 | `go-gbase8s` | `gitee.com/GBase8s/go-gbase8s` | v1.0.5 | none (unmodified mirror) | GRSL (see `LICENSE`, `NOTICE`) |
 | `dm` | `gitee.com/travelliu/dm` | v1.8.11192 | none (unmodified mirror) | no LICENSE file upstream |
 
@@ -31,9 +32,9 @@ Notes:
   source base commit is upstream main on 2026-11-10 (`upstream_commit`);
   `upstream_version` stays `v3.1.0` because that is the version declared in
   `go.mod` and queried against OSV (a conservative, slightly older view).
-  The seven patches above are the former `ys-ll/wails` commits (upstream PR
+  The eight patches above are the former `ys-ll/wails` commits (upstream PR
   wailsapp/wails#6663 is still open and `MethodFilter` has no upstream PR
-  yet).
+  yet), plus the Hidden StartState deferral ported from fork.2 (PR #2098).
 - `x-crypto` keeps `ssh/testdata` because `go-git`'s tests import that
   package during `go mod tidy`; other test-only fixtures were removed.
 - `go-gbase8s` and `dm` are unmodified upstream copies so the build never has

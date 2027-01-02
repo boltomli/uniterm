@@ -196,11 +196,18 @@ type ConnectionConfig struct {
 	// panes.
 	LocalDir string `json:"localDir,omitempty"`
 	// Serial port configuration
-	SerialPort     string  `json:"serialPort,omitempty"`
-	SerialBaudRate int     `json:"serialBaudRate,omitempty"`
-	SerialDataBits int     `json:"serialDataBits,omitempty"`
-	SerialStopBits float64 `json:"serialStopBits,omitempty"`
-	SerialParity   string  `json:"serialParity,omitempty"`
+	SerialPort        string  `json:"serialPort,omitempty"`
+	SerialBaudRate    int     `json:"serialBaudRate,omitempty"`
+	SerialDataBits    int     `json:"serialDataBits,omitempty"`
+	SerialStopBits    float64 `json:"serialStopBits,omitempty"`
+	SerialParity      string  `json:"serialParity,omitempty"`
+	SerialFlowControl string  `json:"serialFlowControl,omitempty"`
+	SerialDTR         string  `json:"serialDTR,omitempty"`
+	SerialRTS         string  `json:"serialRTS,omitempty"`
+	SerialReceiveMode string  `json:"serialReceiveMode,omitempty"`
+	SerialSendMode    string  `json:"serialSendMode,omitempty"`
+	SerialCharDelay   int     `json:"serialCharDelay,omitempty"`
+	SerialLineDelay   int     `json:"serialLineDelay,omitempty"`
 	// Database-specific fields
 	DBType   string `json:"dbType,omitempty"`   // "mysql", "postgres", "rqlite", "oracle", "sqlserver", "dm", "redis", "mongodb", "elasticsearch"
 	DBName   string `json:"dbName,omitempty"`   // default database name
@@ -366,9 +373,8 @@ type ConnectionConfig struct {
 	// (see EffectiveSSHKeepAliveInterval).
 	SSHKeepAliveInterval int `json:"sshKeepAliveInterval,omitempty"`
 	// Backspace key byte sequence for terminal-stream types (ssh/telnet/serial).
-	// The translation happens on the frontend in applyBackspaceKey before the
-	// byte hits SessionWrite, so the backend does not read this field — it is
-	// kept here so the Wails binding reflects the full connection contract.
+	// The frontend translates input in applyBackspaceKey. SSH also requests
+	// the matching PTY VERASE for single-byte modes.
 	// ""(default) | "del"(0x7F) | "bs"(0x08) | "vt220"(ESC[3~)
 	BackspaceKey string `json:"backspaceKey,omitempty"`
 	// Mosh-specific fields

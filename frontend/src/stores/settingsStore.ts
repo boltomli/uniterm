@@ -4,7 +4,7 @@ import type { AppSettings, AIModelConfig, CustomTerminalTheme } from '../types/s
 import { DEFAULT_SETTINGS, normalizeKeyBindings, normalizeContextTokenBudget, normalizeAIRetryCount, normalizeAIRetryInterval, normalizeUiRadius, normalizeThemeColorPreset, normalizeThemeCustomColor, normalizeTabCloseButton, effectiveModelNames, DEFAULT_UI_CONTROL_RADIUS, DEFAULT_UI_PANEL_RADIUS } from '../types/settings'
 import { buildThemePresetVars, THEME_PRESET_VAR_NAMES } from '../utils/themePresets'
 import { isExecutionMode } from '../types/ai'
-import { SaveSettings, LoadSettings, GetAvailableShells, SetDefaultSessionLogDir } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { SaveSettings, LoadSettings, GetAvailableShells, SetDefaultSessionLogDir, FrontendLog } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { Events } from '@wailsio/runtime'
 import { setLocale } from '../i18n'
 import { useAIConfigStore } from './aiConfigStore'
@@ -19,6 +19,15 @@ import { normalizeHighlightColors } from '../composables/highlightRules'
 // listener before re-subscribing (FE-03).
 let unsubSettingsChanged: (() => void) | null = null
 let unsubAiChanged: (() => void) | null = null
+
+// IPC errors can contain serialized settings. Only send fixed diagnostics.
+async function logSettings(message: string) {
+  try {
+    await FrontendLog('settings', message)
+  } catch {
+    console.warn('[settings]', message)
+  }
+}
 
 export const useSettingsStore = defineStore('settings', () => {
   // Deep clone so nested objects (terminal, ai.models, keyboard bindings) are
@@ -38,7 +47,6 @@ export const useSettingsStore = defineStore('settings', () => {
   // Set when LoadSettings throws: `settings` then holds pure defaults, and
   // persisting them would overwrite the user's real settings.json. Every
   // save() is blocked until a later LoadSettings succeeds.
-  const loadFailed = ref(false)
   const availableShells = ref<string[]>([])
 
   const theme = computed(() => settings.value.theme)
@@ -93,6 +101,32 @@ export const useSettingsStore = defineStore('settings', () => {
   let lastSavedAiJson = ''
   let applyingLoadedSettings = false
   let settingsReadyToSave = false
+  // null means the local selection is durable. An empty id still needs a
+  // retry if creating the initial local selection failed.
+  let pendingSelection: string | null = null
+
+  async function migrateSelection(legacyId: string) {
+    pendingSelection = legacyId
+    try {
+      await useLocalStateStore().ensureAISelection(enabledModels.value.map(m => m.id), legacyId)
+      pendingSelection = null
+    } catch {
+      void logSettings('local_state.json AI selection migration failed. Retrying on next settings save.')
+    }
+  }
+
+  async function finishSettingsLoad(legacyId: string) {
+    await migrateSelection(legacyId)
+    if (legacyId && pendingSelection === null) {
+      try {
+        await SaveSettings(settings.value)
+      } catch {
+        // The local choice is durable. The next normal save also omits the old id.
+        void logSettings('settings.json legacy AI selection cleanup failed. Retrying on next settings save.')
+      }
+    }
+    settingsReadyToSave = true
+  }
 
   // Overlay the syncable AI slice (ai.json); selection stays device-local.
   function recomposeAi() {
@@ -261,25 +295,27 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
-  async function initSettings() {
-    await useLocalStateStore().init()
-    let legacyModelId = ''
-    let settingsRead = false
+  async function readSettings(phase: 'init' | 'reload'): Promise<string | null> {
+    let stage = 'load'
     try {
       const loadedSettings = await LoadSettings()
       if (loadedSettings) {
-        settingsRead = true
-        legacyModelId = (loadedSettings.ai as { activeModelId?: string })?.activeModelId || ''
+        stage = 'merge'
         settings.value = mergeSettings(loadedSettings)
+        return (loadedSettings.ai as { activeModelId?: string })?.activeModelId || ''
       }
-      loadFailed.value = false
+      stage = 'empty response'
     } catch {
-      // Load failed: `settings` holds DEFAULT_SETTINGS. Keep loadFailed set so
-      // save() refuses to write them over the user's real settings.json.
-      loadFailed.value = true
-    } finally {
-      loaded.value = true
+      // Keep the existing settings until the next successful load.
     }
+    void logSettings(`settings.json ${phase}/${stage} failed. Saving disabled until a successful reload.`)
+    return null
+  }
+
+  async function initSettings() {
+    await useLocalStateStore().init()
+    const legacyModelId = await readSettings('init')
+    loaded.value = true
     // Apply the theme before anything slow: the AI store load and the shell
     // probe (which spawns wsl.exe) below must not delay data-theme past the
     // first paint. applyTheme() only depends on the loaded settings.
@@ -288,12 +324,7 @@ export const useSettingsStore = defineStore('settings', () => {
     applyThemeColorPreset()
     await useAIConfigStore().load()
     recomposeAi()
-    if (settingsRead) {
-      await useLocalStateStore().ensureAISelection(enabledModels.value.map(m => m.id), legacyModelId)
-      // Save only after the local migration succeeds; never discard the old selection first.
-      if (legacyModelId) await SaveSettings(settings.value)
-      settingsReadyToSave = true
-    }
+    if (legacyModelId !== null) await finishSettingsLoad(legacyModelId)
     lastSavedAiJson = JSON.stringify(settings.value.ai)
     applyUiFontSize()
     applyUiFontFamily()
@@ -330,28 +361,11 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   async function reloadSettings() {
-    let legacyModelId = ''
-    let settingsRead = false
-    try {
-      const loadedSettings = await LoadSettings()
-      if (loadedSettings) {
-        settingsRead = true
-        legacyModelId = (loadedSettings.ai as { activeModelId?: string })?.activeModelId || ''
-        settings.value = mergeSettings(loadedSettings)
-        loaded.value = true
-      }
-      loadFailed.value = false
-    } catch {
-      // Same rule as init(): a failed load must never unblock saving defaults.
-      loadFailed.value = true
-    }
+    const legacyModelId = await readSettings('reload')
+    if (legacyModelId !== null) loaded.value = true
     await useAIConfigStore().load()
     recomposeAi()
-    if (settingsRead) {
-      await useLocalStateStore().ensureAISelection(enabledModels.value.map(m => m.id), legacyModelId)
-      if (legacyModelId) await SaveSettings(settings.value)
-      settingsReadyToSave = true
-    }
+    if (legacyModelId !== null) await finishSettingsLoad(legacyModelId)
     applyUiFontSize()
     applyUiFontFamily()
     applyUiRadius()
@@ -368,24 +382,38 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
+  let lastBlockedReason = ''
+  function canSave() {
+    const reason = applyingLoadedSettings ? 'applying loaded settings' : !settingsReadyToSave ? 'settings not ready' : ''
+    if (reason && reason !== lastBlockedReason) void logSettings(`settings.json save skipped: ${reason}`)
+    lastBlockedReason = reason
+    return !reason
+  }
+
   async function save() {
-    // A failed LoadSettings leaves `settings` holding pure defaults; writing
-    // them would replace the user's real settings.json. Block until a later
-    // LoadSettings succeeds.
-    if (loadFailed.value) return
-    if (applyingLoadedSettings || !settingsReadyToSave) return
+    if (!canSave()) return
+    if (pendingSelection !== null) {
+      await migrateSelection(pendingSelection)
+      if (!canSave()) return
+    }
     try {
       await SaveSettings({ ...settings.value, ai: { ...settings.value.ai,
+        ...(pendingSelection ? { activeModelId: pendingSelection } : {}),
         retryCount: normalizeAIRetryCount(settings.value.ai.retryCount),
         retryIntervalSeconds: normalizeAIRetryInterval(settings.value.ai.retryIntervalSeconds),
       } })
+    } catch {
+      void logSettings('settings.json save failed.')
+      return
+    }
+    try {
       // Mirror the syncable AI slice into ai.json (skipped when unchanged).
       syncAiConfigFromSettings()
       // Keep the backend override in sync on every save. Cheap and
       // avoids the need for a dedicated watcher on this single field.
       SetDefaultSessionLogDir(settings.value.terminal.sessionLogDir || '').catch(() => {})
     } catch {
-      // ignore save errors
+      void logSettings('settings.json saved, but applying related settings failed.')
     }
   }
 
@@ -496,7 +524,10 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   // Auto-save when AI models change
-  watch(() => settings.value.ai, save, { deep: true, flush: 'sync' })
+  watch(() => settings.value.ai, () => {
+    // Loading or applying a sync snapshot is not a request to persist an edit.
+    if (!applyingLoadedSettings) void save()
+  }, { deep: true, flush: 'sync' })
 
   // Apply theme when it changes
   watch(() => settings.value.theme, applyTheme)

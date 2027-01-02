@@ -1047,10 +1047,8 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 	var messageRole = "assistant"
 	currentBlockIndex := -1
 	activeToolCalls := make(map[int]map[string]interface{}) // index -> accumulating tool_call
-	// F-307: per-block text and input buffers so accumulation is O(n)
-	// instead of O(n²) string concat per token. Flushed to the block
-	// map on content_block_stop / finish_reason.
-	var currentTextBuf, currentInputBuf bytes.Buffer
+	var inferredToolIndex bool
+	var currentTextBuf bytes.Buffer
 	// Per-tool input buffer so each tool_call's argument concat stays
 	// O(n). Keyed by the tool's index — multiple tool_calls can run
 	// in parallel (one per idx).
@@ -1094,6 +1092,13 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 	finishedStopReason := "end_turn"
 
 	finishOpenAI := func(stopReason string) (string, error) {
+		if inferredToolIndex || stopReason == "max_tokens" {
+			outputTokens := -1 // Usage may be absent on local servers.
+			if lastUsage != nil {
+				outputTokens = lastUsage.OutputTokens
+			}
+			log.Writef("[ai] OpenAI stream stop_reason=%s inferred_tool_index=%t output_tokens=%d", stopReason, inferredToolIndex, outputTokens)
+		}
 		state.emit(a, "ai:done", aiDoneEvent{
 			Message: map[string]interface{}{
 				"role":    messageRole,
@@ -1104,8 +1109,9 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 		})
 
 		fullMessage := map[string]interface{}{
-			"role":    messageRole,
-			"content": contentBlocks,
+			"role":        messageRole,
+			"content":     contentBlocks,
+			"stop_reason": stopReason,
 		}
 		if lastUsage != nil {
 			fullMessage["usage"] = lastUsage
@@ -1234,10 +1240,23 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 
 		// Handle tool_calls in delta
 		for _, tc := range delta.ToolCalls {
+			// Some local servers omit index on a single call or its fragments.
+			// Never guess which parallel call owns an argument fragment.
+			idx := 0
 			if tc.Index == nil {
-				continue
+				if len(delta.ToolCalls) != 1 || len(activeToolCalls) > 1 {
+					return "", errors.New("OpenAI stream: missing tool call index for parallel calls")
+				}
+				for existing := range activeToolCalls {
+					idx = existing
+				}
+				inferredToolIndex = true
+			} else {
+				idx = *tc.Index
 			}
-			idx := *tc.Index
+			if inferredToolIndex && len(activeToolCalls) > 0 && activeToolCalls[idx] == nil {
+				return "", errors.New("OpenAI stream: ambiguous tool call after missing index")
+			}
 
 			if _, exists := activeToolCalls[idx]; !exists {
 				// Close current text block if open
@@ -1265,7 +1284,16 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 			}
 
 			atc := activeToolCalls[idx]
+			if tc.ID != "" {
+				if atc["id"] != "" && atc["id"] != tc.ID {
+					return "", errors.New("OpenAI stream: conflicting tool call IDs at the same index")
+				}
+				atc["id"] = tc.ID
+			}
 			if tc.Function.Name != "" {
+				if atc["name"] != "" && atc["name"] != tc.Function.Name {
+					return "", errors.New("OpenAI stream: conflicting tool names at the same index")
+				}
 				atc["name"] = tc.Function.Name
 			}
 			if args := tc.Function.Arguments; args != "" {
@@ -1287,6 +1315,9 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 		// Handle finish_reason on the choice level
 		finishReason := choice.FinishReason
 		if finishReason != "" && finishReason != "null" {
+			if finishReason == "tool_calls" && len(activeToolCalls) == 0 {
+				return "", errors.New("OpenAI stream ended with tool_calls but no calls were received. Check the server's tool parser and chat template")
+			}
 			if len(activeToolCalls) > 0 && finishReason != "tool_calls" && finishReason != "stop" {
 				return "", errors.New("OpenAI tool call was truncated")
 			}
@@ -1299,6 +1330,9 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 			}
 			// Close tool_use blocks and parse their input JSON
 			for idx, tc := range activeToolCalls {
+				if tc["name"] == "" || tc["id"] == "" {
+					return "", errors.New("OpenAI stream: missing tool call name or ID")
+				}
 				if buf, ok := toolInputBufs[idx]; ok && buf.Len() > 0 {
 					tc["input"] = buf.String()
 				}
@@ -1312,18 +1346,14 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 					Index: idx,
 				})
 			}
-			activeToolCalls = make(map[int]map[string]interface{})
-			toolInputBufs = nil
-			currentInputBuf.Reset()
-
 			stopReason := "end_turn"
-			if finishReason == "tool_calls" {
+			if len(activeToolCalls) > 0 {
 				stopReason = "tool_use"
 			} else if finishReason == "length" {
 				stopReason = "max_tokens"
-			} else if finishReason == "stop" {
-				stopReason = "end_turn"
 			}
+			activeToolCalls = nil
+			toolInputBufs = nil
 
 			// Do not return immediately: with stream_options.include_usage,
 			// the trailing usage chunk arrives after finish_reason and before [DONE].
@@ -1410,28 +1440,21 @@ func anthropicToolToResponses(t map[string]interface{}) map[string]interface{} {
 }
 
 // convertAnthropicMessageToResponses converts one Anthropic-format message to
-// Responses API input items. Text turns become message items with
-// input_text/output_text; tool_use becomes function_call; tool_result becomes
-// function_call_output.
+// Responses API input items. Use simple string content for assistant history.
+// vLLM validates output_text parts as full output messages, which require
+// provider-generated metadata such as id and status that we don't store (#562).
 func convertAnthropicMessageToResponses(msg map[string]interface{}) []map[string]interface{} {
 	role, _ := msg["role"].(string)
 	content := msg["content"]
 
 	var results []map[string]interface{}
 
-	textType := "input_text"
-	if role == "assistant" {
-		textType = "output_text"
-	}
-
 	if contentStr, ok := content.(string); ok {
 		if contentStr != "" {
-			results = append(results, map[string]interface{}{
-				"role": role,
-				"content": []map[string]interface{}{
-					{"type": textType, "text": contentStr},
-				},
-			})
+			if role != "assistant" {
+				content = []map[string]interface{}{{"type": "input_text", "text": contentStr}}
+			}
+			results = append(results, map[string]interface{}{"role": role, "content": content})
 		}
 		return results
 	}
@@ -1441,6 +1464,7 @@ func convertAnthropicMessageToResponses(msg map[string]interface{}) []map[string
 		return results
 	}
 
+	var assistantText strings.Builder
 	var textParts []map[string]interface{}
 	for _, block := range contentBlocks {
 		b, ok := block.(map[string]interface{})
@@ -1450,7 +1474,11 @@ func convertAnthropicMessageToResponses(msg map[string]interface{}) []map[string
 		switch b["type"] {
 		case "text":
 			if txt, _ := b["text"].(string); txt != "" {
-				textParts = append(textParts, map[string]interface{}{"type": textType, "text": txt})
+				if role == "assistant" {
+					assistantText.WriteString(txt)
+				} else {
+					textParts = append(textParts, map[string]interface{}{"type": "input_text", "text": txt})
+				}
 			}
 		case "image":
 			// Images are only ever sent by the user; the Responses API takes a
@@ -1489,13 +1517,11 @@ func convertAnthropicMessageToResponses(msg map[string]interface{}) []map[string
 		}
 	}
 
-	if len(textParts) > 0 {
-		msgItem := map[string]interface{}{"role": role, "content": textParts}
-		if role == "assistant" {
-			results = append([]map[string]interface{}{msgItem}, results...)
-		} else {
-			results = append(results, msgItem)
-		}
+	if assistantText.Len() > 0 {
+		msgItem := map[string]interface{}{"role": role, "content": assistantText.String()}
+		results = append([]map[string]interface{}{msgItem}, results...)
+	} else if len(textParts) > 0 {
+		results = append(results, map[string]interface{}{"role": role, "content": textParts})
 	}
 
 	return results

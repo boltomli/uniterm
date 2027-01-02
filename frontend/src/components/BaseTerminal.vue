@@ -49,6 +49,11 @@
         @wheel.capture="onBbsMouse" @click.capture="onBbsMouse" :class="{ 'bbs-host': bbs, 'fixed-grid-host': fixedGrid, 'terminal-only-shortcuts': terminalOnlyShortcuts }"></div>
     </div>
 
+    <SerialStatus v-if="panel?.type === 'serial' && panel.config && props.sessionId"
+      :key="props.sessionId" ref="serialStatus" :session-id="props.sessionId"
+      :config="panel.config" :connected="serialConnected"
+      @saved="panelStore.updatePanelConfig(panel.id, $event)" />
+
     <div v-if="dragOver" class="drop-overlay">
       <span>{{ t('sftp.dropHere') }}</span>
     </div>
@@ -115,6 +120,11 @@
       </MenuItem>
 
       <!-- ② 查找 / 视图 / 记录 -->
+      <template v-if="serialConnected">
+        <MenuDivider />
+        <MenuItem iconic :icon="Settings2" @click="serialStatus?.open()">{{ t('serial.settings') }}</MenuItem>
+        <MenuItem iconic :icon="Activity" @click="serialStatus?.sendBreak()">{{ t('serial.break') }}</MenuItem>
+      </template>
       <MenuDivider />
       <MenuItem iconic :icon="Search" :shortcut="menuShortcut('terminalSearch')" @click="triggerSearch">
         {{ t('terminal.searchText') }}
@@ -199,10 +209,11 @@
     <TerminalScreenPreview :session-id="props.sessionId || ''" />
 
     <!-- Recording indicator: independent of menu state, click to stop. -->
-    <div v-if="recordingActive" class="rec-badge" :title="t('record.stop')" @click="toggleRecording">
+    <button v-if="recordingActive" type="button" class="rec-badge" :title="t('record.stop')" @click="toggleRecording">
       <span class="rec-dot"></span>
       REC {{ recordingElapsed }}
-    </div>
+      <CircleStop :size="14" /> {{ t('record.stop') }}
+    </button>
 
     <!-- Terminal session recording list + replay dialog -->
     <RecordList v-model:visible="recordListVisible" />
@@ -297,7 +308,8 @@ import { commandFromScreenLine } from '../services/passwordPrompt'
 import { getSessionRecorder, maybeWarnSensitive } from '../services/terminalRecorder'
 import { Events } from '@wailsio/runtime'
 import type { ISearchOptions } from '@xterm/addon-search'
-import { Bot, CaseSensitive, ChevronUp, ChevronDown, Regex, WholeWord, X, Copy, TextSelect, ClipboardCopy, ClipboardPaste, ImagePlus, BoxSelect, Sparkles, NotebookPen, Send, Search, Eye, ListOrdered, Clock, Eraser, RotateCcw, Trash2, Download, FileText, FolderOpen, Upload, ArrowLeftRight, Activity, CirclePlay, CircleStop, ListVideo } from '@lucide/vue'
+import SerialStatus from './SerialStatus.vue'
+import { Settings2, Bot, CaseSensitive, ChevronUp, ChevronDown, Regex, WholeWord, X, Copy, TextSelect, ClipboardCopy, ClipboardPaste, ImagePlus, BoxSelect, Sparkles, NotebookPen, Send, Search, Eye, ListOrdered, Clock, Eraser, RotateCcw, Trash2, Download, FileText, FolderOpen, Upload, ArrowLeftRight, Activity, CirclePlay, CircleStop, ListVideo } from '@lucide/vue'
 
 const props = defineProps<{
   mode: 'ssh' | 'sftp' | 'local'
@@ -1863,11 +1875,6 @@ onMounted(() => {
   // least one visible component drives it — a deactivated panel's buffer is
   // frozen because the live session:data handler below gates on isActive.
   markTerminalActive(props.sessionId || '', terminalInstanceRef, true)
-  // Keyword highlighting scans the parsed buffer and overlays decorations;
-  // the enable switch is re-read on every refresh, so toggling the setting
-  // takes effect live. Applies to every terminal type.
-  if (!bbs.value) attachOverlayHighlighter(terminal)
-
   // Load WebLinksAddon per-component (has custom callbacks)
   let hoverEl: HTMLDivElement | null = null
   const webLinksAddon = new WebLinksAddon(
@@ -1922,6 +1929,8 @@ onMounted(() => {
 
   // Attach terminal DOM to this component's container
   attachTerminal(props.sessionId || '', terminalRef.value)
+  // open() creates the DOM renderer used by the pre-paint highlighter.
+  if (!bbs.value) attachOverlayHighlighter(terminal)
   mountGhostText()
 
   // Touch panning: only wired on touch devices (see block above bindListeners)
@@ -3301,7 +3310,11 @@ async function pasteToSession(text: string, skipMultilineConfirm = false) {
 }
 
 // ── Terminal right-click menu context (mirrors the tab-level menu) ──
+const serialStatus = ref<InstanceType<typeof SerialStatus>>()
 const panel = computed(() => (props.panelId ? panelStore.getPanel(props.panelId) : undefined))
+const serialConnected = computed(() =>
+  panel.value?.type === 'serial' && !!props.sessionId && sessionStore.getStatus(props.sessionId) === 'connected',
+)
 const isSsh = computed(() => panel.value?.type === 'ssh')
 const supportsOutputLog = computed(() =>
   !!panel.value && ['ssh', 'telnet', 'winrm', 'serial', 'mosh', 'local', 'wsl'].includes(panel.value.type),
@@ -3710,6 +3723,7 @@ defineExpose({
   background: color-mix(in srgb, var(--danger, #e5484d) 14%, transparent);
 }
 .rec-badge {
+  border: 0;
   position: absolute;
   top: 8px;
   right: 12px;

@@ -84,6 +84,10 @@ type windowsWebviewWindow struct {
 	showRequested     bool        // Track if show() was called before navigation completed
 	visibilityTimeout *time.Timer // Timeout to show window if navigation is delayed
 	windowShown       bool        // Track if window container has been shown
+	// StartState deferred by a Hidden creation: maximise/minimise/fullscreen
+	// would show the window, so it is applied on the first show() instead
+	// (port of ys-ll/wails v3.2.0-fork.2, PR #2098).
+	pendingStartState WindowState
 	// Track whether content protection has been applied to the native window yet
 	contentProtectionApplied bool
 
@@ -721,17 +725,35 @@ func (w *windowsWebviewWindow) run() {
 		w.setBackdropType(w.parent.options.Windows.BackdropType)
 	}
 
-	// Process StartState
-	switch options.StartState {
-	case WindowStateMaximised:
-		if w.parent.Resizable() {
-			w.maximise()
+	// Process StartState. A window created Hidden must stay invisible until
+	// Show() is called: maximise/minimise call ShowWindow and fullscreen sets
+	// WS_VISIBLE, all of which would show a window created without WS_VISIBLE.
+	// Wails would still consider it hidden (windowShown/showRequested false),
+	// so the first NavigationCompleted hides the WebView controller again —
+	// leaving a visible, blank window. Defer the state to the first show().
+	if options.Hidden {
+		switch options.StartState {
+		case WindowStateMaximised:
+			if w.parent.Resizable() {
+				w.pendingStartState = WindowStateMaximised
+			}
+		case WindowStateMinimised:
+			w.pendingStartState = WindowStateMinimised
+		case WindowStateFullscreen:
+			w.pendingStartState = WindowStateFullscreen
 		}
-	case WindowStateMinimised:
-		w.minimise()
-	case WindowStateFullscreen:
-		w.fullscreen()
-	case WindowStateNormal:
+	} else {
+		switch options.StartState {
+		case WindowStateMaximised:
+			if w.parent.Resizable() {
+				w.maximise()
+			}
+		case WindowStateMinimised:
+			w.minimise()
+		case WindowStateFullscreen:
+			w.fullscreen()
+		case WindowStateNormal:
+		}
 	}
 
 	// Process window mask
@@ -1498,8 +1520,25 @@ func (w *windowsWebviewWindow) printStyle() {
 
 func (w *windowsWebviewWindow) show() {
 	// Always show the window container immediately (decouple from WebView state)
-	// This fixes issue #2861 where efficiency mode prevents window visibility
-	w32.ShowWindow(w.hwnd, w32.SW_SHOW)
+	// This fixes issue #2861 where efficiency mode prevents window visibility.
+	// A StartState deferred by a Hidden creation (see run()) is entered
+	// directly on the first show rather than flashing a normal window first.
+	command := w32.SW_SHOW
+	pendingStartState := WindowStateNormal
+	if !w.windowShown {
+		pendingStartState = w.pendingStartState
+		w.pendingStartState = WindowStateNormal
+		switch pendingStartState {
+		case WindowStateMaximised:
+			command = w32.SW_SHOWMAXIMIZED
+		case WindowStateMinimised:
+			command = w32.SW_SHOWMINIMIZED
+		}
+	}
+	w32.ShowWindow(w.hwnd, command)
+	if pendingStartState == WindowStateFullscreen {
+		w.fullscreen()
+	}
 	w.windowShown = true
 	w.showRequested = true
 	w.updateContentProtection()

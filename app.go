@@ -1086,26 +1086,7 @@ func (a *App) resetWindowGeometry() {
 	if win == nil || a.app == nil {
 		return
 	}
-	win.UnMaximise()
-
-	const stdW, stdH = 1200, 800
-	screen := a.app.Screen.GetPrimary()
-	if screen == nil {
-		// Screen API unavailable — at least centre it on the default screen.
-		win.SetSize(stdW, stdH)
-		win.Center()
-	} else {
-		wa := screen.WorkArea
-		w, h := stdW, stdH
-		if w > wa.Width {
-			w = wa.Width
-		}
-		if h > wa.Height {
-			h = wa.Height
-		}
-		win.SetSize(w, h)
-		win.SetPosition(wa.X+(wa.Width-w)/2, wa.Y+(wa.Height-h)/2)
-	}
+	centerDefaultWindow(win, a.app.Screen.GetPrimary())
 
 	// Persist so a restart doesn't resurrect the lost position. Deferred so
 	// the window manager settles the move/resize first.
@@ -1114,6 +1095,22 @@ func (a *App) resetWindowGeometry() {
 	// The whole point is recovering a lost window — raise it to the
 	// foreground last so the repositioned result is what the user sees.
 	showMainWindow(win)
+}
+
+func centerDefaultWindow(win *application.WebviewWindow, screen *application.Screen) {
+	win.UnMaximise()
+	const stdW, stdH = 1200, 800
+	if screen == nil {
+		win.SetSize(stdW, stdH)
+		win.Center()
+		return
+	}
+	wa := screen.WorkArea
+	w, h := min(stdW, wa.Width), min(stdH, wa.Height)
+	win.SetBounds(application.Rect{
+		X: wa.X + (wa.Width-w)/2, Y: wa.Y + (wa.Height-h)/2,
+		Width: w, Height: h,
+	})
 }
 
 // IsForeground reports whether the app window is currently in the
@@ -1889,75 +1886,110 @@ func (a *App) SaveProxies(data RedactedProxyStoreData) error {
 	return a.proxyStore.Save(a.restoreRedactedProxySecrets(data))
 }
 
-// ExportConnections writes the full store to destPath as a .utm file. Every
-// identity-referencing connection is materialized first — the identity store
-// itself is not exported, so the credentials travel inside the connections
-// and the file never depends on this machine's identity store — and all
-// manifest-declared secret fields are encrypted with password.
-func (a *App) ExportConnections(destPath, password string) error {
+// ExportOptions narrows an export to user-selected store data (issue #2109).
+// Empty ConnectionIDs+GroupIDs with no tunnels/identities/quick-commands is
+// rejected rather than silently exporting everything.
+type ExportOptions struct {
+	ConnectionIDs  []string `json:"connectionIds"`
+	GroupIDs       []string `json:"groupIds"`
+	IdentityIDs    []string `json:"identityIds"`
+	TunnelIDs      []string `json:"tunnelIds"`
+	TunnelGroupIDs []string `json:"tunnelGroupIds"`
+	QuickCommands  bool     `json:"quickCommands"`
+}
+
+// ExportConnections writes the selected store data to destPath as a .utm
+// file. Every identity-referencing connection is materialized or exported
+// with its identity — the archive never depends on this machine's identity
+// store — and all manifest-declared secret fields are encrypted with
+// password. destPath must carry a file grant: the webview may only write
+// where the user has already approved.
+func (a *App) ExportConnections(destPath, password string, options ExportOptions) error {
 	if err := requireFileGrant(destPath); err != nil {
 		return err
-	}
-	if a.connectionStore == nil {
-		return fmt.Errorf("connection store not initialized")
 	}
 	destPath, err := a.confineLocalPath(destPath)
 	if err != nil {
 		return err
 	}
-	data, err := a.connectionStore.Load()
-	if err != nil {
-		return err
-	}
-	resolve, err := a.identityResolver()
-	if err != nil {
-		return err
-	}
-	data, err = importer.MaterializeForExport(data, resolve)
-	if err != nil {
-		return err
-	}
-	qc, err := a.loadQuickCommandsForExport()
-	if err != nil {
-		return err
-	}
-	out, err := importer.ExportUnitermWithQuickCommands(data, password, qc)
+	out, err := a.exportArchive(password, options)
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(destPath, out, 0600)
 }
 
-// ExportConnectionsData renders the .utm archive in memory and returns it
-// base64-encoded — the web-server-mode replacement for ExportConnections,
-// which writes through a native save dialog the headless server build does
-// not have (issue #1423). The browser turns the bytes into a download via
-// saveBase64FileInBrowser.
-func (a *App) ExportConnectionsData(password string) (string, error) {
-	if a.connectionStore == nil {
-		return "", fmt.Errorf("connection store not initialized")
-	}
-	data, err := a.connectionStore.Load()
-	if err != nil {
-		return "", err
-	}
-	resolve, err := a.identityResolver()
-	if err != nil {
-		return "", err
-	}
-	data, err = importer.MaterializeForExport(data, resolve)
-	if err != nil {
-		return "", err
-	}
-	qc, err := a.loadQuickCommandsForExport()
-	if err != nil {
-		return "", err
-	}
-	out, err := importer.ExportUnitermWithQuickCommands(data, password, qc)
+// ExportConnectionsData returns the same archive for browser downloads.
+func (a *App) ExportConnectionsData(password string, options ExportOptions) (string, error) {
+	out, err := a.exportArchive(password, options)
 	if err != nil {
 		return "", err
 	}
 	return base64.StdEncoding.EncodeToString(out), nil
+}
+
+func (a *App) exportArchive(password string, options ExportOptions) ([]byte, error) {
+	var data session.ConnectionStoreData
+	var err error
+	hasTunnels := len(options.TunnelIDs)+len(options.TunnelGroupIDs) > 0
+	if len(options.ConnectionIDs)+len(options.GroupIDs) > 0 {
+		if a.connectionStore == nil {
+			return nil, fmt.Errorf("connection store not initialized")
+		}
+		// Export reads the PLAINTEXT store: the archive encrypts secrets with
+		// the export password, and the redacted webview view (LoadConnections)
+		// blanks them — exporting it would ship an archive with empty secrets.
+		data, err = a.connectionStore.Load()
+		if err != nil {
+			return nil, err
+		}
+	} else if !hasTunnels && len(options.IdentityIDs) == 0 && !options.QuickCommands {
+		return nil, fmt.Errorf("select data to export")
+	}
+	var tunnels *session.TunnelStoreData
+	if hasTunnels {
+		if a.tunnelStore == nil {
+			return nil, fmt.Errorf("tunnel store not initialized")
+		}
+		// Plaintext for the same reason as connections above (LoadTunnels
+		// redacts proxy/SOCKS credentials for the webview).
+		ts, err := a.tunnelStore.Load()
+		if err != nil {
+			return nil, err
+		}
+		tunnels, err = importer.SelectTunnels(ts, options.TunnelIDs, options.TunnelGroupIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
+	data, err = importer.SelectConnections(data, options.ConnectionIDs, options.GroupIDs, tunnels)
+	if err != nil {
+		return nil, err
+	}
+	var identities *session.IdentityStoreData
+	if len(options.IdentityIDs) > 0 || len(data.Connections) > 0 {
+		if a.identityStore == nil {
+			return nil, fmt.Errorf("identity store not initialized")
+		}
+		// Plaintext: SelectIdentities materializes/un-redacts credentials
+		// into the archive (LoadIdentities blanks them for the webview).
+		ids, err := a.identityStore.Load()
+		if err != nil {
+			return nil, err
+		}
+		data, identities, err = importer.SelectIdentities(data, ids, options.IdentityIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var qc *store.QuickCommandData
+	if options.QuickCommands {
+		qc, err = a.loadQuickCommandsForExport()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return importer.ExportArchive(data, password, qc, identities, tunnels)
 }
 
 // loadQuickCommandsForExport returns nil when the store is unavailable so an
@@ -1990,27 +2022,70 @@ func (a *App) ParseImportFile(format, srcPath, password string) (*importer.Impor
 	return importer.Parse(format, srcPath, importer.ParseOptions{Password: password})
 }
 
-// ApplyImport merges parsed connections into the existing store and saves,
-// reusing existing groups by path. Quick commands from an own-format .utm are
-// appended by name to the local store; other formats pass nil. The saved
-// result is broadcast via the existing store:connections:changed event.
-func (a *App) ApplyImport(data session.ConnectionStoreData, quickCommands *store.QuickCommandData) error {
-	if a.connectionStore == nil {
-		return fmt.Errorf("connection store not initialized")
+// ApplyImport saves dependencies first. Imported IDs are fresh, so same-name
+// credentials on the destination never replace the ones used by the archive.
+func (a *App) ApplyImport(result importer.ImportResult) error {
+	var merged session.ConnectionStoreData
+	hasConnections := len(result.Groups) > 0 || len(result.Connections) > 0
+	if hasConnections {
+		if a.connectionStore == nil {
+			return fmt.Errorf("connection store not initialized")
+		}
+		// Plaintext store load: MergeImported works on the real vault, while
+		// LoadConnections' redacted view exists only for the webview boundary.
+		existing, err := a.connectionStore.Load()
+		if err != nil {
+			return err
+		}
+		incoming := session.ConnectionStoreData{Groups: result.Groups, Connections: result.Connections}
+		// An imported file is an untrusted boundary: strip the fields that would
+		// execute without further confirmation (post-login script/steps, X11
+		// custom command) before they merge into the store.
+		importer.SanitizeImported(&incoming)
+		merged = importer.MergeImported(existing, incoming)
 	}
-	existing, err := a.connectionStore.Load()
-	if err != nil {
+	var err error
+	var tunnels session.TunnelStoreData
+	if incoming := result.Tunnels; incoming != nil {
+		tunnels, err = a.LoadTunnels()
+		if err != nil {
+			return err
+		}
+		tunnels.Groups = append(tunnels.Groups, incoming.Groups...)
+		tunnels.Tunnels = append(tunnels.Tunnels, incoming.Tunnels...)
+	}
+	if incoming := result.Identities; incoming != nil && len(incoming.Identities) > 0 {
+		if a.identityStore == nil {
+			return fmt.Errorf("identity store not initialized")
+		}
+		// Plaintext merge: the archive carries real credentials, and the
+		// store encrypts them on save. The event broadcast stays redacted
+		// like every other identities emit (webview trust boundary).
+		ids, err := a.identityStore.Load()
+		if err != nil {
+			return err
+		}
+		ids.Identities = append(ids.Identities, incoming.Identities...)
+		if err := a.identityStore.Save(ids); err != nil {
+			return err
+		}
+		a.emit("store:identities:changed", redactIdentities(ids))
+	}
+	if hasConnections {
+		if err := a.saveAndEmitConnections(merged); err != nil {
+			return err
+		}
+	}
+	if result.Tunnels != nil {
+		if err := a.SaveTunnels(tunnels); err != nil {
+			return err
+		}
+	}
+	if err := a.mergeImportedQuickCommands(result.QuickCommands); err != nil {
 		return err
 	}
-	// An imported file is an untrusted boundary: strip the fields that would
-	// execute without further confirmation (post-login script/steps, X11
-	// custom command) before they merge into the store.
-	importer.SanitizeImported(&data)
-	merged := importer.MergeImported(existing, data)
-	if err := a.saveAndEmitConnections(merged); err != nil {
-		return err
-	}
-	return a.mergeImportedQuickCommands(quickCommands)
+	a.triggerAutoSync()
+	return nil
 }
 
 // mergeImportedQuickCommands appends imported commands by name, skipping ones

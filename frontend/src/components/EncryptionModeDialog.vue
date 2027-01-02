@@ -37,6 +37,10 @@
       </template>
     </el-form>
     <div v-if="errorMsg" class="form-error">{{ errorMsg }}</div>
+    <el-button v-if="errorMsg && mode === 'keychain' && !isMobile && !webServerMode && !existingSecrets"
+      type="primary" link @click="mode = 'master-password'">
+      {{ t('encrypt.masterPassword') }}
+    </el-button>
     <template #footer>
       <el-button @click="onQuit">{{ t('unlock.quit') }}</el-button>
       <el-button type="primary" :loading="submitting" @click="onConfirm">{{ t('common.confirm') }}</el-button>
